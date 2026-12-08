@@ -37,6 +37,7 @@ func TestExtract_OnePngZipPacksWebpAndAcceptsOnlyOnPack(t *testing.T) {
 		t.Fatalf("unpack pull %d: %s", status, resp)
 	}
 	unpack := decodeOneAssignment(t, resp)
+	assertArchiveAssignmentParameters(t, unpack)
 	if got, err := jsonUUID(unpack["job_id"]); err != nil || got != jobID {
 		t.Fatalf("unpack job %v %v", got, err)
 	}
@@ -119,6 +120,7 @@ func TestExtract_OnePngZipPacksWebpAndAcceptsOnlyOnPack(t *testing.T) {
 		t.Fatalf("pack pull %d: %s", status, resp)
 	}
 	pack := decodeOneAssignment(t, resp)
+	assertArchiveAssignmentParameters(t, pack)
 	if got, err := jsonUUID(pack["job_id"]); err != nil || got != jobID {
 		t.Fatalf("pack job %v %v", got, err)
 	}
@@ -342,6 +344,7 @@ func TestExtract_TwoEntriesSerialAndProgressKept(t *testing.T) {
 		t.Fatalf("unpack pull %d: %s", status, resp)
 	}
 	unpack := decodeOneAssignment(t, resp)
+	assertArchiveAssignmentParameters(t, unpack)
 	if got, err := jsonUUID(unpack["job_id"]); err != nil || got != jobID {
 		t.Fatalf("unpack job %v %v", got, err)
 	}
@@ -422,6 +425,7 @@ func TestExtract_TwoEntriesSerialAndProgressKept(t *testing.T) {
 		t.Fatalf("pack pull %d: %s", status, resp)
 	}
 	pack := decodeOneAssignment(t, resp)
+	assertArchiveAssignmentParameters(t, pack)
 	if got, err := jsonUUID(pack["job_id"]); err != nil || got != jobID {
 		t.Fatalf("pack job %v %v", got, err)
 	}
@@ -851,6 +855,7 @@ func expectUnpackSettledOn(t *testing.T, ln workerListener, zipBytes []byte, pai
 		t.Fatalf("unpack pull %d: %s", status, resp)
 	}
 	unpack := decodeOneAssignment(t, resp)
+	assertArchiveAssignmentParameters(t, unpack)
 	attemptID, err := jsonUUID(unpack["attempt_id"])
 	if err != nil {
 		t.Fatal(err)
@@ -1040,6 +1045,7 @@ func claimUnpackAttempt(t *testing.T) (workerListener, liveSession, uuid.UUID, u
 		t.Fatalf("unpack pull %d: %s", status, resp)
 	}
 	unpack := decodeOneAssignment(t, resp)
+	assertArchiveAssignmentParameters(t, unpack)
 	if got, err := jsonUUID(unpack["job_id"]); err != nil || got != jobID {
 		t.Fatalf("unpack job %v %v", got, err)
 	}
@@ -1093,6 +1099,7 @@ func TestExtract_SanitizePairDropsReport(t *testing.T) {
 		t.Fatalf("unpack pull %d: %s", status, resp)
 	}
 	unpack := decodeOneAssignment(t, resp)
+	assertArchiveAssignmentParameters(t, unpack)
 	attemptID, err := jsonUUID(unpack["attempt_id"])
 	if err != nil {
 		t.Fatal(err)
@@ -1156,6 +1163,7 @@ func TestExtract_SanitizePairDropsReport(t *testing.T) {
 		t.Fatalf("pack pull %d: %s", status, resp)
 	}
 	pack := decodeOneAssignment(t, resp)
+	assertArchiveAssignmentParameters(t, pack)
 	var paths struct {
 		Paths []string `json:"paths"`
 	}
@@ -1189,6 +1197,7 @@ func TestExtract_QuotaFailureCommits(t *testing.T) {
 			t.Fatalf("unpack pull %d: %s", status, resp)
 		}
 		unpack := decodeOneAssignment(t, resp)
+	assertArchiveAssignmentParameters(t, unpack)
 		attemptID, err := jsonUUID(unpack["attempt_id"])
 		if err != nil {
 			t.Fatal(err)
@@ -1225,6 +1234,7 @@ func TestExtract_QuotaFailureCommits(t *testing.T) {
 			t.Fatalf("unpack pull %d: %s", status, resp)
 		}
 		unpack := decodeOneAssignment(t, resp)
+	assertArchiveAssignmentParameters(t, unpack)
 		attemptID, err := jsonUUID(unpack["attempt_id"])
 		if err != nil {
 			t.Fatal(err)
@@ -1276,6 +1286,7 @@ func TestExtract_UnpackQuotaChargesZipNotZero(t *testing.T) {
 		t.Fatalf("unpack pull %d: %s", status, resp)
 	}
 	unpack := decodeOneAssignment(t, resp)
+	assertArchiveAssignmentParameters(t, unpack)
 	attemptID, err := jsonUUID(unpack["attempt_id"])
 	if err != nil {
 		t.Fatal(err)
