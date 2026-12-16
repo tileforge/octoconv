@@ -145,7 +145,10 @@ func cadProtocolJob(engine, operation, capabilityID string, capabilityVersion in
 		return operation == convert.OperationConvert || operation == convert.OperationRender
 	}
 	// The v1 model renderer advertised an empty schema and ignored parameters.
-	return operation == convert.OperationRender && capabilityID == "octoconv.render.cad" && capabilityVersion == 2
+	if operation != convert.OperationRender || capabilityID != "octoconv.render.cad" {
+		return false
+	}
+	return capabilityVersion == 3 || (capabilityVersion == 2 && opts["view"] != convert.CADViewAuto)
 }
 
 // handleCreateJob accepts a multipart upload (fields: file, target), validates
