@@ -47,7 +47,7 @@ draws a square PNG preview and computes its measurements (see Outputs). Any othe
 
 | option | values | default |
 |---|---|---|
-| `view` | `iso`, `front`, `back`, `left`, `right`, `top`, `bottom` | `iso` |
+| `view` | `iso`, `front`, `back`, `left`, `right`, `top`, `bottom`, `auto` | `iso` |
 | `size` | `256..2048` | `1280` |
 | `quality` | `draft`, `standard`, `fine` | `standard` |
 | `background` | `opaque`, `transparent` | `opaque` |
@@ -66,6 +66,10 @@ and a volume is reported only when every face joins a closed valid solid (docs/M
 `assume_unit` names the unit of a file that declares none; its default `none` assumes nothing, and it never
 overrides a declared unit (docs/MEASUREMENTS.md, Unit sources). An unknown option, a value outside its set or
 a `size` outside the range is `invalid_options`.
+
+For STEP, IGES and STL previews, `{"view":"auto"}` lets the worker select one of the seven fixed
+views using estimates of visible area and surface relief. The part and its dimensions use that camera.
+Omitting `view` keeps the isometric view. The approved render manifest must list `auto` in the view enum.
 
 For STEP, IGES and STL previews, `render_mode` controls lighting. The `technical` mode uses simple
 shading to show the model's shape, color and surface roughness. The `realistic` mode adds studio

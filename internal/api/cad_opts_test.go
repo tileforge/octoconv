@@ -430,6 +430,17 @@ func TestCreateJobCADRenderModeRequiresManifestSupport(t *testing.T) {
 	assertRenderRefusedBeforeAnySideEffect(t, rec, repo, store, q, errcode.InvalidOptions)
 }
 
+func TestCreateJobCADAutoViewRequiresManifestSupport(t *testing.T) {
+	repo, store, q := &fakeRepo{}, &fakeStorage{}, &fakeQueue{}
+	srv, _ := newTestServer(repo, store, q)
+	match := cadMatch("octoconv.render.cad", convert.OperationRender)
+	match.CapabilityVersion = 2
+	match.ParameterSchema = []byte(`{"type":"object","additionalProperties":false,"properties":{"view":{"type":"string","enum":["iso","top"]}}}`)
+	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: match})
+	rec := postCADRenderOnServer(t, srv, "in.step", readCADFixture(t, "synthetic/units_inch.step"), `{"view":"auto"}`)
+	assertRenderRefusedBeforeAnySideEffect(t, rec, repo, store, q, errcode.InvalidOptions)
+}
+
 func TestCreateJobCADRenderWithPublishedManifest(t *testing.T) {
 	raw, err := os.ReadFile("../../docs/worker-protocol/examples/positive/manifest-cad-render.json")
 	if err != nil {
@@ -463,6 +474,9 @@ func TestCreateJobCADRenderWithPublishedManifest(t *testing.T) {
 	for _, tc := range []struct {
 		name, source, fixture, opts string
 	}{
+		{"automatic STEP camera", "step", "synthetic/units_inch.step", `{"view":"auto"}`},
+		{"automatic STL camera", "stl", "public/nasa-hubble-all-pieces.stl", `{"view":"auto","render_mode":"realistic","dimensions":false}`},
+		{"automatic IGES camera", "iges", "synthetic/surfaces_only.iges", `{"view":"auto","background":"transparent"}`},
 		{"all STEP options", "step", "synthetic/units_inch.step", `{"view":"top","size":512,"quality":"fine","background":"transparent","assume_unit":"cm","dimensions":false,"render_mode":"technical","material":"copper","color":"blue","finish":"polished"}`},
 		{"IGES realistic", "iges", "synthetic/surfaces_only.iges", `{"render_mode":"realistic"}`},
 		{"STL technical", "stl", "public/nasa-hubble-all-pieces.stl", `{"render_mode":"technical"}`},
