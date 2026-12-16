@@ -178,8 +178,10 @@ The tracer fixture lists one artifact: role `primary`, ordinal `0`, format `png`
 For `octoconv.render.cad` version 2 with a declared `measurements` output, the assignment also includes
 a PUT link for ordinal `1`. Completion can include one `measurements` artifact at that ordinal, with
 format `json`, content type `application/json` and a maximum size of 4 MiB. Its
-[measurements document](MEASUREMENTS.md) must match the input format. The core validates the copied
-document before publishing the pair. A PNG alone remains a valid completion.
+[measurements document](MEASUREMENTS.md) must match the input format. Object keys must be unique
+and match the exact case of the schema, including nested fields. The core checks the copied document
+and the output link recorded for this attempt before publishing the pair. Later manifest changes apply
+to new assignments. A PNG alone remains a valid completion.
 
 The same completion body retries a lost response. A different raw body for the same attempt is `complete_conflict` and changes no state. Accepting that completion is an exactly-once core effect. It is not exactly-once computation.
 

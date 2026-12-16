@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -600,12 +601,9 @@ func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemp
 			return fmt.Errorf("read job: %w", err)
 		}
 		var stepID uuid.UUID
-		var capabilityID string
-		var capabilityVersion int
 		err = tx.QueryRow(ctx, `
-			SELECT step_id, COALESCE(capability_id, ''), COALESCE(capability_version, 0)
-			FROM worker_slot_holds WHERE id = $1 AND session_id = $2`, attemptID, sess.ID).
-			Scan(&stepID, &capabilityID, &capabilityVersion)
+			SELECT step_id FROM worker_slot_holds
+			WHERE id = $1 AND session_id = $2`, attemptID, sess.ID).Scan(&stepID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errAttemptInactive
 		}
@@ -642,9 +640,14 @@ func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemp
 				limitEngine = snap.Steps[stepIndex].LegacyEngine
 			}
 		}
-		role, err := secondaryOutputRole(ctx, tx, limitEngine, capabilityID, capabilityVersion)
-		if err != nil {
-			return err
+		role := ""
+		if limitEngine == convert.EngineProbe {
+			role = jobs.OutputRoleReport
+		} else if limitEngine == convert.EngineCAD && len(arts) == 2 {
+			role, err = assignedCADSecondaryRole(ctx, tx, sess.ID, attemptID)
+			if err != nil {
+				return err
+			}
 		}
 		maxOut := protocolOutputLimit(limitEngine, wantFormat)
 		pieces, matched := matchCompleteArtifacts(role, arts, wantFormat, maxOut)
@@ -884,6 +887,36 @@ func (h *Handler) acceptCopied(ctx context.Context, tx pgx.Tx, jobID, attemptID 
 	return h.jobsRepo.AcceptProtocol(ctx, tx, jobID, attemptID, out, extra)
 }
 
+// The approved manifest can change while a render is running. Honor only
+// the link issued in the pull response stored with this attempt.
+func assignedCADSecondaryRole(ctx context.Context, tx pgx.Tx, sessionID, attemptID uuid.UUID) (string, error) {
+	var raw []byte
+	err := tx.QueryRow(ctx, `
+		SELECT response_body FROM worker_request_dedup
+		WHERE session_id = $1 AND attempt_id = $2`, sessionID, attemptID).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read CAD assignment: %w", err)
+	}
+	var pull pullWire
+	if err := json.Unmarshal(raw, &pull); err != nil {
+		return "", fmt.Errorf("decode CAD assignment: %w", err)
+	}
+	for _, a := range pull.Assignments {
+		if a.AttemptID != attemptID.String() || a.CapabilityID != "octoconv.render.cad" || a.CapabilityVersion != 2 {
+			continue
+		}
+		for _, link := range a.Outputs {
+			if link.Role == jobs.OutputRoleMeasurements && link.Ordinal == 1 && link.Format == "json" && link.Href != "" {
+				return jobs.OutputRoleMeasurements, nil
+			}
+		}
+	}
+	return "", nil
+}
+
 // Return the artifacts in ordinal order. Reports are required, measurements optional.
 func matchCompleteArtifacts(role string, arts []completeArtifact, wantFormat string, maxOut int64) ([]completeArtifact, bool) {
 	if len(arts) == 1 {
@@ -1026,6 +1059,11 @@ func verifyArtifact(rc io.ReadCloser, art completeArtifact, sourceFormat string,
 			return false, err
 		}
 		if int64(len(raw)) != size {
+			return false, nil
+		}
+		// Publish the original bytes only if every key, including nested keys,
+		// has a unique, case-sensitive match in the measurements schema.
+		if err := jsonv2.Unmarshal(raw, &measurements.Document{}, jsonv2.RejectUnknownMembers(true)); err != nil {
 			return false, nil
 		}
 		doc, err := measurements.Validate(raw)
@@ -2048,7 +2086,7 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 	outputs := []fileLinkWire{{
 		Role: "primary", Ordinal: 0, Format: outputFormat, Href: putURL, ExpiresAt: "",
 	}}
-	role, err := secondaryOutputRole(ctx, tx, engine, capabilityID, capabilityVersion)
+	role, err := claimSecondaryOutputRole(ctx, tx, engine, capabilityID, capabilityVersion)
 	if err != nil {
 		return claimDecision{}, err
 	}
@@ -2102,7 +2140,7 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 	}, nil
 }
 
-func secondaryOutputRole(ctx context.Context, tx pgx.Tx, engine, capability string, version int) (string, error) {
+func claimSecondaryOutputRole(ctx context.Context, tx pgx.Tx, engine, capability string, version int) (string, error) {
 	if engine == convert.EngineProbe {
 		return jobs.OutputRoleReport, nil
 	}

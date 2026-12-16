@@ -126,6 +126,40 @@ func TestCADRenderCompletePublishesMeasurements(t *testing.T) {
 	}
 }
 
+func TestCADRenderCompleteUsesAssignedOutputsAfterManifestChange(t *testing.T) {
+	full := readPositiveFixture(t, "manifest-cad-render.json")
+	var model manifestDoc
+	if err := json.Unmarshal(full, &model); err != nil {
+		t.Fatal(err)
+	}
+	model.Capabilities[0].Outputs = model.Capabilities[0].Outputs[:1]
+	pngOnly := mustJSON(t, map[string]any{"capabilities": model.Capabilities})
+	for _, tc := range []struct {
+		name                    string
+		before, after           []byte
+		wantStatus, wantOutputs int
+	}{
+		{"removed port", full, pngOnly, http.StatusOK, 2},
+		{"added port", pngOnly, full, http.StatusConflict, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ln := startWorkerListener(t)
+			live := ln.hello(t, tc.before)
+			id, a := claimCADRender(t, live, "step")
+			if err := ln.repo.Approve(t.Context(), live.workerID, tc.after); err != nil {
+				t.Fatal(err)
+			}
+			primary := stageCADArtifact(live, a, "primary", 0, "png", []byte("render"))
+			doc := stageCADArtifact(live, a, "measurements", 1, "json", []byte(stepMeasurements))
+			url := attemptPaths(live.addr, uuid.MustParse(a.AttemptID))[3]
+			status, _, body := postAttempt(t, live, url, a.AttemptToken, completeArtifacts(t, primary, doc))
+			if status != tc.wantStatus || outputCount(t, live.pool, id) != tc.wantOutputs {
+				t.Fatalf("complete status %d, want %d: %s", status, tc.wantStatus, body)
+			}
+		})
+	}
+}
+
 func TestCADRenderCompleteRejectsInvalidMeasurements(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -134,6 +168,11 @@ func TestCADRenderCompleteRejectsInvalidMeasurements(t *testing.T) {
 	}{
 		{name: "inconsistent stock", doc: strings.Replace(stepMeasurements, "0.75", "0.6", 1)},
 		{name: "different source", doc: strings.Replace(stepMeasurements, "step", "iges", 1)},
+		{name: "format alias", doc: strings.Replace(stepMeasurements, `"format":`, `"format":"iges","Format":`, 1)},
+		{name: "optional alias", doc: strings.Replace(stepMeasurements, `"billet_volume":`, `"Billet_volume":`, 1)},
+		{name: "escaped duplicate", doc: strings.Replace(stepMeasurements, `"volume":`, `"\u0076olume":0,"volume":`, 1)},
+		{name: "duplicate coordinate array", doc: strings.Replace(stepMeasurements, `"max":`, `"max":[],"max":`, 1)},
+		{name: "body alias", doc: strings.Replace(stepMeasurements, `"solids":`, `"bodies":[{"BBox":{"min":[0,0,0],"max":[10,20,30]}}],"solids":`, 1)},
 		{name: "oversized declaration", doc: stepMeasurements, oversize: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
