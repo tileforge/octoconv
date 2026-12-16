@@ -132,9 +132,16 @@ name that is not in the file fail the drawing. `layout` does not apply to a STEP
 | `primary` | the requested target: `stl` for a 3D `convert`, `svg` or `pdf` for a DXF `convert`, `svg`, `pdf` or `png` for a DWG `convert`, `png` for every `render` | every successful job |
 | `measurements` | `json`, the document of docs/MEASUREMENTS.md | optional on a successful `render` |
 
-The render worker computes and validates the measurements before uploading the PNG. The API publishes
-the optional measurements JSON only when the worker assignment includes an output link for it. The current
-scheduler supplies the primary PNG link only. On a successful job, `download_url` points to that PNG.
+For STEP, IGES and STL renders, the scheduler supplies a second upload link when the approved
+version 2 model worker declares `measurements`. The worker computes the measurements before uploading
+the PNG. The API validates the JSON before publishing both files together. The document may include
+`billet_volume` in cubic model units and `material_utilization` as a fraction.
+See [Stock estimates](MEASUREMENTS.md#stock-estimates) for the calculation and limits.
+
+On a successful render, `download_url` always points to the PNG. To retrieve the JSON, look in the
+`outputs` array returned by `GET /v1/jobs/{id}` and follow the `url` of the item with `role` equal to `measurements`.
+When only the PNG is available, the response omits `outputs`. This includes version 1 model renders
+and drawing renders.
 
 ## Stages
 

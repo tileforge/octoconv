@@ -351,7 +351,7 @@ func (h *Handler) copyUnpackArtifacts(ctx context.Context, tx pgx.Tx, jobID, att
 		size, _ := integerToken(art.ByteSize)
 		src := storage.AttemptOutputKey(attemptID, i)
 		dst := storage.AcceptedOutputKey(jobID, attemptID, i, art.SHA256)
-		got, err := h.copyMatched(ctx, tx, src, dst, art.SHA256, size, extractionByteCeiling)
+		got, err := h.copyMatched(ctx, tx, src, dst, ex.Source, art, size, extractionByteCeiling)
 		if err != nil {
 			if rmErr := h.removeUnnamedCopies(ctx, tx, dsts[:i]...); rmErr != nil {
 				return nil, nil, false, rmErr

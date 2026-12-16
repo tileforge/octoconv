@@ -57,6 +57,14 @@ func bbox(min, max []float64) map[string]any {
 }
 
 func TestValidDocuments(t *testing.T) {
+	stepStock := validDoc(FormatSTEP)
+	stepStock["bbox"] = bbox([]float64{-1, 0, 0}, []float64{1, 2, 3})
+	stepStock["billet_volume"] = 12.0
+	stepStock["material_utilization"] = 0.5
+
+	openStock := validDoc(FormatSTL)
+	openStock["billet_volume"] = 6.0
+
 	stlInch := validDoc(FormatSTL)
 	stlInch["unit"] = UnitInch
 	stlInch["unit_source"] = SourceClientAssumed
@@ -72,6 +80,8 @@ func TestValidDocuments(t *testing.T) {
 		doc  map[string]any
 	}{
 		{"step", validDoc(FormatSTEP)},
+		{"step with stock metrics", stepStock},
+		{"open stl with billet only", openStock},
 		{"iges no solids", validDoc(FormatIGES)},
 		{"stl unspecified none", validDoc(FormatSTL)},
 		{"stl inch client_assumed", stlInch},
@@ -164,6 +174,15 @@ func TestInvalidDocuments(t *testing.T) {
 		{"stl with solids key", FormatSTL, set("solids", 1), "solids"},
 		{"dxf with closed_solids key", FormatDXF, set("closed_solids", 1), "closed_solids"},
 		{"volume string", FormatSTEP, set("volume", "6.0"), "volume"},
+		{"null billet", FormatSTEP, set("billet_volume", nil), "billet_volume"},
+		{"incorrect billet", FormatSTEP, set("billet_volume", 7), "billet_volume"},
+		{"2D billet", FormatDXF, set("billet_volume", 20), "billet_volume"},
+		{"null utilization", FormatSTEP, set("material_utilization", nil), "material_utilization"},
+		{"missing billet", FormatSTEP, set("material_utilization", 1), "material_utilization"},
+		{"incorrect utilization", FormatSTEP, both(set("billet_volume", 6), set("material_utilization", 0.5)), "material_utilization"},
+		{"utilization over one", FormatSTEP, both(set("billet_volume", 6), set("material_utilization", 1.0000000001)), "material_utilization"},
+		{"unknown volume", FormatIGES, both(set("billet_volume", 6), set("material_utilization", 1)), "material_utilization"},
+		{"partial volume", FormatSTEP, both(set("solids", 2), both(set("billet_volume", 6), set("material_utilization", 1))), "material_utilization"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
