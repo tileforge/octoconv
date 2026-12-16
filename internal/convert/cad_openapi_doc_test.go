@@ -303,6 +303,10 @@ func TestCADOpenAPIMatchesTheCode(t *testing.T) {
 				} else if d, ok := p["default"]; ok {
 					t.Errorf("CADOpts.%s has default %q, the code resolves none", tag, d)
 				}
+			case reflect.Slice:
+				if tag != "body_surfaces" || p["type"] != "array" || p["minItems"] != "1" || p["maxItems"] != strconv.Itoa(CADMaxBodySurfaces) {
+					t.Fatalf("unexpected CAD array option %s: %v", tag, p)
+				}
 			case reflect.Pointer:
 				if field.Type().Elem().Kind() == reflect.Bool {
 					if p["type"] != "boolean" || p["default"] != strconv.FormatBool(def.Elem().Bool()) {

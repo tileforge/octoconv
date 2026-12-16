@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -473,6 +474,14 @@ func TestCreateJobCADRenderWithPublishedManifest(t *testing.T) {
 			assertRenderRefusedBeforeAnySideEffect(t, rec, repo, store, q, errcode.OptsNotApplicable)
 		})
 	}
+	t.Run("STL rejects solid overrides before dispatch", func(t *testing.T) {
+		repo, store, q := &fakeRepo{}, &fakeStorage{}, &fakeQueue{}
+		srv, _ := newTestServer(repo, store, q)
+		srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: match})
+		stl := readCADFixture(t, "public/nasa-hubble-all-pieces.stl")
+		rec := postCADRenderOnServer(t, srv, "in.stl", stl, `{"body_surfaces":[{"body":0,"color":"blue"}]}`)
+		assertRenderRefusedBeforeAnySideEffect(t, rec, repo, store, q, errcode.OptsNotApplicable)
+	})
 	t.Run("STL rejects tessellation quality before dispatch", func(t *testing.T) {
 		repo, store, q := &fakeRepo{}, &fakeStorage{}, &fakeQueue{}
 		srv, _ := newTestServer(repo, store, q)
@@ -484,6 +493,8 @@ func TestCreateJobCADRenderWithPublishedManifest(t *testing.T) {
 	for _, tc := range []struct {
 		name, source, fixture, opts string
 	}{
+		{"STEP body finishes", "step", "synthetic/units_inch.step", `{"body_surfaces":[{"body":0,"material":"copper","finish":"polished"}]}`},
+		{"IGES body color", "iges", "synthetic/surfaces_only.iges", `{"body_surfaces":[{"body":0,"color":"blue"}]}`},
 		{"STEP surface colors", "step", "synthetic/units_inch.step", `{"color":"source","view":"auto"}`},
 		{"automatic STEP camera", "step", "synthetic/units_inch.step", `{"view":"auto"}`},
 		{"automatic STL camera", "stl", "public/nasa-hubble-all-pieces.stl", `{"view":"auto","render_mode":"realistic","dimensions":false}`},
@@ -517,7 +528,7 @@ func TestCreateJobCADRenderWithPublishedManifest(t *testing.T) {
 			if err := json.Unmarshal(rec.Body.Bytes(), &echo); err != nil {
 				t.Fatal(err)
 			}
-			if !maps.Equal(repo.created.Opts, want) || !maps.Equal(echo.Opts, want) {
+			if !maps.EqualFunc(repo.created.Opts, want, reflect.DeepEqual) || !maps.EqualFunc(echo.Opts, want, reflect.DeepEqual) {
 				t.Fatalf("stored %+v, echoed %+v, want %+v", repo.created.Opts, echo.Opts, want)
 			}
 			if len(want) == 0 && echo.Opts != nil {

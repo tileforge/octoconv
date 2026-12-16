@@ -57,6 +57,7 @@ draws a square PNG preview and computes its measurements (see Outputs). Any othe
 | `material` | `steel`, `copper`, `aluminum` | `steel` |
 | `color` | `natural`, `blue`, `black`, `source` | `natural` |
 | `finish` | `bare`, `polished`, `anodized`, `matte_powder_coat` | `bare` |
+| `body_surfaces` | `1..127` entries | `none` |
 | `layout` | `1..255` characters | `none` |
 
 `size` is the edge of the square PNG in pixels, an integer. `quality` is the tessellation density of a STEP or
@@ -77,14 +78,25 @@ reflections, soft shadows and surface texture. If a sheet projects to less than 
 the preview shows a thin profile in the surface color.
 
 An explicit `render_mode` always wins. If you omit it, the worker selects `realistic` when you supply
-`material`, `color` or `finish`, even at their default values. Otherwise it selects `technical`.
+`material`, `color`, `finish` or `body_surfaces`, even at their default values. Otherwise it selects `technical`.
 For example, `opts={"color":"blue"}` gives a realistic preview, and
 `opts={"render_mode":"technical","color":"blue"}` gives a blue technical preview.
 
 For STEP previews, use `opts={"color":"source"}` to read embedded surface colors. Both lighting modes
 preserve the color differences between faces and components. The chosen material and finish still
 control shading. Faces without a color use the natural tint. Source transparency is ignored.
-Other formats reject `source`. A named color applies to the whole model.
+Other formats reject `source`. A named color sets the default for the whole model.
+
+For STEP and IGES, `body_surfaces` overrides the material, color or finish of individual solids.
+Use each zero-based `body` index from the measurements `bodies` array once. Indices refer to the current
+file and can change on re-export. Omitted properties inherit the model settings. An index outside the
+model fails during processing. STL has no indexed CAD solids. Supplying overrides selects realistic
+lighting unless `render_mode` is explicit.
+
+```json
+{"body_surfaces":[{"body":0,"material":"copper","finish":"polished"},{"body":1,"material":"aluminum","color":"blue","finish":"anodized"}]}
+```
+
 `natural` shows the selected metal's color for bare, polished, and anodized surfaces. A natural matte
 powder coat is neutral gray. For blue anodized aluminum, submit
 `operation=render`, `target=png`, and `opts={"material":"aluminum","color":"blue","finish":"anodized"}`.
@@ -115,8 +127,8 @@ The annotation font is the embedded Go Regular font. DXF drawings retain their o
 | `convert` | `iges` | `quality` |
 | `convert` | `dxf` | `layout` |
 | `convert` | `dwg` | `layout` |
-| `render` | `step` | `view`, `size`, `quality`, `background`, `assume_unit`, `dimensions`, `render_mode`, `material`, `color`, `finish` |
-| `render` | `iges` | `view`, `size`, `quality`, `background`, `assume_unit`, `dimensions`, `render_mode`, `material`, `color`, `finish` |
+| `render` | `step` | `view`, `size`, `quality`, `background`, `assume_unit`, `dimensions`, `render_mode`, `material`, `color`, `finish`, `body_surfaces` |
+| `render` | `iges` | `view`, `size`, `quality`, `background`, `assume_unit`, `dimensions`, `render_mode`, `material`, `color`, `finish`, `body_surfaces` |
 | `render` | `stl` | `view`, `size`, `background`, `assume_unit`, `dimensions`, `render_mode`, `material`, `color`, `finish` |
 | `render` | `dxf` | `size`, `background`, `assume_unit`, `layout` |
 | `render` | `dwg` | `size`, `background`, `assume_unit`, `layout` |
