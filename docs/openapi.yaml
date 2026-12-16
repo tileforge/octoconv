@@ -578,14 +578,14 @@ components:
           description: Base metal appearance for the whole model in a STEP, IGES, or STL preview.
         color:
           type: string
-          enum: [natural, blue, black]
+          enum: [natural, blue, black, source]
           default: natural
-          description: Surface color for a 3D preview. Natural shows the metal's color or a neutral gray matte powder coat.
+          description: Surface color for a 3D preview. Only STEP accepts source to use embedded surface colors. Uncolored faces retain the natural tint.
         finish:
           type: string
           enum: [bare, polished, anodized, matte_powder_coat]
           default: bare
-          description: Surface finish for a 3D preview. Every combination of material, color, and finish is valid.
+          description: Surface finish for a 3D preview.
         layout:
           type: string
           minLength: 1

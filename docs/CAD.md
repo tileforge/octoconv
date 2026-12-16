@@ -55,7 +55,7 @@ draws a square PNG preview and computes its measurements (see Outputs). Any othe
 | `dimensions` | `true`, `false` | `true` |
 | `render_mode` | `technical`, `realistic` | `technical` unless a surface option is supplied |
 | `material` | `steel`, `copper`, `aluminum` | `steel` |
-| `color` | `natural`, `blue`, `black` | `natural` |
+| `color` | `natural`, `blue`, `black`, `source` | `natural` |
 | `finish` | `bare`, `polished`, `anodized`, `matte_powder_coat` | `bare` |
 | `layout` | `1..255` characters | `none` |
 
@@ -81,7 +81,10 @@ An explicit `render_mode` always wins. If you omit it, the worker selects `reali
 For example, `opts={"color":"blue"}` gives a realistic preview, and
 `opts={"render_mode":"technical","color":"blue"}` gives a blue technical preview.
 
-Both modes accept all combinations of `material`, `color` and `finish` for the whole model.
+For STEP previews, use `opts={"color":"source"}` to read embedded surface colors. Both lighting modes
+preserve the color differences between faces and components. The chosen material and finish still
+control shading. Faces without a color use the natural tint. Source transparency is ignored.
+Other formats reject `source`. A named color applies to the whole model.
 `natural` shows the selected metal's color for bare, polished, and anodized surfaces. A natural matte
 powder coat is neutral gray. For blue anodized aluminum, submit
 `operation=render`, `target=png`, and `opts={"material":"aluminum","color":"blue","finish":"anodized"}`.
