@@ -220,23 +220,38 @@ A CAD job requires an approved capability for its operation and formats and an a
 Use this sequence for both rollout and rollback. A job keeps the capability version selected during
 admission. An upload can still be in progress when the queue looks empty.
 
-1. Before enabling v2 options, save the current definition of each affected render preset with
-   `manage-presets show --name NAME`. Include `--client-id ID` for each client override. Record the
-   scope, target, options and description. Client presets take precedence over system presets.
+1. Save the worker ID, approved manifest and each affected active preset before enabling v2 options.
+   Run `manage-presets show --name NAME` for system scope and include `--client-id ID` for client
+   overrides. Record the scope, name, operation, target, options and description. Client presets take
+   precedence over system presets. Inventory workflows and callers pinned to the outgoing version.
 2. Pause new jobs and repeats at every API ingress, including workflow submissions that can reach
    this renderer. Freeze changes to the affected presets and workflows. Keep the worker listener
    available. Wait for in-flight admissions on every replica to finish, including uploads and job inserts.
 3. Keep the outgoing workers pulling until all jobs pinned to that version have finished. Include
    delayed retries and unfinished workflows with a pending step pinned to that version. Then drain
    and stop the outgoing sessions. Keep admission paused throughout the change.
-4. On rollback, restore compatible presets before downgrading the API. Preset lookup uses the active
-   version only. Publish the saved definition as a new version in the same scope. For a v1 render
-   preset use `manage-presets update --name NAME --target png --opts '{}'` with the saved description
-   and, for client scope, `--client-id ID`. Retire v2-only names with no compatible definition and
-   check for a system preset that would become visible. Restore compatible workflow definitions too.
-5. Approve the replacement manifest, start its matching worker and verify its session and version.
-   Verify direct requests and affected preset names through a controlled admission path before reopening
-   traffic. If an old job surfaces, restore its matching manifest and worker before its deadline.
+4. On rollback, restore compatible presets before downgrading the API. Use the version-aware API
+   in the original scope. For client presets, authenticate as the owning client and write to
+   `/v1/preset-settings`. For system presets, use operator credentials and `/v1/system/presets`.
+   Restore the saved fields explicitly, including `"operation":"render"`, `"target_format":"png"`
+   and `"options":{}` for a v1 model render.
+   - If the preset is inactive, POST the saved definition including its name to the collection.
+   - If it is active, even under another operation, PUT the definition to `/{name}` under the
+     collection with the current active `expected_version`. On conflict, recheck the active version.
+   - Check the resulting operation and scope. Retire v2-only names without a compatible definition
+     and check whether a system preset would become visible.
+5. Reapprove the replacement manifest **under the outgoing worker ID**. Approval replaces that
+   identity's format claims. Start the matching worker and verify its session and version.
+6. On both rollout and rollback, check `GET /v1/system/workflows` for affected definitions. Workflows
+   accept exactly one input and one output, so the standard CAD manifest with a second measurements
+   port is ineligible. For a compatible single-output deployment, publish a new version through
+   `POST /v1/system/workflows` with the replacement capability version and the intended client grants.
+   Switch each caller to the new `name@version`. If the replacement cannot serve an existing workflow,
+   migrate its callers to a compatible path or restore the outgoing deployment before reopening traffic.
+7. Verify direct requests, affected preset names and the migrated workflow references with the
+   corresponding client credentials through a controlled admission path. Reopen traffic only after
+   these jobs finish successfully. If an old job surfaces, restore its matching manifest and worker
+   before its deadline.
 
 Protocol progress copies a CAD stage onto the job when `stage`, `stage_index`, and `stage_count` are present, the stage word is one of the public CAD stages, and the index is greater than the stored index. The assignment `limits.max_output_bytes` for that convert job is the output ceiling of the target: SVG allows `CADMaxDXFSVGBytes`, STL allows `CADMaxSTLBytes`, and PDF stays at 100 MiB. Image assignments stay at 100 MiB. An av assignment for mp4, webm, mp3, wav, m4a, jpg, png, or webp advertises 2 GiB, the class input ceiling. Completion accepts a primary artifact only up to the ceiling advertised for that job.
 
