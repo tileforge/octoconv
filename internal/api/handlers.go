@@ -148,7 +148,7 @@ func cadProtocolJob(engine, operation, capabilityID string, capabilityVersion in
 	if operation != convert.OperationRender || capabilityID != "octoconv.render.cad" {
 		return false
 	}
-	return capabilityVersion == 3 || (capabilityVersion == 2 && opts["view"] != convert.CADViewAuto)
+	return capabilityVersion == 3 || (capabilityVersion == 2 && opts["view"] != convert.CADViewAuto && opts["color"] != convert.CADColorSource)
 }
 
 // handleCreateJob accepts a multipart upload (fields: file, target), validates

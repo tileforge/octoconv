@@ -22,7 +22,7 @@ preview engine. What CAD did not decide, apart from that shape, stays under Not 
 | dimensions | enabled by default for 3D renders; `dimensions: false` returns the unannotated PNG | `dimensions` |
 | pixel judge | the PNG is checked to show the model on a white page before anything is uploaded | docs/MEASUREMENTS.md, PNG check |
 
-The technical mode uses simple shading. The realistic mode adds studio reflections and soft shadows on the model. One material, color and finish apply to the whole 3D model. See [CAD options](CAD.md#render-options) for values and defaults.
+The technical mode uses simple shading. The realistic mode adds studio reflections and soft shadows on the model. Material and finish apply to the whole 3D model. STEP previews can use the original surface colors with `color=source`. See [CAD options](CAD.md#render-options) for values and defaults.
 
 The 3D framing and pixel judge above describe the model image before annotation. With dimensions enabled,
 the worker fits the projected model, dimension lines and labels into the requested square. It reserves

@@ -463,6 +463,16 @@ func TestCreateJobCADRenderWithPublishedManifest(t *testing.T) {
 	match := cadMatch(capability.ID, convert.OperationRender)
 	match.CapabilityVersion = capability.Version
 	match.ParameterSchema = capability.Schema
+	for _, source := range []string{"stl", "iges"} {
+		t.Run(source+" rejects embedded STEP colors before dispatch", func(t *testing.T) {
+			repo, store, q := &fakeRepo{}, &fakeStorage{}, &fakeQueue{}
+			srv, _ := newTestServer(repo, store, q)
+			srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: match})
+			fixture := map[string]string{"iges": "synthetic/surfaces_only.iges", "stl": "public/nasa-hubble-all-pieces.stl"}[source]
+			rec := postCADRenderOnServer(t, srv, "in."+source, readCADFixture(t, fixture), `{"color":"source"}`)
+			assertRenderRefusedBeforeAnySideEffect(t, rec, repo, store, q, errcode.OptsNotApplicable)
+		})
+	}
 	t.Run("STL rejects tessellation quality before dispatch", func(t *testing.T) {
 		repo, store, q := &fakeRepo{}, &fakeStorage{}, &fakeQueue{}
 		srv, _ := newTestServer(repo, store, q)
@@ -474,6 +484,7 @@ func TestCreateJobCADRenderWithPublishedManifest(t *testing.T) {
 	for _, tc := range []struct {
 		name, source, fixture, opts string
 	}{
+		{"STEP surface colors", "step", "synthetic/units_inch.step", `{"color":"source","view":"auto"}`},
 		{"automatic STEP camera", "step", "synthetic/units_inch.step", `{"view":"auto"}`},
 		{"automatic STL camera", "stl", "public/nasa-hubble-all-pieces.stl", `{"view":"auto","render_mode":"realistic","dimensions":false}`},
 		{"automatic IGES camera", "iges", "synthetic/surfaces_only.iges", `{"view":"auto","background":"transparent"}`},
@@ -522,5 +533,11 @@ func TestCADAutomaticViewCannotBeAdvertisedAsV2(t *testing.T) {
 	}
 	if !cadProtocolJob(convert.EngineCAD, convert.OperationRender, "octoconv.render.cad", 2, map[string]any{"view": "iso"}) {
 		t.Fatal("existing v2 parameters stopped working")
+	}
+}
+
+func TestCADSourceColorsRequireV3(t *testing.T) {
+	if cadProtocolJob(convert.EngineCAD, convert.OperationRender, "octoconv.render.cad", 2, map[string]any{"color": "source"}) {
+		t.Fatal("source color admitted on a legacy model worker")
 	}
 }
