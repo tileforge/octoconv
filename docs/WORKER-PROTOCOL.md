@@ -224,7 +224,28 @@ Cad publishes four capabilities. A manifest holds one capability, and each opera
 
 A CAD job requires an approved capability for its operation and formats and an attempt budget within `file_link_max_ttl`. The API refuses a cad job that opts into progress webhooks before storing its upload. The API pins the job to the approved capability ID and version. For a 3D render, version 2 carries the requested options in assignment `parameters`. Omitted and empty `opts` both omit `parameters`. The API forwards only the options supplied. The worker honors an explicit `render_mode`. If omitted, it selects `realistic` when `material`, `color` or `finish` is present and `technical` otherwise, before applying surface defaults. Version 1 model renders, CAD converts, and drawing jobs accept empty options only.
 
-Before replacing the model render manifest, let queued and active jobs pinned to the old version finish, then stop the old worker sessions. Approve the new manifest bytes and start the matching worker. Apply the same order for a rollback. A worker can claim only jobs pinned to its approved capability version.
+#### Switching the CAD model render version
+
+Use this sequence for both rollout and rollback. A job keeps the capability version selected during
+admission. An upload can still be in progress when the queue looks empty.
+
+1. Before enabling v2 options, save the current definition of each affected render preset with
+   `manage-presets show --name NAME`. Include `--client-id ID` for each client override. Record the
+   scope, target, options and description. Client presets take precedence over system presets.
+2. Pause new jobs and repeats at every API ingress, including workflow submissions that can reach
+   this renderer. Freeze changes to the affected presets and workflows. Keep the worker listener
+   available. Wait for in-flight admissions on every replica to finish, including uploads and job inserts.
+3. Keep the outgoing workers pulling until all jobs pinned to that version have finished. Include
+   delayed retries and unfinished workflows with a pending step pinned to that version. Then drain
+   and stop the outgoing sessions. Keep admission paused throughout the change.
+4. On rollback, restore compatible presets before downgrading the API. Preset lookup uses the active
+   version only. Publish the saved definition as a new version in the same scope. For a v1 render
+   preset use `manage-presets update --name NAME --target png --opts '{}'` with the saved description
+   and, for client scope, `--client-id ID`. Retire v2-only names with no compatible definition and
+   check for a system preset that would become visible. Restore compatible workflow definitions too.
+5. Approve the replacement manifest, start its matching worker and verify its session and version.
+   Verify direct requests and affected preset names through a controlled admission path before reopening
+   traffic. If an old job surfaces, restore its matching manifest and worker before its deadline.
 
 Protocol progress copies a CAD stage onto the job when `stage`, `stage_index`, and `stage_count` are present, the stage word is one of the public CAD stages, and the index is greater than the stored index. The assignment `limits.max_output_bytes` for that convert job is the output ceiling of the target: SVG allows `CADMaxDXFSVGBytes`, STL allows `CADMaxSTLBytes`, and PDF stays at 100 MiB. Image assignments stay at 100 MiB. An av assignment for mp4, webm, mp3, wav, m4a, jpg, png, or webp advertises 2 GiB, the class input ceiling. Completion accepts a primary artifact only up to the ceiling advertised for that job.
 
