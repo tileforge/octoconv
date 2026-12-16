@@ -452,6 +452,14 @@ func TestCreateJobCADRenderWithPublishedManifest(t *testing.T) {
 	match := cadMatch(capability.ID, convert.OperationRender)
 	match.CapabilityVersion = capability.Version
 	match.ParameterSchema = capability.Schema
+	t.Run("STL rejects tessellation quality before dispatch", func(t *testing.T) {
+		repo, store, q := &fakeRepo{}, &fakeStorage{}, &fakeQueue{}
+		srv, _ := newTestServer(repo, store, q)
+		srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: match})
+		stl := readCADFixture(t, "public/nasa-hubble-all-pieces.stl")
+		rec := postCADRenderOnServer(t, srv, "in.stl", stl, `{"render_mode":"realistic","quality":"standard"}`)
+		assertRenderRefusedBeforeAnySideEffect(t, rec, repo, store, q, errcode.OptsNotApplicable)
+	})
 	for _, tc := range []struct {
 		name, source, fixture, opts string
 	}{
