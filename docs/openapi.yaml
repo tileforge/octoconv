@@ -524,13 +524,13 @@ components:
         well-formed option that does not apply to the operation and source
         format is 422 opts_not_applicable. Which options each operation and
         format accepts is in docs/CAD.md. Submitting options requires a 3D
-        render worker with render capability version 2.
+        render worker with render capability version 2 or 3. Automatic camera selection requires version 3.
       properties:
         view:
           type: string
-          enum: [back, bottom, front, iso, left, right, top]
+          enum: [auto, back, bottom, front, iso, left, right, top]
           default: iso
-          description: Camera of a 3D render. A dxf is drawn top-down and refuses view.
+          description: Camera for STEP, IGES and STL. With auto the renderer selects a fixed view using visible area and surface relief. DXF and DWG reject view.
         size:
           type: integer
           minimum: 256

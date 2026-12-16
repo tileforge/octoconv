@@ -413,7 +413,7 @@ func TestCreateJobCADRenderOptionsRejectUnknownCapabilityVersion(t *testing.T) {
 	repo, store, q := &fakeRepo{}, &fakeStorage{}, &fakeQueue{}
 	srv, _ := newTestServer(repo, store, q)
 	match := cadMatch("octoconv.render.cad", convert.OperationRender)
-	match.CapabilityVersion = 3
+	match.CapabilityVersion = 4
 	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: match})
 	rec := postCADRenderOnServer(t, srv, "in.step", readCADFixture(t, "synthetic/units_inch.step"), `{"material":"steel"}`)
 	assertRenderRefusedBeforeAnySideEffect(t, rec, repo, store, q, errcode.OptsNotApplicable)
@@ -427,6 +427,17 @@ func TestCreateJobCADRenderModeRequiresManifestSupport(t *testing.T) {
 	match.ParameterSchema = []byte(`{"type":"object","additionalProperties":false,"properties":{"material":{"type":"string"}}}`)
 	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: match})
 	rec := postCADRenderOnServer(t, srv, "in.step", readCADFixture(t, "synthetic/units_inch.step"), `{"render_mode":"technical"}`)
+	assertRenderRefusedBeforeAnySideEffect(t, rec, repo, store, q, errcode.InvalidOptions)
+}
+
+func TestCreateJobCADAutoViewRequiresManifestSupport(t *testing.T) {
+	repo, store, q := &fakeRepo{}, &fakeStorage{}, &fakeQueue{}
+	srv, _ := newTestServer(repo, store, q)
+	match := cadMatch("octoconv.render.cad", convert.OperationRender)
+	match.CapabilityVersion = 2
+	match.ParameterSchema = []byte(`{"type":"object","additionalProperties":false,"properties":{"view":{"type":"string","enum":["iso","top"]}}}`)
+	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: match})
+	rec := postCADRenderOnServer(t, srv, "in.step", readCADFixture(t, "synthetic/units_inch.step"), `{"view":"auto"}`)
 	assertRenderRefusedBeforeAnySideEffect(t, rec, repo, store, q, errcode.InvalidOptions)
 }
 
@@ -463,6 +474,9 @@ func TestCreateJobCADRenderWithPublishedManifest(t *testing.T) {
 	for _, tc := range []struct {
 		name, source, fixture, opts string
 	}{
+		{"automatic STEP camera", "step", "synthetic/units_inch.step", `{"view":"auto"}`},
+		{"automatic STL camera", "stl", "public/nasa-hubble-all-pieces.stl", `{"view":"auto","render_mode":"realistic","dimensions":false}`},
+		{"automatic IGES camera", "iges", "synthetic/surfaces_only.iges", `{"view":"auto","background":"transparent"}`},
 		{"all STEP options", "step", "synthetic/units_inch.step", `{"view":"top","size":512,"quality":"fine","background":"transparent","assume_unit":"cm","dimensions":false,"render_mode":"technical","material":"copper","color":"blue","finish":"polished"}`},
 		{"IGES realistic", "iges", "synthetic/surfaces_only.iges", `{"render_mode":"realistic"}`},
 		{"STL technical", "stl", "public/nasa-hubble-all-pieces.stl", `{"render_mode":"technical"}`},
@@ -478,9 +492,9 @@ func TestCreateJobCADRenderWithPublishedManifest(t *testing.T) {
 			if rec.Code != http.StatusAccepted {
 				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 			}
-			if repo.created == nil || repo.created.CapabilityID != "octoconv.render.cad" || repo.created.CapabilityVersion != 2 ||
+			if repo.created == nil || repo.created.CapabilityID != "octoconv.render.cad" || repo.created.CapabilityVersion != 3 ||
 				repo.created.DispatchOwner != "protocol" || q.enqueueCalls != 0 {
-				t.Fatalf("expected a job pinned to the v2 model render worker, got %+v", repo.created)
+				t.Fatalf("expected a job pinned to the v3 model render worker, got %+v", repo.created)
 			}
 			var want map[string]any
 			if err := json.Unmarshal([]byte(tc.opts), &want); err != nil {
@@ -499,5 +513,14 @@ func TestCreateJobCADRenderWithPublishedManifest(t *testing.T) {
 				t.Fatal("empty opts must be omitted from the response")
 			}
 		})
+	}
+}
+
+func TestCADAutomaticViewCannotBeAdvertisedAsV2(t *testing.T) {
+	if cadProtocolJob(convert.EngineCAD, convert.OperationRender, "octoconv.render.cad", 2, map[string]any{"view": "auto"}) {
+		t.Fatal("auto admitted on a legacy model worker")
+	}
+	if !cadProtocolJob(convert.EngineCAD, convert.OperationRender, "octoconv.render.cad", 2, map[string]any{"view": "iso"}) {
+		t.Fatal("existing v2 parameters stopped working")
 	}
 }

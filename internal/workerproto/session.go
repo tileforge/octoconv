@@ -46,29 +46,31 @@ func HashToken(wire string) (string, error) {
 }
 
 type storedSession struct {
-	ID       uuid.UUID
-	WorkerID uuid.UUID
-	Closed   bool
-	Expired  bool
+	ManifestSHA string
+	ID          uuid.UUID
+	WorkerID    uuid.UUID
+	Closed      bool
+	Expired     bool
 }
 
 type newSession struct {
-	ID        uuid.UUID
-	WorkerID  uuid.UUID
-	TokenHash string
-	Serial    string
-	IssuerSHA string
-	FreeSlots int
+	ManifestSHA string
+	ID          uuid.UUID
+	WorkerID    uuid.UUID
+	TokenHash   string
+	Serial      string
+	IssuerSHA   string
+	FreeSlots   int
 }
 
 func (r *Repo) openSession(ctx context.Context, s newSession) error {
 	_, err := r.pool.Exec(ctx, `
 		INSERT INTO worker_sessions (
-			id, worker_id, token_hash, cert_serial_decimal, issuer_sha256, free_slots, expires_at
+			id, worker_id, token_hash, cert_serial_decimal, issuer_sha256, free_slots, manifest_sha256, expires_at
 		) VALUES (
-			$1, $2, $3, $4, $5, $6, now() + interval '86400 seconds'
+			$1, $2, $3, $4, $5, $6, $7, now() + interval '86400 seconds'
 		)`,
-		s.ID, s.WorkerID, s.TokenHash, s.Serial, s.IssuerSHA, s.FreeSlots,
+		s.ID, s.WorkerID, s.TokenHash, s.Serial, s.IssuerSHA, s.FreeSlots, s.ManifestSHA,
 	)
 	if err != nil {
 		return fmt.Errorf("insert session: %w", err)
@@ -107,9 +109,9 @@ func (r *Repo) attemptTokenHash(ctx context.Context, attemptID uuid.UUID) (strin
 func (r *Repo) sessionByHash(ctx context.Context, tokenHash string) (storedSession, error) {
 	var s storedSession
 	err := r.pool.QueryRow(ctx, `
-		SELECT id, worker_id, closed_at IS NOT NULL, expires_at <= now()
+		SELECT id, worker_id, closed_at IS NOT NULL, expires_at <= now(), COALESCE(manifest_sha256, '')
 		FROM worker_sessions
-		WHERE token_hash = $1`, tokenHash).Scan(&s.ID, &s.WorkerID, &s.Closed, &s.Expired)
+		WHERE token_hash = $1`, tokenHash).Scan(&s.ID, &s.WorkerID, &s.Closed, &s.Expired, &s.ManifestSHA)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return storedSession{}, errSessionNotFound
 	}
@@ -119,17 +121,24 @@ func (r *Repo) sessionByHash(ctx context.Context, tokenHash string) (storedSessi
 	return s, nil
 }
 
-func (r *Repo) approvedDigest(ctx context.Context, workerID uuid.UUID) (string, bool, error) {
-	var digest string
+type approvedManifest struct {
+	digest          string
+	requireCADBuild bool
+}
+
+func (r *Repo) approvedManifest(ctx context.Context, workerID uuid.UUID) (approvedManifest, error) {
+	var approved approvedManifest
 	err := r.pool.QueryRow(ctx, `
-		SELECT manifest_sha256 FROM worker_identities WHERE worker_id = $1`, workerID).Scan(&digest)
+		SELECT manifest_sha256, EXISTS(
+			SELECT 1 FROM worker_capabilities WHERE worker_id = $1 AND id = 'octoconv.render.cad' AND version >= 3
+		) FROM worker_identities WHERE worker_id = $1`, workerID).Scan(&approved.digest, &approved.requireCADBuild)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", false, nil
+		return approvedManifest{}, nil
 	}
 	if err != nil {
-		return "", false, fmt.Errorf("read identity: %w", err)
+		return approvedManifest{}, fmt.Errorf("read identity: %w", err)
 	}
-	return digest, true, nil
+	return approved, nil
 }
 
 func (r *Repo) identityExists(ctx context.Context, workerID uuid.UUID) (bool, error) {

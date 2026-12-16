@@ -60,8 +60,10 @@ func TestCADRenderAllowsPNGOnly(t *testing.T) {
 	if err := json.Unmarshal(readPositiveFixture(t, "manifest-cad-render.json"), &model); err != nil {
 		t.Fatal(err)
 	}
-	v1, noPort := model.Capabilities[0], model.Capabilities[0]
+	v1, v2, noPort := model.Capabilities[0], model.Capabilities[0], model.Capabilities[0]
 	v1.Version = "1"
+	v2.Version = "2"
+	v2.ParameterSchema = json.RawMessage(`{"type":"object","properties":{"view":{"enum":["iso"]}}}`)
 	noPort.Outputs = noPort.Outputs[:1]
 	for _, tc := range []struct {
 		name     string
@@ -69,7 +71,8 @@ func TestCADRenderAllowsPNGOnly(t *testing.T) {
 		manifest []byte
 		links    int
 	}{
-		{"model v2", "stl", readPositiveFixture(t, "manifest-cad-render.json"), 2},
+		{"model v2", "stl", mustJSON(t, map[string]any{"capabilities": []capabilityDoc{v2}}), 2},
+		{"model v3", "stl", readPositiveFixture(t, "manifest-cad-render.json"), 2},
 		{"model v1", "step", mustJSON(t, map[string]any{"capabilities": []capabilityDoc{v1}}), 1},
 		{"model without measurements port", "iges", mustJSON(t, map[string]any{"capabilities": []capabilityDoc{noPort}}), 1},
 		{"drawing", "dxf", readPositiveFixture(t, "manifest-caddraw-render.json"), 1},
@@ -219,5 +222,70 @@ func TestCADRenderCompleteRejectsInvalidMeasurements(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A rollback can change the schema even when the worker ID is unchanged.
+func TestCADRenderRollbackProtectsQueuedOptions(t *testing.T) {
+	for _, version := range []string{"2", "3"} {
+		t.Run("rollback to v"+version, func(t *testing.T) {
+			ln := startWorkerListener(t)
+			full := readPositiveFixture(t, "manifest-cad-render.json")
+			live := ln.hello(t, full)
+			id := uuid.New()
+			_, err := jobs.NewRepo(live.pool).Create(t.Context(), jobs.CreateParams{
+				ID: id, ClientID: insertClient(t, live.pool), Operation: "render", Engine: "cad", SourceFormat: "step", TargetFormat: "png", DispatchOwner: "protocol", ProtocolAttemptBudget: time.Minute,
+				CapabilityID: "octoconv.render.cad", CapabilityVersion: 3, Opts: map[string]any{"view": "auto"},
+				Input: jobs.Input{Format: "step", ObjectKey: storage.InputKey(id, 0, "in.step"), SizeBytes: 4},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var model manifestDoc
+			if err := json.Unmarshal(full, &model); err != nil {
+				t.Fatal(err)
+			}
+			model.Capabilities[0].Version = json.Number(version)
+			model.Capabilities[0].ParameterSchema = json.RawMessage(`{"type":"object","properties":{"view":{"enum":["iso"]}},"additionalProperties":false}`)
+			narrow := mustJSON(t, map[string]any{"capabilities": model.Capabilities})
+			if err := ln.repo.Approve(t.Context(), live.workerID, narrow); err != nil {
+				t.Fatal(err)
+			}
+			status, body := pullOnce(t, live, 1)
+			var stale pullWire
+			if status != http.StatusOK || json.Unmarshal(body, &stale) != nil || len(stale.Assignments) != 0 || !stale.Control.Drain {
+				t.Fatalf("old session should drain: status %d, assignments %d", status, len(stale.Assignments))
+			}
+			live.manifest = narrow
+			replacement := helloAgain(t, live)
+			status, body = pullOnce(t, replacement, 1)
+			var blocked pullWire
+			if status != http.StatusOK || json.Unmarshal(body, &blocked) != nil || len(blocked.Assignments) != 0 || holdCount(t, live.pool, id) != 0 {
+				t.Fatalf("incompatible claim status %d, assignments %d", status, len(blocked.Assignments))
+			}
+			if err := ln.repo.Approve(t.Context(), live.workerID, full); err != nil {
+				t.Fatal(err)
+			}
+			live.manifest = full
+			status, body = pullOnce(t, helloAgain(t, live), 1)
+			var restored pullWire
+			if status != http.StatusOK || json.Unmarshal(body, &restored) != nil || len(restored.Assignments) != 1 || restored.Assignments[0].JobID != id.String() {
+				t.Fatalf("restored claim status %d, assignments %d", status, len(restored.Assignments))
+			}
+			var opts map[string]string
+			if err := json.Unmarshal(restored.Assignments[0].Parameters, &opts); err != nil || opts["view"] != "auto" {
+				t.Fatalf("options changed: %v %v", opts, err)
+			}
+		})
+	}
+}
+
+func TestCADRenderRejectsOldBinaryWithNewManifest(t *testing.T) {
+	ln := startWorkerListener(t)
+	live := ln.hello(t, readPositiveFixture(t, "manifest-cad-render.json"))
+	raw := helloBody(live.workerID, manifestDigest(live.manifest), 1)
+	status, _, body := doJSON(t, live.client, http.MethodPost, "https://"+live.addr+"/worker/v1/sessions", "", raw, nil)
+	if status != http.StatusForbidden || !bytes.Contains(body, []byte("manifest_mismatch")) {
+		t.Fatalf("legacy HELLO status %d, want 403 manifest_mismatch", status)
 	}
 }

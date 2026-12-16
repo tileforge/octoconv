@@ -175,7 +175,7 @@ The published assignment is [worker-protocol/examples/positive/pull-assignment.j
 
 The tracer fixture lists one artifact: role `primary`, ordinal `0`, format `png`, `byte_size` `1234`, `content_type` `image/png`, and a `sha256` of 64 `b` characters, plus `protocol_version` `2`. That body is [worker-protocol/examples/positive/complete.json](worker-protocol/examples/positive/complete.json).
 
-For `octoconv.render.cad` version 2 with a declared `measurements` output, the assignment also includes
+For `octoconv.render.cad` version 2 or 3 with a declared `measurements` output, the assignment also includes
 a PUT link for ordinal `1`. Completion can include one `measurements` artifact at that ordinal, with
 format `json`, content type `application/json` and a maximum size of 4 MiB. Its
 [measurements document](MEASUREMENTS.md) must match the input format. Object keys must be unique
@@ -208,7 +208,7 @@ The first capability is `octoconv.convert.image`, version `1`. `legacy` is opera
 
 The second capability is `octoconv.convert.imagepdf`, version `1`. The client operation is `convert`. It has no `legacy` object, one pair `png` to `pdf`, one `source`, one `primary`, and `parameter_schema` `{}`. The fixture is [worker-protocol/examples/positive/manifest-imagepdf.json](worker-protocol/examples/positive/manifest-imagepdf.json).
 
-Cad publishes four capabilities. A manifest holds one capability, and each operation and format pair has one approved owner. `octoconv.convert.cad`, version `1`, has legacy operation `convert` and engine `cad`. Its pairs are step to stl and iges to stl. `octoconv.render.cad`, version `2`, has legacy operation `render` and engine `cad`. Its pairs are step to png, iges to png, and stl to png. That render capability declares output role `measurements` with min 0 and max 1. `octoconv.convert.caddraw`, version `1`, has legacy operation `convert` and engine `cad`. Its pairs are dxf to svg, dxf to pdf, dwg to svg, dwg to pdf, and dwg to png. `octoconv.render.caddraw`, version `1`, has legacy operation `render` and engine `cad`. Its pairs are dxf to png and dwg to png, and it declares the same optional `measurements` output. The 3D render schema accepts optional `render_mode`, `material`, `color`, `finish`, `view`, `size`, `quality`, `background`, `assume_unit`, and `dimensions`. The API checks format-specific applicability as described in [CAD.md](CAD.md). The other three capabilities use `parameter_schema` `{}`. The fixtures are [worker-protocol/examples/positive/manifest-cad-convert.json](worker-protocol/examples/positive/manifest-cad-convert.json), [worker-protocol/examples/positive/manifest-cad-render.json](worker-protocol/examples/positive/manifest-cad-render.json), [worker-protocol/examples/positive/manifest-caddraw-convert.json](worker-protocol/examples/positive/manifest-caddraw-convert.json), and [worker-protocol/examples/positive/manifest-caddraw-render.json](worker-protocol/examples/positive/manifest-caddraw-render.json).
+Cad publishes four capabilities. A manifest holds one capability, and each operation and format pair has one approved owner. `octoconv.convert.cad`, version `1`, has legacy operation `convert` and engine `cad`. Its pairs are step to stl and iges to stl. `octoconv.render.cad`, version `3`, has legacy operation `render` and engine `cad`. Its pairs are step to png, iges to png, and stl to png. That render capability declares output role `measurements` with min 0 and max 1. `octoconv.convert.caddraw`, version `1`, has legacy operation `convert` and engine `cad`. Its pairs are dxf to svg, dxf to pdf, dwg to svg, dwg to pdf, and dwg to png. `octoconv.render.caddraw`, version `1`, has legacy operation `render` and engine `cad`. Its pairs are dxf to png and dwg to png, and it declares the same optional `measurements` output. The 3D render schema accepts optional `render_mode`, `material`, `color`, `finish`, `view`, `size`, `quality`, `background`, `assume_unit`, and `dimensions`. The API checks format-specific applicability as described in [CAD.md](CAD.md). The other three capabilities use `parameter_schema` `{}`. The fixtures are [worker-protocol/examples/positive/manifest-cad-convert.json](worker-protocol/examples/positive/manifest-cad-convert.json), [worker-protocol/examples/positive/manifest-cad-render.json](worker-protocol/examples/positive/manifest-cad-render.json), [worker-protocol/examples/positive/manifest-caddraw-convert.json](worker-protocol/examples/positive/manifest-caddraw-convert.json), and [worker-protocol/examples/positive/manifest-caddraw-render.json](worker-protocol/examples/positive/manifest-caddraw-render.json).
 
 `octoconv.convert.document`, version `1`, has legacy operation `convert` and engine `document`. Its twelve pairs are the LibreOffice pairs, in that order: docx, odt, xlsx, ods, pptx, and odp to pdf, then docx to odt, odt to docx, xlsx to ods, ods to xlsx, pptx to odp, and odp to pptx. It has one `source`, one `primary`, and `parameter_schema` `{}`. The fixture is [worker-protocol/examples/positive/manifest-document-convert.json](worker-protocol/examples/positive/manifest-document-convert.json). Approving this manifest moves a new document job with no options and no progress webhook to the external worker when its attempt budget is at most `file_link_max_ttl`. A document job with options, a progress webhook, a longer budget, or no approved manifest is refused with 422 before upload. A stranded asynq document row is failed. The external worker is the only executor.
 
@@ -222,14 +222,27 @@ Cad publishes four capabilities. A manifest holds one capability, and each opera
 
 `octoconv.convert.pandoc`, version `1`, has legacy operation `convert` and engine `pandoc`. Its thirty-two pairs are the `pandocPairTable` pairs, in the order written in that table: md to html, docx, epub, rst, org, and latex; rst to html, docx, epub, and md; org to html, docx, epub, and md; latex to html, docx, epub, and md; html to md, docx, epub, rst, and latex; docx to md, html, rst, org, latex, and epub; epub to md, html, and docx. It has one `source`, one `primary`, and a `parameter_schema` that closes `standalone`, `toc`, `number_sections`, `section_divs`, and `wrap` (`auto`, `none`, `preserve`). The fixture is [worker-protocol/examples/positive/manifest-pandoc-convert.json](worker-protocol/examples/positive/manifest-pandoc-convert.json). Approving this manifest moves a new pandoc job, including standalone, toc, number_sections, section_divs, wrap, and `progress_webhook`, to the external worker when its attempt budget is at most `file_link_max_ttl`. Normalized options travel on the assignment as `parameters`. A longer budget, or a job with no approved manifest, is refused with 422 before upload. An option key outside that schema is rejected before upload. The in-repo pandoc process, the pandoc queue, and reconciler re-enqueue are gone. A stranded pandoc row stays queued. That queue was not observed empty, and this change does not fail those rows. This change does not approve the manifest.
 
-A CAD job requires an approved capability for its operation and formats and an attempt budget within `file_link_max_ttl`. The API refuses a cad job that opts into progress webhooks before storing its upload. The API pins the job to the approved capability ID and version. For a 3D render, version 2 carries the requested options in assignment `parameters`. Omitted and empty `opts` both omit `parameters`. The API forwards only the options supplied. The worker honors an explicit `render_mode`. If omitted, it selects `realistic` when `material`, `color` or `finish` is present and `technical` otherwise, before applying surface defaults. Version 1 model renders, CAD converts, and drawing jobs accept empty options only.
+A CAD job requires an approved capability for its operation and formats and an attempt budget within `file_link_max_ttl`. The API refuses a cad job that opts into progress webhooks before storing its upload. The API pins the job to the approved capability ID and version. For a 3D render, version 2 or 3 carries the requested options in assignment `parameters`. Omitted and empty `opts` both omit `parameters`. The API forwards only the options supplied. The worker honors an explicit `render_mode`. If omitted, it selects `realistic` when `material`, `color` or `finish` is present and `technical` otherwise, before applying surface defaults. Version 1 model renders, CAD converts, and drawing jobs accept empty options only.
 
 #### Switching the CAD model render version
+
+Only the CAD model render capability changes to version 3. Worker Protocol stays at 2.
+Install the core migration and updated API before approving a v3 manifest. Use the exact
+manifest file from the same build as the worker. On HELLO the worker sends the digest of
+its embedded file as `extensions.cad_render_manifest_sha256`. For v3 the core requires it
+to match the approved file and the configured manifest digest. This checks build compatibility.
+
+When the approved digest changes, existing CAD render sessions drain at the next pull.
+Active attempts can still complete. A queued job stays pinned to its capability version.
+The scheduler also checks stored parameters against the approved schema before claiming
+a model render. Incompatible jobs wait without starting another attempt. Restore a compatible
+image and manifest before their deadlines. The same procedure applies to changes of the
+parameter schema within one capability version.
 
 Use this sequence for both rollout and rollback. A job keeps the capability version selected during
 admission. An upload can still be in progress when the queue looks empty.
 
-1. Save the worker ID, approved manifest and each affected active preset before enabling v2 options.
+1. Save the worker ID, approved manifest and each affected active preset before enabling new options.
    Run `manage-presets show --name NAME` for system scope and include `--client-id ID` for client
    overrides. Record the scope, name, operation, target, options and description. Client presets take
    precedence over system presets. Inventory workflows and callers pinned to the outgoing version.
@@ -247,7 +260,7 @@ admission. An upload can still be in progress when the queue looks empty.
    - If the preset is inactive, POST the saved definition including its name to the collection.
    - If it is active, even under another operation, PUT the definition to `/{name}` under the
      collection with the current active `expected_version`. On conflict, recheck the active version.
-   - Check the resulting operation and scope. Retire v2-only names without a compatible definition
+   - Check the resulting operation and scope. Retire incompatible names without a compatible definition
      and check whether a system preset would become visible.
 5. Reapprove the replacement manifest **under the outgoing worker ID**. Approval replaces that
    identity's format claims. Start the matching worker and verify its session and version.

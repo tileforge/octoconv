@@ -204,14 +204,25 @@ func (h *Handler) handleHello(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusBadRequest, "invalid_message")
 		return
 	}
-	approved, found, err := h.repo.approvedDigest(r.Context(), certID)
+	approved, err := h.repo.approvedManifest(r.Context(), certID)
 	if err != nil {
 		writeCode(w, http.StatusInternalServerError, "invalid_message")
 		return
 	}
-	if !found || approved != req.ManifestSHA256 {
+	if approved.digest != req.ManifestSHA256 {
 		writeCode(w, http.StatusForbidden, "manifest_mismatch")
 		return
+	}
+	// Older binaries hash any configured manifest. The model renderer also
+	// supplies the digest embedded at build time for v3 and later.
+	if approved.requireCADBuild {
+		var ext struct {
+			Digest string `json:"cad_render_manifest_sha256"`
+		}
+		if json.Unmarshal(req.Extensions, &ext) != nil || ext.Digest != approved.digest {
+			writeCode(w, http.StatusForbidden, "manifest_mismatch")
+			return
+		}
 	}
 	serial, err := certSerial(leaf)
 	if err != nil {
@@ -234,12 +245,13 @@ func (h *Handler) handleHello(w http.ResponseWriter, r *http.Request) {
 	}
 	sessionID := uuid.New()
 	if err := h.repo.openSession(r.Context(), newSession{
-		ID:        sessionID,
-		WorkerID:  certID,
-		TokenHash: tokenHash,
-		Serial:    serial,
-		IssuerSHA: issuerSHA256(leaf),
-		FreeSlots: int(slots),
+		ManifestSHA: approved.digest,
+		ID:          sessionID,
+		WorkerID:    certID,
+		TokenHash:   tokenHash,
+		Serial:      serial,
+		IssuerSHA:   issuerSHA256(leaf),
+		FreeSlots:   int(slots),
 	}); err != nil {
 		writeCode(w, http.StatusInternalServerError, "invalid_message")
 		return

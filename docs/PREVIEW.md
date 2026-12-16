@@ -16,7 +16,7 @@ preview engine. What CAD did not decide, apart from that shape, stays under Not 
 | background | `opaque` (white #FFFFFF, the default) or `transparent` (alpha 0) | `background` |
 | 3D framing | orthographic, the model's bounding box fitted with a margin of `0.06` of the frame on every side, centred. A sheet seen edge-on gets a thin profile in the surface color when it projects to less than one pixel | the 3D renderer |
 | DXF framing | top-down, letterboxed with a margin of at least `0.03` of the frame, centred, never cropped or stretched | the DXF letterbox |
-| 3D views | `iso` (the default), `front`, `back`, `left`, `right`, `top`, `bottom` | `view` |
+| 3D views | `iso` (the default), `front`, `back`, `left`, `right`, `top`, `bottom`, `auto` | `view` |
 | DXF views | `top` only; any `view` on a DXF render is refused with 422 `opts_not_applicable` | `view` |
 | measurements | the worker computes the measurements together with the PNG. The optional `measurements` output requires its own upload link | docs/MEASUREMENTS.md |
 | dimensions | enabled by default for 3D renders; `dimensions: false` returns the unannotated PNG | `dimensions` |
