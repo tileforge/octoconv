@@ -306,6 +306,11 @@ func cadDocOnly(t *testing.T, tag string) CADOpts {
 			continue
 		}
 		switch fv := f.Field(i); fv.Kind() {
+		case reflect.Slice:
+			if tag != "body_surfaces" {
+				t.Fatalf("unexpected array option %s", tag)
+			}
+			o.BodySurfaces = []CADBodySurface{{Body: 0, Material: "steel"}}
 		case reflect.String:
 			if tag == "layout" {
 				fv.SetString("Sheet")
@@ -506,6 +511,10 @@ func TestCADDocMatchesTheCode(t *testing.T) {
 			}
 			if closed, ok := cadDocClosed(tag); ok {
 				cadDocSameSet(t, "values of "+tag, cadDocTicks(r[1]), closed)
+			} else if tag == "body_surfaces" {
+				if want := fmt.Sprintf("`1..%d` entries", CADMaxBodySurfaces); r[1] != want {
+					t.Errorf("body_surfaces range %q, want %q", r[1], want)
+				}
 			} else if tag == "size" {
 				if want := fmt.Sprintf("`%d..%d`", CADMinRenderSize, CADMaxRenderSize); r[1] != want {
 					t.Errorf("docs/CAD.md size values %q, want %q", r[1], want)

@@ -524,7 +524,7 @@ components:
         well-formed option that does not apply to the operation and source
         format is 422 opts_not_applicable. Which options each operation and
         format accepts is in docs/CAD.md. Submitting options requires a 3D
-        render worker with render capability version 2 or 3. Automatic camera selection requires version 3.
+        render worker with render capability version 2 or 3. Automatic views, source colors and per-solid overrides require version 3.
       properties:
         view:
           type: string
@@ -569,8 +569,33 @@ components:
             Lighting for STEP, IGES or STL renders to PNG. Technical uses simple
             shading. Realistic adds reflections, soft shadows and surface texture.
             Both modes accept all surface options. If omitted, the mode is
-            realistic when any of material, color or finish is supplied, even
+            realistic when material, color, finish or body_surfaces is supplied, even
             at its default value. Otherwise the mode is technical.
+        body_surfaces:
+          type: array
+          minItems: 1
+          maxItems: 127
+          description: Per-solid overrides for STEP and IGES. Index bodies from zero in measurements order. Use each index once. Each entry must override at least one surface property.
+          items:
+            type: object
+            required: [body]
+            additionalProperties: false
+            minProperties: 2
+            properties:
+              body:
+                type: integer
+                minimum: 0
+                maximum: 2147483647
+              material:
+                type: string
+                enum: [steel, copper, aluminum]
+              color:
+                type: string
+                enum: [natural, blue, black, source]
+                description: Only STEP supports source colors.
+              finish:
+                type: string
+                enum: [bare, polished, anodized, matte_powder_coat]
         material:
           type: string
           enum: [steel, copper, aluminum]
