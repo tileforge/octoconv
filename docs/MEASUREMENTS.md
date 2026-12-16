@@ -80,7 +80,9 @@ and leave its outer edge fully transparent. A PNG that fails the check is `cad_e
 A 3D model must span at least half the frame, with a margin of at least 3% on every side. A shaded part must
 occupy 2% to 90% of the frame, with visible surface contrast across at least 0.1% of the frame. A surface
 pixel counts toward that contrast when its brightness is at least 20 levels below white on an 8-bit scale.
-For a thin part, the check looks for a visible profile along its projected length. A DXF preview needs ink that spans at least half its
+For a thin part, the check looks for a visible profile along its projected length. An edge-on folded
+sheet can also pass when visible legs span both axes near the edges of its projected box.
+A DXF preview needs ink that spans at least half its
 letterbox and stays inside it.
 
 For a 3D render with dimensions enabled (the default), this check runs on the model PNG before any

@@ -560,6 +560,15 @@ components:
             output; unknown and client-assumed units are labeled explicitly.
             False returns the unannotated PNG. Applies only to 3D
             render jobs; dxf and convert reject this option even when false.
+        render_mode:
+          type: string
+          enum: [technical, realistic]
+          description: >-
+            Lighting for STEP, IGES or STL renders to PNG. Technical uses simple
+            shading. Realistic adds reflections, soft shadows and surface texture.
+            Both modes accept all surface options. If omitted, the mode is
+            realistic when any of material, color or finish is supplied, even
+            at its default value. Otherwise the mode is technical.
         material:
           type: string
           enum: [steel, copper, aluminum]

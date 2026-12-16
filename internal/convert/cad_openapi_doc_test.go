@@ -290,6 +290,12 @@ func TestCADOpenAPIMatchesTheCode(t *testing.T) {
 						t.Errorf("CADOpts.%s enum value %q is refused by ParseCADOpts: %v", tag, v, err)
 					}
 				}
+				if tag == "render_mode" {
+					if d, ok := p["default"]; ok {
+						t.Errorf("CADOpts.render_mode has a fixed default %q, but it depends on the surface options", d)
+					}
+					break
+				}
 				if s := def.String(); s != "" {
 					if p["default"] != s {
 						t.Errorf("CADOpts.%s default is %q, the code resolves %q", tag, p["default"], s)

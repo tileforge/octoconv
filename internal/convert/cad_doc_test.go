@@ -283,6 +283,8 @@ func cadDocClosed(tag string) (map[string]bool, bool) {
 		return cadBackgrounds, true
 	case "assume_unit":
 		return cadUnits, true
+	case "render_mode":
+		return cadRenderModes, true
 	case "material":
 		return cadMaterials, true
 	case "color":

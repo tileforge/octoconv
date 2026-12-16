@@ -53,6 +53,7 @@ draws a square PNG preview and computes its measurements (see Outputs). Any othe
 | `background` | `opaque`, `transparent` | `opaque` |
 | `assume_unit` | `mm`, `cm`, `m`, `inch`, `foot`, `micrometre` | `none` |
 | `dimensions` | `true`, `false` | `true` |
+| `render_mode` | `technical`, `realistic` | `technical` unless a surface option is supplied |
 | `material` | `steel`, `copper`, `aluminum` | `steel` |
 | `color` | `natural`, `blue`, `black` | `natural` |
 | `finish` | `bare`, `polished`, `anodized`, `matte_powder_coat` | `bare` |
@@ -62,15 +63,23 @@ draws a square PNG preview and computes its measurements (see Outputs). Any othe
 IGES model. An IGES model with no solid is sewn at tolerance 1e-6 before meshing. Sewing runs for IGES only,
 and a volume is reported only when every face joins a closed valid solid (docs/MEASUREMENTS.md).
 `background` `opaque` is white #FFFFFF; `transparent` leaves the background at alpha 0.
-Studio lighting and reflections reveal the curvature and creases of a 3D surface. If a sheet projects to less
-than one pixel in the selected view, the preview shows a thin profile in the surface color.
 `assume_unit` names the unit of a file that declares none; its default `none` assumes nothing, and it never
 overrides a declared unit (docs/MEASUREMENTS.md, Unit sources). An unknown option, a value outside its set or
 a `size` outside the range is `invalid_options`.
 
-For a STEP, IGES, or STL preview, `material`, `color`, and `finish` set the appearance of the whole model.
+For STEP, IGES and STL previews, `render_mode` controls lighting. The `technical` mode uses simple
+shading to show the model's shape, color and surface roughness. The `realistic` mode adds studio
+reflections, soft shadows and surface texture. If a sheet projects to less than one pixel in the selected view,
+the preview shows a thin profile in the surface color.
+
+An explicit `render_mode` always wins. If you omit it, the worker selects `realistic` when you supply
+`material`, `color` or `finish`, even at their default values. Otherwise it selects `technical`.
+For example, `opts={"color":"blue"}` gives a realistic preview, and
+`opts={"render_mode":"technical","color":"blue"}` gives a blue technical preview.
+
+Both modes accept all combinations of `material`, `color` and `finish` for the whole model.
 `natural` shows the selected metal's color for bare, polished, and anodized surfaces. A natural matte
-powder coat is neutral gray. Any combination is valid. For example, submit
+powder coat is neutral gray. For blue anodized aluminum, submit
 `operation=render`, `target=png`, and `opts={"material":"aluminum","color":"blue","finish":"anodized"}`.
 The surface settings affect only the PNG. Model geometry and measurements come from the input file.
 
@@ -99,15 +108,15 @@ The annotation font is the embedded Go Regular font. DXF drawings retain their o
 | `convert` | `iges` | `quality` |
 | `convert` | `dxf` | `layout` |
 | `convert` | `dwg` | `layout` |
-| `render` | `step` | `view`, `size`, `quality`, `background`, `assume_unit`, `dimensions`, `material`, `color`, `finish` |
-| `render` | `iges` | `view`, `size`, `quality`, `background`, `assume_unit`, `dimensions`, `material`, `color`, `finish` |
-| `render` | `stl` | `view`, `size`, `background`, `assume_unit`, `dimensions`, `material`, `color`, `finish` |
+| `render` | `step` | `view`, `size`, `quality`, `background`, `assume_unit`, `dimensions`, `render_mode`, `material`, `color`, `finish` |
+| `render` | `iges` | `view`, `size`, `quality`, `background`, `assume_unit`, `dimensions`, `render_mode`, `material`, `color`, `finish` |
+| `render` | `stl` | `view`, `size`, `background`, `assume_unit`, `dimensions`, `render_mode`, `material`, `color`, `finish` |
 | `render` | `dxf` | `size`, `background`, `assume_unit`, `layout` |
 | `render` | `dwg` | `size`, `background`, `assume_unit`, `layout` |
 
-Submitting options requires an approved version 2 model render worker. Deployments with the version 1
-render manifest accept previews with omitted or empty `opts`. Drawing and conversion workers currently
-accept jobs with omitted or empty `opts` only.
+Submitting options requires an approved version 2 model render worker whose manifest lists those
+options. The API rejects `render_mode` before storing the upload if the manifest lacks support for it.
+The version 1 model render worker, drawing workers and conversion workers accept only omitted or empty `opts`.
 
 A well-formed option outside this table for its operation and format is refused at create with 422
 `opts_not_applicable`, before the upload is stored. A DXF or DWG is drawn top-down, so `view` does not apply to it.

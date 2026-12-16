@@ -47,6 +47,9 @@ func TestCreateJobCADOptsRejections(t *testing.T) {
 		{"unit on convert", `{"assume_unit":"inch"}`, errcode.OptsNotApplicable},
 		{"dimensions on convert", `{"dimensions":true}`, errcode.OptsNotApplicable},
 		{"dimensions false on convert", `{"dimensions":false}`, errcode.OptsNotApplicable},
+		{"mode on convert", `{"render_mode":"technical"}`, errcode.OptsNotApplicable},
+		{"unknown mode", `{"render_mode":"draft"}`, errcode.InvalidOptions},
+		{"null mode", `{"render_mode":null}`, errcode.InvalidOptions},
 		{"material on convert", `{"material":"steel"}`, errcode.OptsNotApplicable},
 		{"color on convert", `{"color":"black"}`, errcode.OptsNotApplicable},
 		{"finish on convert", `{"finish":"anodized"}`, errcode.OptsNotApplicable},
@@ -181,6 +184,7 @@ func TestCreateJobRenderOptionsRequireUpdatedManifest(t *testing.T) {
 		opts     string
 	}{
 		{"step", "in.step", "public/LM8UU.step", ` { "size" : 512, "view":"top" }`},
+		{"mode", "in.step", "public/LM8UU.step", `{"render_mode":"realistic"}`},
 		{"surface", "in.step", "public/LM8UU.step", `{"material":"copper","color":"black","finish":"polished"}`},
 		{"iges", "in.iges", "synthetic/surfaces_only.iges", `{"quality":"draft"}`},
 		{"stl", "in.stl", "public/nasa-hubble-all-pieces.stl", `{"background":"transparent"}`},
@@ -228,6 +232,7 @@ func TestCreateJobDXFRenderViewOrQualityIsOptsNotApplicable(t *testing.T) {
 		`{"background":"transparent","quality":"draft"}`,
 		`{"dimensions":true}`,
 		`{"dimensions":false}`,
+		`{"render_mode":"technical"}`,
 		`{"material":"copper"}`,
 		`{"color":"blue"}`,
 		`{"finish":"matte_powder_coat"}`,
@@ -385,6 +390,7 @@ func TestCreateJobDWGRenderViewOrQualityIsOptsNotApplicable(t *testing.T) {
 		`{"background":"transparent","quality":"draft"}`,
 		`{"dimensions":true}`,
 		`{"dimensions":false}`,
+		`{"render_mode":"technical"}`,
 		`{"material":"copper"}`,
 		`{"color":"blue"}`,
 		`{"finish":"matte_powder_coat"}`,
@@ -413,6 +419,17 @@ func TestCreateJobCADRenderOptionsRejectUnknownCapabilityVersion(t *testing.T) {
 	assertRenderRefusedBeforeAnySideEffect(t, rec, repo, store, q, errcode.OptsNotApplicable)
 }
 
+func TestCreateJobCADRenderModeRequiresManifestSupport(t *testing.T) {
+	repo, store, q := &fakeRepo{}, &fakeStorage{}, &fakeQueue{}
+	srv, _ := newTestServer(repo, store, q)
+	match := cadMatch("octoconv.render.cad", convert.OperationRender)
+	match.CapabilityVersion = 2
+	match.ParameterSchema = []byte(`{"type":"object","additionalProperties":false,"properties":{"material":{"type":"string"}}}`)
+	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: match})
+	rec := postCADRenderOnServer(t, srv, "in.step", readCADFixture(t, "synthetic/units_inch.step"), `{"render_mode":"technical"}`)
+	assertRenderRefusedBeforeAnySideEffect(t, rec, repo, store, q, errcode.InvalidOptions)
+}
+
 func TestCreateJobCADRenderWithPublishedManifest(t *testing.T) {
 	raw, err := os.ReadFile("../../docs/worker-protocol/examples/positive/manifest-cad-render.json")
 	if err != nil {
@@ -438,7 +455,9 @@ func TestCreateJobCADRenderWithPublishedManifest(t *testing.T) {
 	for _, tc := range []struct {
 		name, source, fixture, opts string
 	}{
-		{"all STEP options", "step", "synthetic/units_inch.step", `{"view":"top","size":512,"quality":"fine","background":"transparent","assume_unit":"cm","dimensions":false,"material":"copper","color":"blue","finish":"polished"}`},
+		{"all STEP options", "step", "synthetic/units_inch.step", `{"view":"top","size":512,"quality":"fine","background":"transparent","assume_unit":"cm","dimensions":false,"render_mode":"technical","material":"copper","color":"blue","finish":"polished"}`},
+		{"IGES realistic", "iges", "synthetic/surfaces_only.iges", `{"render_mode":"realistic"}`},
+		{"STL technical", "stl", "public/nasa-hubble-all-pieces.stl", `{"render_mode":"technical"}`},
 		{"IGES material", "iges", "synthetic/surfaces_only.iges", `{"material":"aluminum"}`},
 		{"STL color and finish", "stl", "public/nasa-hubble-all-pieces.stl", `{"color":"black","finish":"anodized"}`},
 		{"no options", "step", "synthetic/units_inch.step", `{}`},
