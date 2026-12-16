@@ -24,6 +24,7 @@ import (
 
 	"github.com/tileforge/octoconv/internal/convert"
 	"github.com/tileforge/octoconv/internal/jobs"
+	"github.com/tileforge/octoconv/internal/measurements"
 	"github.com/tileforge/octoconv/internal/storage"
 )
 
@@ -591,17 +592,20 @@ func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemp
 		if err != nil {
 			return err
 		}
-		var status, target, engine string
+		var status, source, target, engine string
 		var snapshotID *uuid.UUID
 		if err := tx.QueryRow(ctx, `
-			SELECT status, target_format, engine, workflow_snapshot_id
-			FROM jobs WHERE id = $1`, jobID).Scan(&status, &target, &engine, &snapshotID); err != nil {
+			SELECT status, COALESCE(source_format, ''), target_format, engine, workflow_snapshot_id
+			FROM jobs WHERE id = $1`, jobID).Scan(&status, &source, &target, &engine, &snapshotID); err != nil {
 			return fmt.Errorf("read job: %w", err)
 		}
 		var stepID uuid.UUID
+		var capabilityID string
+		var capabilityVersion int
 		err = tx.QueryRow(ctx, `
-			SELECT step_id FROM worker_slot_holds
-			WHERE id = $1 AND session_id = $2`, attemptID, sess.ID).Scan(&stepID)
+			SELECT step_id, COALESCE(capability_id, ''), COALESCE(capability_version, 0)
+			FROM worker_slot_holds WHERE id = $1 AND session_id = $2`, attemptID, sess.ID).
+			Scan(&stepID, &capabilityID, &capabilityVersion)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errAttemptInactive
 		}
@@ -632,21 +636,20 @@ func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemp
 			if stepIndex < 0 {
 				return &completeFailure{status: http.StatusConflict, code: "artifact_rejected"}
 			}
+			source = snap.Steps[stepIndex].SourceFormat
 			wantFormat = snap.Steps[stepIndex].TargetFormat
 			if snap.Steps[stepIndex].LegacyEngine != "" {
 				limitEngine = snap.Steps[stepIndex].LegacyEngine
 			}
 		}
+		role, err := secondaryOutputRole(ctx, tx, limitEngine, capabilityID, capabilityVersion)
+		if err != nil {
+			return err
+		}
 		maxOut := protocolOutputLimit(limitEngine, wantFormat)
-		primary, report, matched := matchCompleteArtifacts(limitEngine, arts, wantFormat, maxOut)
+		pieces, matched := matchCompleteArtifacts(role, arts, wantFormat, maxOut)
 		if !matched {
 			return &completeFailure{status: http.StatusConflict, code: "artifact_rejected"}
-		}
-		pieces := []completeArtifact{primary}
-		ordinals := []int{0}
-		if report != nil {
-			pieces = append(pieces, *report)
-			ordinals = append(ordinals, 1)
 		}
 		dsts := make([]string, 0, len(pieces))
 		gotSizes := make([]int64, 0, len(pieces))
@@ -655,9 +658,9 @@ func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemp
 			if kind != numOK {
 				return &completeFailure{status: http.StatusConflict, code: "artifact_rejected"}
 			}
-			src := storage.AttemptOutputKey(attemptID, ordinals[i])
-			dst := storage.AcceptedOutputKey(jobID, attemptID, ordinals[i], piece.SHA256)
-			gotSize, err := h.copyMatched(ctx, tx, src, dst, piece.SHA256, size, maxOut)
+			src := storage.AttemptOutputKey(attemptID, i)
+			dst := storage.AcceptedOutputKey(jobID, attemptID, i, piece.SHA256)
+			gotSize, err := h.copyMatched(ctx, tx, src, dst, source, piece, size, maxOut)
 			if err != nil {
 				if rmErr := h.removeUnnamedCopies(ctx, tx, dsts...); rmErr != nil {
 					return rmErr
@@ -793,7 +796,7 @@ func takeStoredComplete(ctx context.Context, tx pgx.Tx, sessionID uuid.UUID, key
 	return true, nil
 }
 
-func (h *Handler) copyMatched(ctx context.Context, tx pgx.Tx, src, dst, sha string, size, maxOut int64) (int64, error) {
+func (h *Handler) copyMatched(ctx context.Context, tx pgx.Tx, src, dst, sourceFormat string, art completeArtifact, size, maxOut int64) (int64, error) {
 	err := h.store.Copy(ctx, src, dst)
 	if errors.Is(err, storage.ErrNotFound) {
 		return 0, &completeFailure{status: http.StatusConflict, code: "artifact_rejected"}
@@ -818,11 +821,11 @@ func (h *Handler) copyMatched(ctx context.Context, tx pgx.Tx, src, dst, sha stri
 	if err != nil {
 		return 0, &completeFailure{status: http.StatusInternalServerError, code: "invalid_message"}
 	}
-	sum, err := hashReader(rc)
+	valid, err := verifyArtifact(rc, art, sourceFormat, size)
 	if err != nil {
 		return 0, &completeFailure{status: http.StatusInternalServerError, code: "invalid_message"}
 	}
-	if sum != sha {
+	if !valid {
 		return 0, h.rejectCopied(ctx, tx, dst)
 	}
 	return gotSize, nil
@@ -869,53 +872,34 @@ func (h *Handler) acceptCopied(ctx context.Context, tx pgx.Tx, jobID, attemptID 
 	if len(pieces) == 1 {
 		return h.jobsRepo.AcceptProtocol(ctx, tx, jobID, attemptID, out)
 	}
-	report := jobs.Output{
+	extra := jobs.Output{
 		Ordinal:     1,
 		ObjectKey:   dsts[1],
-		Filename:    "report.json",
+		Filename:    pieces[1].Role + ".json",
 		Format:      pieces[1].Format,
 		SizeBytes:   gotSizes[1],
 		ContentType: pieces[1].ContentType,
-		Role:        jobs.OutputRoleReport,
+		Role:        pieces[1].Role,
 	}
-	return h.jobsRepo.AcceptProtocol(ctx, tx, jobID, attemptID, out, report)
+	return h.jobsRepo.AcceptProtocol(ctx, tx, jobID, attemptID, out, extra)
 }
 
-func matchCompleteArtifacts(engine string, arts []completeArtifact, wantFormat string, maxOut int64) (completeArtifact, *completeArtifact, bool) {
-	if engine != convert.EngineProbe {
-		if len(arts) != 1 || !primaryArtifactMatches(arts[0], wantFormat, maxOut) {
-			return completeArtifact{}, nil, false
-		}
-		return arts[0], nil, true
+// Return the artifacts in ordinal order. Reports are required, measurements optional.
+func matchCompleteArtifacts(role string, arts []completeArtifact, wantFormat string, maxOut int64) ([]completeArtifact, bool) {
+	if len(arts) == 1 {
+		return arts, role != jobs.OutputRoleReport && primaryArtifactMatches(arts[0], wantFormat, maxOut)
 	}
-	if len(arts) != 2 {
-		return completeArtifact{}, nil, false
+	if len(arts) != 2 || role == "" {
+		return nil, false
 	}
-	var primary completeArtifact
-	var report completeArtifact
-	var havePrimary, haveReport bool
-	for _, art := range arts {
-		switch art.Role {
-		case "primary":
-			if havePrimary || !primaryArtifactMatches(art, wantFormat, maxOut) {
-				return completeArtifact{}, nil, false
-			}
-			primary = art
-			havePrimary = true
-		case "report":
-			if haveReport || !reportArtifactListed(art, maxOut) {
-				return completeArtifact{}, nil, false
-			}
-			report = art
-			haveReport = true
-		default:
-			return completeArtifact{}, nil, false
-		}
+	primary, extra := arts[0], arts[1]
+	if extra.Role == jobs.OutputRolePrimary {
+		primary, extra = extra, primary
 	}
-	if !havePrimary || !haveReport {
-		return completeArtifact{}, nil, false
+	if !primaryArtifactMatches(primary, wantFormat, maxOut) || extra.Role != role || !jsonArtifactListed(extra, maxOut) {
+		return nil, false
 	}
-	return primary, &report, true
+	return []completeArtifact{primary, extra}, true
 }
 
 func primaryArtifactMatches(art completeArtifact, wantFormat string, maxOut int64) bool {
@@ -926,7 +910,10 @@ func primaryArtifactMatches(art completeArtifact, wantFormat string, maxOut int6
 	return kind == numOK && size <= maxOut
 }
 
-func reportArtifactListed(art completeArtifact, maxOut int64) bool {
+// Allow room for the model worker's 1 MiB draft to expand during unit conversion.
+const maxMeasurementsBytes = 4 << 20
+
+func jsonArtifactListed(art completeArtifact, maxOut int64) bool {
 	if art.Format != "json" || art.ContentType != convert.MIMEType("json") {
 		return false
 	}
@@ -935,6 +922,9 @@ func reportArtifactListed(art completeArtifact, maxOut int64) bool {
 		return false
 	}
 	size, kind := integerToken(art.ByteSize)
+	if art.Role == jobs.OutputRoleMeasurements {
+		maxOut = min(maxOut, maxMeasurementsBytes)
+	}
 	return kind == numOK && size >= 0 && size <= maxOut
 }
 
@@ -1027,13 +1017,26 @@ func parseArtifacts(raw json.RawMessage) ([]completeArtifact, error) {
 	return arts, nil
 }
 
-func hashReader(rc io.ReadCloser) (string, error) {
+func verifyArtifact(rc io.ReadCloser, art completeArtifact, sourceFormat string, size int64) (bool, error) {
 	defer rc.Close()
 	sum := sha256.New()
-	if _, err := io.Copy(sum, rc); err != nil {
-		return "", err
+	if art.Role == jobs.OutputRoleMeasurements {
+		raw, err := io.ReadAll(io.LimitReader(rc, size+1))
+		if err != nil {
+			return false, err
+		}
+		if int64(len(raw)) != size {
+			return false, nil
+		}
+		doc, err := measurements.Validate(raw)
+		if err != nil || doc.Format != sourceFormat || doc.Format == measurements.FormatDXF {
+			return false, nil
+		}
+		sum.Write(raw)
+	} else if _, err := io.Copy(sum, rc); err != nil {
+		return false, err
 	}
-	return hex.EncodeToString(sum.Sum(nil)), nil
+	return hex.EncodeToString(sum.Sum(nil)) == art.SHA256, nil
 }
 
 func (h *Handler) writeControl(w http.ResponseWriter, r *http.Request, sessionID uuid.UUID) {
@@ -2045,13 +2048,17 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 	outputs := []fileLinkWire{{
 		Role: "primary", Ordinal: 0, Format: outputFormat, Href: putURL, ExpiresAt: "",
 	}}
-	if engine == convert.EngineProbe {
-		reportURL, err := h.store.PresignPut(ctx, storage.AttemptOutputKey(attemptID, 1), putTTL)
+	role, err := secondaryOutputRole(ctx, tx, engine, capabilityID, capabilityVersion)
+	if err != nil {
+		return claimDecision{}, err
+	}
+	if role != "" {
+		url, err := h.store.PresignPut(ctx, storage.AttemptOutputKey(attemptID, 1), putTTL)
 		if err != nil {
-			return claimDecision{}, fmt.Errorf("presign report: %w", err)
+			return claimDecision{}, fmt.Errorf("presign %s: %w", role, err)
 		}
 		outputs = append(outputs, fileLinkWire{
-			Role: "report", Ordinal: 1, Format: "json", Href: reportURL,
+			Role: role, Ordinal: 1, Format: "json", Href: url,
 		})
 	}
 	var optsRaw []byte
@@ -2093,6 +2100,28 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 			Control: controlWire{CancelAttemptIDs: cancelIDs, Drain: false, Terminate: false},
 		},
 	}, nil
+}
+
+func secondaryOutputRole(ctx context.Context, tx pgx.Tx, engine, capability string, version int) (string, error) {
+	if engine == convert.EngineProbe {
+		return jobs.OutputRoleReport, nil
+	}
+	if engine != convert.EngineCAD || capability != "octoconv.render.cad" || version != 2 {
+		return "", nil
+	}
+	var enabled bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM worker_capability_ports
+			WHERE capability_id = $1 AND capability_version = $2
+			  AND direction = 'output' AND role = 'measurements' AND max_count = 1
+		)`, capability, version).Scan(&enabled); err != nil {
+		return "", fmt.Errorf("read measurements port: %w", err)
+	}
+	if enabled {
+		return jobs.OutputRoleMeasurements, nil
+	}
+	return "", nil
 }
 
 func linkSignTTL(deadline time.Time) (time.Duration, bool) {

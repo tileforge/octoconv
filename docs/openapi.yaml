@@ -374,6 +374,8 @@ components:
             output of a sanitize job, whose body is SanitizeReport;
             "measurements" is an optional output of a cad render job, whose
             body is the measurements document of docs/MEASUREMENTS.md.
+            For STEP, IGES and STL renders, it can include billet_volume
+            in cubic document units and material_utilization as a fraction.
             preview and thumbnail are reserved role names and are never
             produced. The role is not a closed enum here on purpose -- later
             operations may add their own, and a client that hard-codes the

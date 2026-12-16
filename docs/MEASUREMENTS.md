@@ -1,9 +1,8 @@
 # Measurements contract
 
-The measurements document is the JSON a CAD job reports about the geometry it read: units, bounding box,
-solid counts, volume and area, and, when the producer has them, the box of each solid and the drawing's
-skip counts. This file is the contract; `internal/measurements` is the validator that
-enforces it, and a test holds the two equal.
+The measurements JSON describes the geometry a CAD job read. It reports units, the bounding box,
+solid counts, volume and area. It can also include stock estimates and individual solid boxes for
+3D models or skip counts for drawings. The validator in `internal/measurements` enforces this contract.
 
 ## Schema
 
@@ -45,6 +44,8 @@ of them. The helper does not measure that ratio at run time. Two gaps stand:
 | `closed_solids` | integer | `step` and `iges` only, absent for `stl` and `dxf` | at least 0 and at most `solids` |
 | `volume` | number or null | key always present | null or finite and strictly greater than 0; null exactly when `area` is null |
 | `volume_null_reason` | string | present exactly when `volume` is null | one of the Null reasons below, allowed for the format and consistent with the solid counts |
+| `billet_volume` | number | optional for `step`, `iges` and `stl` | positive finite volume of the axis-aligned bounding box, in cubic document units |
+| `material_utilization` | number | optional with `billet_volume` and reliable `volume` | `volume / billet_volume` as a fraction greater than 0 and at most 1 |
 | `area` | number or null | key always present | null or finite and strictly greater than 0; null exactly when `volume` is null |
 | `area_null_reason` | string | present exactly when `area` is null | one of the Null reasons below, allowed for the format and consistent with the solid counts; equal to `volume_null_reason` |
 | `mesh_findings` | array of strings | `stl` only, omitted when empty | codes from Mesh findings, no duplicates, in that table's order |
@@ -53,6 +54,21 @@ of them. The helper does not measure that ratio at run time. Two gaps stand:
 
 `volume` and `area` are never omitted: a missing key and an explicit null are different things, and only the
 second carries a reason.
+
+## Stock estimates
+
+The billet is one rectangular block enclosing the entire model in its original orientation. Its volume is
+the product of the three unrounded differences between `bbox.max` and `bbox.min`. The estimate excludes
+machining allowances. If `unit` is `unspecified`, the result is in cubic model units. A box with zero
+extent on any axis has no stock estimate.
+
+For example, a 10 × 20 × 30 mm box gives a `billet_volume` of 6000 mm³. A part volume of 4500 mm³ gives
+`material_utilization` of 0.75 (75%). An open mesh can have a billet volume even when `volume` is null.
+The worker omits utilization for a missing volume, any mesh finding, or a model where only some solids
+are closed. In that last case, `volume` measures just the closed solids. The worker also omits utilization
+when the ratio exceeds 1 by more than 1e-9, as can happen with overlapping solids. It rounds smaller
+excesses down to 1. The validator allows relative error up to 1e-9 for both values. Omit unavailable
+fields entirely. Older documents without either field remain valid, and drawings never contain them.
 
 ## Formats
 
