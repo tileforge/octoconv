@@ -118,6 +118,29 @@ func TestCADOptsResolvedDefaults(t *testing.T) {
 	}
 }
 
+func TestCADRenderModeFromStoredOptions(t *testing.T) {
+	for _, tc := range []struct {
+		stored map[string]any
+		want   string
+	}{
+		{nil, "technical"},
+		{map[string]any{"quality": "fine"}, "technical"},
+		{map[string]any{"material": "steel"}, "realistic"},
+		{map[string]any{"color": "natural"}, "realistic"},
+		{map[string]any{"finish": "bare"}, "realistic"},
+		{map[string]any{"render_mode": "technical", "finish": "polished"}, "technical"},
+		{map[string]any{"render_mode": "realistic"}, "realistic"},
+	} {
+		opts, err := CADOptsFromMap(tc.stored)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := opts.Resolved().RenderMode; got != tc.want {
+			t.Errorf("stored options %v resolved to %q, want %q", tc.stored, got, tc.want)
+		}
+	}
+}
+
 func TestValidateCADApplicability(t *testing.T) {
 	all := CADOpts{View: "top", Size: cadIntPtr(512), Quality: "fine", Background: "opaque", AssumeUnit: "mm"}
 	noQuality := all
