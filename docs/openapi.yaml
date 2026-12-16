@@ -524,7 +524,7 @@ components:
         well-formed option that does not apply to the operation and source
         format is 422 opts_not_applicable. Which options each operation and
         format accepts is in docs/CAD.md. Submitting options requires a 3D
-        render worker with render capability version 2.
+        render worker with render capability version 2 or 3. Automatic camera selection requires version 3.
       properties:
         view:
           type: string
@@ -580,7 +580,7 @@ components:
           type: string
           enum: [natural, blue, black, source]
           default: natural
-          description: Surface color for a 3D preview. Only STEP accepts source to use embedded surface colors. Uncolored faces retain the natural tint.
+          description: Surface color for a 3D preview. Only STEP with model render capability version 3 accepts source for embedded surface colors. Uncolored faces retain the natural tint.
         finish:
           type: string
           enum: [bare, polished, anodized, matte_powder_coat]
