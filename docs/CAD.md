@@ -70,7 +70,7 @@ a `size` outside the range is `invalid_options`.
 
 For STEP, IGES and STL previews, `{"view":"auto"}` lets the worker select one of the seven fixed
 views using estimates of visible area and surface relief. The part and its dimensions use that camera.
-Omitting `view` keeps the isometric view. The approved render manifest must list `auto` in the view enum.
+Omitting `view` keeps the isometric view. Automatic selection requires version 3 of the model render capability and a manifest listing `auto`.
 
 For STEP, IGES and STL previews, `render_mode` controls lighting. The `technical` mode uses simple
 shading to show the model's shape, color and surface roughness. The `realistic` mode adds studio
@@ -82,12 +82,12 @@ An explicit `render_mode` always wins. If you omit it, the worker selects `reali
 For example, `opts={"color":"blue"}` gives a realistic preview, and
 `opts={"render_mode":"technical","color":"blue"}` gives a blue technical preview.
 
-For STEP previews, use `opts={"color":"source"}` to read embedded surface colors. Both lighting modes
+For STEP previews with model render capability version 3, use `opts={"color":"source"}` to read embedded surface colors. Both lighting modes
 preserve the color differences between faces and components. The chosen material and finish still
 control shading. Faces without a color use the natural tint. Source transparency is ignored.
 Other formats reject `source`. A named color sets the default for the whole model.
 
-For STEP and IGES, `body_surfaces` overrides the material, color or finish of individual solids.
+For STEP and IGES with model render capability version 3, `body_surfaces` overrides the material, color or finish of individual solids.
 Use each zero-based `body` index from the measurements `bodies` array once. Indices refer to the current
 file and can change on re-export. Omitted properties inherit the model settings. An index outside the
 model fails during processing. STL has no indexed CAD solids. Supplying overrides selects realistic
@@ -133,7 +133,7 @@ The annotation font is the embedded Go Regular font. DXF drawings retain their o
 | `render` | `dxf` | `size`, `background`, `assume_unit`, `layout` |
 | `render` | `dwg` | `size`, `background`, `assume_unit`, `layout` |
 
-Submitting options requires an approved version 2 model render worker whose manifest lists those
+Submitting options requires an approved version 2 or 3 model render worker whose manifest lists those
 options. The API rejects `render_mode` before storing the upload if the manifest lacks support for it.
 The version 1 model render worker, drawing workers and conversion workers accept only omitted or empty `opts`.
 
@@ -152,7 +152,7 @@ name that is not in the file fail the drawing. `layout` does not apply to a STEP
 | `measurements` | `json`, the document of docs/MEASUREMENTS.md | optional on a successful `render` |
 
 For STEP, IGES and STL renders, the scheduler supplies a second upload link when the approved
-version 2 model worker declares `measurements`. The worker computes the measurements before uploading
+version 3 model worker declares `measurements`. The worker computes the measurements before uploading
 the PNG. The API validates the JSON before publishing both files together. The document may include
 `billet_volume` in cubic model units and `material_utilization` as a fraction.
 See [Stock estimates](MEASUREMENTS.md#stock-estimates) for the calculation and limits.

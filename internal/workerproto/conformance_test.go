@@ -2672,6 +2672,20 @@ func startConfiguredWorkerListener(t *testing.T, configure func(*Handler)) worke
 	}
 }
 
+func installedHelloBody(t *testing.T, id uuid.UUID, manifest []byte) []byte {
+	t.Helper()
+	cap, err := parseManifest(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := manifestDigest(manifest)
+	if cap.id == "octoconv.render.cad" && cap.version >= 3 {
+		return mustJSON(t, map[string]any{"protocol_version": 2, "worker_id": id.String(), "manifest_sha256": digest, "free_slots": 1,
+			"extensions": map[string]string{"cad_render_manifest_sha256": digest}})
+	}
+	return helloBody(id, digest, 1)
+}
+
 func (l workerListener) hello(t *testing.T, manifest []byte) liveSession {
 	t.Helper()
 	workerID := uuid.New()
@@ -2679,7 +2693,7 @@ func (l workerListener) hello(t *testing.T, manifest []byte) liveSession {
 		t.Fatalf("approve: %v", err)
 	}
 	client := workerHTTPClient(t, l.ca, mintClientCert(t, l.ca, l.caKey, workerID))
-	status, _, resp := doJSON(t, client, http.MethodPost, "https://"+l.addr+"/worker/v1/sessions", "", helloBody(workerID, manifestDigest(manifest), 1), nil)
+	status, _, resp := doJSON(t, client, http.MethodPost, "https://"+l.addr+"/worker/v1/sessions", "", installedHelloBody(t, workerID, manifest), nil)
 	if status != http.StatusOK {
 		t.Fatalf("HELLO status %d: %s", status, resp)
 	}
@@ -2693,7 +2707,7 @@ func (l workerListener) hello(t *testing.T, manifest []byte) liveSession {
 
 func helloAgain(t *testing.T, live liveSession) liveSession {
 	t.Helper()
-	status, _, resp := doJSON(t, live.client, http.MethodPost, "https://"+live.addr+"/worker/v1/sessions", "", helloBody(live.workerID, manifestDigest(live.manifest), 1), nil)
+	status, _, resp := doJSON(t, live.client, http.MethodPost, "https://"+live.addr+"/worker/v1/sessions", "", installedHelloBody(t, live.workerID, live.manifest), nil)
 	if status != http.StatusOK {
 		t.Fatalf("HELLO status %d: %s", status, resp)
 	}

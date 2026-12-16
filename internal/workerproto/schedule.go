@@ -946,7 +946,7 @@ func assignedCADSecondaryRole(ctx context.Context, tx pgx.Tx, sessionID, attempt
 		return "", fmt.Errorf("decode CAD assignment: %w", err)
 	}
 	for _, a := range pull.Assignments {
-		if a.AttemptID != attemptID.String() || a.CapabilityID != "octoconv.render.cad" || a.CapabilityVersion != 2 {
+		if a.AttemptID != attemptID.String() || a.CapabilityID != "octoconv.render.cad" || (a.CapabilityVersion != 2 && a.CapabilityVersion != 3) {
 			continue
 		}
 		for _, link := range a.Outputs {
@@ -1879,22 +1879,31 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 	if freeSlots == 0 {
 		return claimDecision{wire: emptyPull(cancelIDs), emptyNow: true}, nil
 	}
+	// Approval locks the identity before replacing capability rows. Take
+	// that lock first so digest, version and schema refer to one approval.
+	var maxSlots int
+	var digest string
+	if err := tx.QueryRow(ctx, `
+		SELECT max_slots, manifest_sha256 FROM worker_identities WHERE worker_id = $1 FOR UPDATE`, sess.WorkerID).Scan(&maxSlots, &digest); err != nil {
+		return claimDecision{}, fmt.Errorf("lock identity: %w", err)
+	}
 	var capabilityID string
 	var capabilityVersion int
 	var legacyEngine *string
+	var parameterSchema []byte
 	err = tx.QueryRow(ctx, `
-		SELECT id, version, legacy_engine FROM worker_capabilities WHERE worker_id = $1`, sess.WorkerID).
-		Scan(&capabilityID, &capabilityVersion, &legacyEngine)
+		SELECT id, version, legacy_engine, parameter_schema FROM worker_capabilities WHERE worker_id = $1`, sess.WorkerID).
+		Scan(&capabilityID, &capabilityVersion, &legacyEngine, &parameterSchema)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return claimDecision{wire: emptyPull(cancelIDs), emptyNow: true}, nil
 	}
 	if err != nil {
 		return claimDecision{}, fmt.Errorf("read capability: %w", err)
 	}
-	var maxSlots int
-	if err := tx.QueryRow(ctx, `
-		SELECT max_slots FROM worker_identities WHERE worker_id = $1 FOR UPDATE`, sess.WorkerID).Scan(&maxSlots); err != nil {
-		return claimDecision{}, fmt.Errorf("lock identity: %w", err)
+	if capabilityID == "octoconv.render.cad" && sess.ManifestSHA != digest && (sess.ManifestSHA != "" || capabilityVersion >= 3) {
+		wire := emptyPull(cancelIDs)
+		wire.Control.Drain = true
+		return claimDecision{wire: wire, emptyNow: true}, nil
 	}
 	var held int
 	if err := tx.QueryRow(ctx, `
@@ -2073,6 +2082,17 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 	var earlyEngine string
 	if err := tx.QueryRow(ctx, `SELECT options, engine FROM jobs WHERE id = $1`, jobID).Scan(&earlyOpts, &earlyEngine); err != nil {
 		return claimDecision{}, fmt.Errorf("read job options: %w", err)
+	}
+	// The catalog may have been narrowed since admission, including on a
+	// retry. Leave incompatible jobs queued without consuming an attempt.
+	if capabilityID == "octoconv.render.cad" && capabilityVersion >= 2 {
+		var opts map[string]any
+		if err := json.Unmarshal(earlyOpts, &opts); err != nil {
+			return claimDecision{}, fmt.Errorf("read CAD parameters: %w", err)
+		}
+		if len(opts) > 0 && ValidateParameters(parameterSchema, opts) != nil {
+			return claimDecision{skipID: jobID}, nil
+		}
 	}
 	earlyEx, earlyExtracting, err := parseExtraction(earlyOpts)
 	if err != nil {
@@ -2286,7 +2306,7 @@ func claimSecondaryOutputRole(ctx context.Context, tx pgx.Tx, engine, capability
 	if engine == convert.EngineProbe {
 		return jobs.OutputRoleReport, nil
 	}
-	if engine != convert.EngineCAD || capability != "octoconv.render.cad" || version != 2 {
+	if engine != convert.EngineCAD || capability != "octoconv.render.cad" || (version != 2 && version != 3) {
 		return "", nil
 	}
 	var enabled bool
