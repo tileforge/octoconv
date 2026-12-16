@@ -160,6 +160,22 @@ func TestCADRenderCompleteUsesAssignedOutputsAfterManifestChange(t *testing.T) {
 	}
 }
 
+func TestCADRenderCompleteAllowsNullVolumeAndArea(t *testing.T) {
+	ln := startWorkerListener(t)
+	live := ln.hello(t, readPositiveFixture(t, "manifest-cad-render.json"))
+	id, a := claimCADRender(t, live, "stl")
+	openMesh := []byte(`{"schema":"octoconv.measurements/v1","format":"stl","unit":"unspecified","unit_source":"none",
+		"bbox":{"min":[0,0,0],"max":[10,20,30]},"volume":null,"volume_null_reason":"stl_not_watertight",
+		"area":null,"area_null_reason":"stl_not_watertight"}`)
+	primary := stageCADArtifact(live, a, "primary", 0, "png", []byte("render"))
+	doc := stageCADArtifact(live, a, "measurements", 1, "json", openMesh)
+	url := attemptPaths(live.addr, uuid.MustParse(a.AttemptID))[3]
+	status, _, body := postAttempt(t, live, url, a.AttemptToken, completeArtifacts(t, primary, doc))
+	if status != http.StatusOK || outputCount(t, live.pool, id) != 2 {
+		t.Fatalf("open mesh complete status %d: %s", status, body)
+	}
+}
+
 func TestCADRenderCompleteRejectsInvalidMeasurements(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -172,6 +188,9 @@ func TestCADRenderCompleteRejectsInvalidMeasurements(t *testing.T) {
 		{name: "optional alias", doc: strings.Replace(stepMeasurements, `"billet_volume":`, `"Billet_volume":`, 1)},
 		{name: "escaped duplicate", doc: strings.Replace(stepMeasurements, `"volume":`, `"\u0076olume":0,"volume":`, 1)},
 		{name: "duplicate coordinate array", doc: strings.Replace(stepMeasurements, `"max":`, `"max":[],"max":`, 1)},
+		{name: "null coordinate", doc: strings.Replace(stepMeasurements, `[0,0,0]`, `[null,0,0]`, 1)},
+		{name: "null volume reason", doc: strings.Replace(stepMeasurements, `"volume":`, `"volume_null_reason":null,"volume":`, 1)},
+		{name: "null body coordinate", doc: strings.Replace(stepMeasurements, `"solids":`, `"bodies":[{"bbox":{"min":[0,null,0],"max":[10,20,30]}}],"solids":`, 1)},
 		{name: "body alias", doc: strings.Replace(stepMeasurements, `"solids":`, `"bodies":[{"BBox":{"min":[0,0,0],"max":[10,20,30]}}],"solids":`, 1)},
 		{name: "oversized declaration", doc: stepMeasurements, oversize: true},
 	} {

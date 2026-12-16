@@ -179,7 +179,8 @@ For `octoconv.render.cad` version 2 with a declared `measurements` output, the a
 a PUT link for ordinal `1`. Completion can include one `measurements` artifact at that ordinal, with
 format `json`, content type `application/json` and a maximum size of 4 MiB. Its
 [measurements document](MEASUREMENTS.md) must match the input format. Object keys must be unique
-and match the exact case of the schema, including nested fields. The core checks the copied document
+and match the exact case of the schema, including nested fields. Only the top-level `volume` and
+`area` fields accept `null`. The core checks the copied document
 and the output link recorded for this attempt before publishing the pair. Later manifest changes apply
 to new assignments. A PNG alone remains a valid completion.
 

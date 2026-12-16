@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
@@ -1050,6 +1051,26 @@ func parseArtifacts(raw json.RawMessage) ([]completeArtifact, error) {
 	return arts, nil
 }
 
+// Typed decoding silently turns null coordinates and reason strings into
+// zero values. Only the two top-level quantities may be explicitly null.
+func validMeasurementNulls(raw []byte) bool {
+	if !bytes.Contains(raw, []byte("null")) {
+		return true
+	}
+	dec := jsontext.NewDecoder(bytes.NewReader(raw))
+	for {
+		token, err := dec.ReadToken()
+		if err != nil {
+			return err == io.EOF
+		}
+		if token.Kind() == jsontext.KindNull {
+			if path := dec.StackPointer(); path != "/volume" && path != "/area" {
+				return false
+			}
+		}
+	}
+}
+
 func verifyArtifact(rc io.ReadCloser, art completeArtifact, sourceFormat string, size int64) (bool, error) {
 	defer rc.Close()
 	sum := sha256.New()
@@ -1058,7 +1079,7 @@ func verifyArtifact(rc io.ReadCloser, art completeArtifact, sourceFormat string,
 		if err != nil {
 			return false, err
 		}
-		if int64(len(raw)) != size {
+		if int64(len(raw)) != size || !validMeasurementNulls(raw) {
 			return false, nil
 		}
 		// Publish the original bytes only if every key, including nested keys,
