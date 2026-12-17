@@ -56,7 +56,7 @@ draws a square PNG preview and computes its measurements (see Outputs). Any othe
 | `render_mode` | `technical`, `realistic` | `technical` unless a surface option is supplied |
 | `material` | `steel`, `copper`, `aluminum` | `steel` |
 | `color` | `natural`, `blue`, `black`, `source` | `natural` |
-| `finish` | `bare`, `polished`, `anodized`, `matte_powder_coat` | `bare` |
+| `finish` | `bare`, `polished`, `anodized`, `matte_powder_coat`, `brushed`, `sandblasted` | `bare` |
 | `body_surfaces` | `1..127` entries | `none` |
 | `layout` | `1..255` characters | `none` |
 
@@ -97,7 +97,13 @@ lighting unless `render_mode` is explicit.
 {"body_surfaces":[{"body":0,"material":"copper","finish":"polished"},{"body":1,"material":"aluminum","color":"blue","finish":"anodized"}]}
 ```
 
-`natural` shows the selected metal's color for bare, polished, and anodized surfaces. A natural matte
+For brushed steel, submit `opts={"material":"steel","finish":"brushed"}`. Brushing follows the longest
+axis of the model bounds and turns along the next longest axis on end faces. Choose `sandblasted` for a fine grain without a preferred direction and
+softer reflections. Realistic lighting shows both textures. Technical lighting uses their roughness
+without adding grain. The preview scales grain to the model, so it does not represent a measured
+surface roughness. Both finishes require a v3 manifest that advertises them, including in `body_surfaces`.
+
+`natural` shows the selected metal's color for bare, polished, brushed, sandblasted and anodized surfaces. A natural matte
 powder coat is neutral gray. For blue anodized aluminum, submit
 `operation=render`, `target=png`, and `opts={"material":"aluminum","color":"blue","finish":"anodized"}`.
 The surface settings affect only the PNG. Model geometry and measurements come from the input file.

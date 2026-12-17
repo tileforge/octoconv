@@ -595,7 +595,7 @@ components:
                 description: Only STEP supports source colors.
               finish:
                 type: string
-                enum: [bare, polished, anodized, matte_powder_coat]
+                enum: [bare, polished, anodized, matte_powder_coat, brushed, sandblasted]
         material:
           type: string
           enum: [steel, copper, aluminum]
@@ -608,9 +608,9 @@ components:
           description: Surface color for a 3D preview. Only STEP with model render capability version 3 accepts source for embedded surface colors. Uncolored faces retain the natural tint.
         finish:
           type: string
-          enum: [bare, polished, anodized, matte_powder_coat]
+          enum: [bare, polished, anodized, matte_powder_coat, brushed, sandblasted]
           default: bare
-          description: Surface finish for a 3D preview.
+          description: Brushed and sandblasted require an updated v3 manifest. Realistic mode shows directional strokes or even grain respectively.
         layout:
           type: string
           minLength: 1
