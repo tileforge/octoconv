@@ -493,6 +493,9 @@ func TestCreateJobCADRenderWithPublishedManifest(t *testing.T) {
 	for _, tc := range []struct {
 		name, source, fixture, opts string
 	}{
+		{"brushed steel", "stl", "public/nasa-hubble-all-pieces.stl", `{"finish":"brushed"}`},
+		{"blasted plate", "iges", "synthetic/surfaces_only.iges", `{"finish":"sandblasted","render_mode":"technical"}`},
+		{"mixed metal finishes", "step", "synthetic/units_inch.step", `{"finish":"sandblasted","body_surfaces":[{"body":0,"material":"aluminum","finish":"brushed"}]}`},
 		{"STEP body finishes", "step", "synthetic/units_inch.step", `{"body_surfaces":[{"body":0,"material":"copper","finish":"polished"}]}`},
 		{"IGES body color", "iges", "synthetic/surfaces_only.iges", `{"body_surfaces":[{"body":0,"color":"blue"}]}`},
 		{"STEP surface colors", "step", "synthetic/units_inch.step", `{"color":"source","view":"auto"}`},
@@ -557,5 +560,23 @@ func TestCADBodySurfacesRequireV3(t *testing.T) {
 	opts := map[string]any{"body_surfaces": []any{map[string]any{"body": 0, "material": "steel"}}}
 	if cadProtocolJob(convert.EngineCAD, convert.OperationRender, "octoconv.render.cad", 2, opts) {
 		t.Fatal("body surfaces admitted on a legacy model worker")
+	}
+}
+
+func TestCADMetalFinishesRequireManifestSupport(t *testing.T) {
+	for _, finish := range []string{"brushed", "sandblasted"} {
+		t.Run(finish, func(t *testing.T) {
+			if cadProtocolJob(convert.EngineCAD, convert.OperationRender, "octoconv.render.cad", 2, map[string]any{"finish": finish}) {
+				t.Fatal("legacy worker admitted a new finish")
+			}
+			repo, store, q := &fakeRepo{}, &fakeStorage{}, &fakeQueue{}
+			srv, _ := newTestServer(repo, store, q)
+			match := cadMatch("octoconv.render.cad", convert.OperationRender)
+			match.CapabilityVersion = 3
+			match.ParameterSchema = []byte(`{"type":"object","properties":{"finish":{"type":"string","enum":["bare","polished","anodized","matte_powder_coat"]}},"additionalProperties":false}`)
+			srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: match})
+			rec := postCADRenderOnServer(t, srv, "in.step", readCADFixture(t, "synthetic/units_inch.step"), `{"finish":"`+finish+`"}`)
+			assertRenderRefusedBeforeAnySideEffect(t, rec, repo, store, q, errcode.InvalidOptions)
+		})
 	}
 }
