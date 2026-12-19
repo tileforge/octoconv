@@ -63,6 +63,18 @@ type assignmentWire struct {
 	Inputs            []fileLinkWire   `json:"inputs"`
 	Outputs           []fileLinkWire   `json:"outputs"`
 	Parameters        json.RawMessage  `json:"parameters,omitempty"`
+	Extensions        map[string]any   `json:"extensions,omitempty"`
+}
+
+// cadCacheExtensions partitions transient geometry by authenticated client
+// and worker session. The worker still fetches and hashes every input.
+func cadCacheExtensions(session uuid.UUID, client *uuid.UUID, capability string, version int, from, to string) map[string]any {
+	if capability != "octoconv.render.cad" || version != 3 || from != "step" || to != "png" ||
+		session == uuid.Nil || client == nil || *client == uuid.Nil {
+		return nil
+	}
+	scope := sha256.Sum256([]byte("cad-step-preview-v1/" + session.String() + "/" + client.String()))
+	return map[string]any{"cad_step_cache_scope": hex.EncodeToString(scope[:])}
 }
 
 // assignmentParameters returns stored job options, or nil when the object has no keys.
@@ -2294,6 +2306,7 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 				LeaseExpiresAt:    leaseExpires.UTC().Format(time.RFC3339Nano),
 				Limits:            assignmentLimits{MaxOutputBytes: int(protocolOutputLimit(engine, outputFormat))},
 				Parameters:        parameters,
+				Extensions:        cadCacheExtensions(sess.ID, clientID, capabilityID, capabilityVersion, inputFormat, outputFormat),
 				Inputs:            inputLinks,
 				Outputs:           outputs,
 			}},

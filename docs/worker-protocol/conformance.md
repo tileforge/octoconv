@@ -65,3 +65,9 @@ An independent author can execute the numbered scenarios later, without a runnin
 28. Terminate: message a heartbeat or other success whose `control.terminate` is true, then the worker's stopped report. Expected: `control.terminate` causes `stopped`, not `fail`. Unchanged: the attempt is not recorded as an engine failure.
 
 29. Inactive pull replay: message the same `pull_request_id` and the same raw body after the stored attempt is past `attempt_deadline`, canceled, or replaced. Expected: HTTP 409 `attempt_not_active`. Unchanged: no new attempt is issued and the lease is not extended. An empty stored pull still replays as empty. A stored completion success still replays after lease expiry.
+
+### Optional STEP preview reuse
+
+For a version 3 CAD render assignment from STEP to PNG, the core can include `extensions.cad_step_cache_scope` as a 64-character lowercase hexadecimal string. It derives the value from the stored client ID and worker session ID. Jobs without a client and all other conversions omit the extension. Workers that do not implement reuse ignore the key.
+
+The scope only partitions temporary geometry. It grants no file access. Each attempt must fetch its assigned input, apply the usual limits and match the content digest and mesh settings before reuse. Without a valid scope the worker must bypass reuse. Never accept a scope from job parameters.
