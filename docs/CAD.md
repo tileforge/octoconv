@@ -52,6 +52,7 @@ draws a square PNG preview and computes its measurements (see Outputs). Any othe
 | `quality` | `draft`, `standard`, `fine` | `standard` |
 | `background` | `opaque`, `transparent` | `opaque` |
 | `assume_unit` | `mm`, `cm`, `m`, `inch`, `foot`, `micrometre` | `none` |
+| `progressive` | `true`, `false` | `false` |
 | `dimensions` | `true`, `false` | `true` |
 | `render_mode` | `technical`, `realistic` | `technical` unless a surface option is supplied |
 | `material` | `steel`, `copper`, `aluminum` | `steel` |
@@ -133,9 +134,9 @@ The annotation font is the embedded Go Regular font. DXF drawings retain their o
 | `convert` | `iges` | `quality` |
 | `convert` | `dxf` | `layout` |
 | `convert` | `dwg` | `layout` |
-| `render` | `step` | `view`, `size`, `quality`, `background`, `assume_unit`, `dimensions`, `render_mode`, `material`, `color`, `finish`, `body_surfaces` |
-| `render` | `iges` | `view`, `size`, `quality`, `background`, `assume_unit`, `dimensions`, `render_mode`, `material`, `color`, `finish`, `body_surfaces` |
-| `render` | `stl` | `view`, `size`, `background`, `assume_unit`, `dimensions`, `render_mode`, `material`, `color`, `finish` |
+| `render` | `step` | `view`, `size`, `quality`, `background`, `assume_unit`, `dimensions`, `progressive`, `render_mode`, `material`, `color`, `finish`, `body_surfaces` |
+| `render` | `iges` | `view`, `size`, `quality`, `background`, `assume_unit`, `dimensions`, `progressive`, `render_mode`, `material`, `color`, `finish`, `body_surfaces` |
+| `render` | `stl` | `view`, `size`, `background`, `assume_unit`, `dimensions`, `progressive`, `render_mode`, `material`, `color`, `finish` |
 | `render` | `dxf` | `size`, `background`, `assume_unit`, `layout` |
 | `render` | `dwg` | `size`, `background`, `assume_unit`, `layout` |
 
@@ -149,6 +150,23 @@ A well-formed option outside this table for its operation and format is refused 
 model space, except when model space has nothing drawable and exactly one paper layout has a top view: that sheet
 is drawn. A name draws that layout even when model space has geometry and when several sheets exist. `Model` and a
 name that is not in the file fail the drawing. `layout` does not apply to a STEP, IGES, or STL file.
+
+## Optional progressive preview
+
+For STEP, IGES and STL renders, send `opts={"progressive":true,"render_mode":"realistic"}` or use technical mode. Both modes use the same option. Omitting it or setting it to false requests only the final image. The approved v3 model manifest must advertise the option. Older manifests reject an enabled request.
+
+Open the authenticated `GET /v1/jobs/{id}/events` stream as soon as the job is accepted. A named `preview_ready` event can arrive between progress updates.
+
+```text
+event: preview_ready
+data: {"event":"preview_ready","quality":"draft","final":false,"width":512,"height":512,"attempt":1,"url":"https://storage.example/draft.png","expires_at":"2026-12-19T12:00:00Z"}
+```
+
+Download the PNG immediately using the signed URL without forwarding the API key. Discard the draft on cancellation, failure or retry. When the job reaches `done`, fetch the normal job status and replace the draft with the image at `download_url`. Ignore late draft downloads once the final image is ready. Treat the URL as a temporary bearer credential.
+
+The worker draws one unannotated technical frame from the final mesh after import. Its side length is half the requested size, clamped to 256–512 pixels. The worker skips it for a 256 px target, a STEP cache hit or a short remaining deadline. It can also be absent if validation, storage or delivery fails. A reconnect during the same active attempt can repeat the event. A client must always handle completion without a draft.
+
+The draft is separate from `outputs`. It expires after 60 seconds and the protocol reconciler removes expired objects. A draft failure does not change the requested mode, dimensions, measurements or the final checks. Progressive jobs spend extra time on a second draw.
 
 ## Outputs
 

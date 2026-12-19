@@ -76,7 +76,10 @@ func protocolPass(ctx context.Context, pool *pgxpool.Pool, jobsRepo *jobs.Repo, 
 	if err := sweepWorkflowResults(ctx, pool, store); err != nil {
 		return err
 	}
-	return sweepReleasedStaging(ctx, pool, store)
+	if err := sweepReleasedStaging(ctx, pool, store); err != nil {
+		return err
+	}
+	return sweepCADPreviews(ctx, pool, store)
 }
 
 const workflowResultSweepSQL = `j.status IN ('done', 'canceled')

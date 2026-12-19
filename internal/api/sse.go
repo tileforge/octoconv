@@ -221,7 +221,15 @@ func (s *Server) handleJobEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	pollTicker := time.NewTicker(s.ssePollInterval)
+	interval := s.ssePollInterval
+	sent := 0
+	if wantsCADPreview(job) {
+		interval = min(interval, 150*time.Millisecond)
+		if err := s.emitCADPreview(ctx, rc, w, job, &sent); err != nil {
+			return
+		}
+	}
+	pollTicker := time.NewTicker(interval)
 	defer pollTicker.Stop()
 	heartbeatTicker := time.NewTicker(s.sseHeartbeatInterval)
 	defer heartbeatTicker.Stop()
@@ -262,6 +270,9 @@ func (s *Server) handleJobEvents(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				last = snap
+			}
+			if err := s.emitCADPreview(ctx, rc, w, job, &sent); err != nil {
+				return
 			}
 			if isTerminalStatus(job.Status) {
 				_ = emitTerminal(rc, w, job.Status)

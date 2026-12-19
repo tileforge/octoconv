@@ -113,6 +113,7 @@ Every method uses a JSON body, including success. There is no `204`. An empty pu
 | `POST /worker/v1/sessions/{id}/heartbeat` | Report process liveness. The success body carries `control`. |
 | `POST /worker/v1/sessions/{id}/pull` | Ask for at most one assignment. The worker mints `pull_request_id`. |
 | `POST /worker/v1/attempts/{id}/lease` | Renew the attempt lease. |
+| `POST /worker/v1/attempts/{id}/preview` | Publish an optional technical draft for an opted-in 3D CAD render. |
 | `POST /worker/v1/attempts/{id}/progress` | Report worker percent, an integer 0–99, or unknown. |
 | `POST /worker/v1/attempts/{id}/fail` | Report an engine failure. The core decides retry. |
 | `POST /worker/v1/attempts/{id}/complete` | Report success and list the artifacts that were written. |
@@ -229,8 +230,8 @@ A CAD job requires an approved capability for its operation and formats and an a
 Automatic views, embedded STEP colors and per-solid overrides require model render
 capability version 3. Worker Protocol stays at 2.
 Install the core migration and updated API before approving a v3 manifest. Use the exact
-manifest file from the same build as the worker. On HELLO the worker sends the digest of
-its embedded file as `extensions.cad_render_manifest_sha256`. For v3 the core requires it
+manifest file supported by the worker. During rollout, the progressive build also recognizes
+the exact preceding v3 manifest. On HELLO it sends the matched digest as `extensions.cad_render_manifest_sha256`. For v3 the core requires it
 to match the approved file and the configured manifest digest. This checks build compatibility.
 
 When the approved digest changes, existing CAD render sessions drain at the next pull.
@@ -511,3 +512,10 @@ This phase adds no migration SQL, no worker process, no Python tree, and no chan
 | [negative/pull-unknown-field.json](worker-protocol/examples/negative/pull-unknown-field.json) | A pull request plus top-level `priority` `1` |
 
 The negative file is invalid. The core MUST answer HTTP 400 with `code` `unknown_field`. The same `priority` key inside `extensions` is ignored, not rejected. There is no sibling expected-response file.
+
+
+### Optional CAD preview upload
+
+An authenticated v3 model worker may POST one `previewRequest` to `/worker/v1/attempts/{id}/preview` after entering render on a job with `progressive: true`. It supplies `protocol_version: 2` and a base64 `png` field. The decoded PNG is square, 256–512 pixels on each side and at most 180 KiB. The ordinary JSON request limit, session authentication and attempt token apply. The server chooses the key and expiration. Success returns the ordinary control response. This message does not count as progress or a completion artifact.
+
+An unavailable draft must not prevent a final draw. A lost lease or closed session still stops the worker. A current draft can be advertised on the authorized job event stream until the attempt ends or the draft expires. The temporary object expires after 60 seconds. Cleanup rotates failed deletions behind other expired drafts and keeps the reservation until the attempt ends. Deploy the new core before approving the new v3 manifest and worker. Omitted or disabled progressive mode never requires this endpoint.

@@ -149,7 +149,7 @@ func cadProtocolJob(engine, operation, capabilityID string, capabilityVersion in
 		return false
 	}
 	if capabilityVersion == 2 {
-		return opts["view"] != convert.CADViewAuto && opts["color"] != convert.CADColorSource &&
+		return opts["progressive"] != true && opts["view"] != convert.CADViewAuto && opts["color"] != convert.CADColorSource &&
 			opts["body_surfaces"] == nil && opts["finish"] != convert.CADFinishBrushed && opts["finish"] != convert.CADFinishSandblasted
 	}
 	return capabilityVersion == 3

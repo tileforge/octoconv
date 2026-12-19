@@ -255,6 +255,10 @@ func TestCADOpenAPIMatchesTheCode(t *testing.T) {
 			field := cadDocField(CADOpts{}, tag)
 			def := cadDocField(resolved, tag)
 			switch field.Kind() {
+			case reflect.Bool:
+				if p["type"] != "boolean" || p["default"] != strconv.FormatBool(def.Bool()) {
+					t.Errorf("CADOpts.%s must be a boolean with default %t", tag, def.Bool())
+				}
 			case reflect.String:
 				if p["type"] != "string" {
 					t.Errorf("CADOpts.%s type is %q, want string", tag, p["type"])

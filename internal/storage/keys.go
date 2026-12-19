@@ -30,3 +30,9 @@ func AttemptOutputKey(attemptID uuid.UUID, ordinal int) string {
 func AcceptedOutputKey(jobID, attemptID uuid.UUID, ordinal int, sha256hex string) string {
 	return fmt.Sprintf("results/%s/accepted/%s/%d-%s", jobID, attemptID, ordinal, sha256hex)
 }
+
+// CADPreviewKey is separate from the worker-writable staging keys. The
+// results lifecycle rule provides a backstop for interrupted cleanup.
+func CADPreviewKey(attemptID uuid.UUID) string {
+	return "results/cad-previews/" + attemptID.String() + ".png"
+}
