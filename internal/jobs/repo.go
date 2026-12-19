@@ -407,7 +407,9 @@ func (r *Repo) AcceptProtocol(ctx context.Context, tx pgx.Tx, jobID, attemptID u
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE jobs
-		SET status = 'done', finished_at = now(), progress_pct = 100
+		SET status = 'done', finished_at = now(),
+		    progress_pct = CASE WHEN engine = 'cad' THEN NULL ELSE 100 END,
+		    eta_seconds = CASE WHEN engine = 'cad' THEN NULL ELSE eta_seconds END
 		WHERE id = $1`, jobID); err != nil {
 		return fmt.Errorf("accept protocol job: %w", err)
 	}
