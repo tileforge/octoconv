@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http/httptest"
 	"strings"
@@ -67,6 +68,19 @@ func TestCADPreviewSSE(t *testing.T) {
 				t.Fatal("lost terminal frame")
 			}
 			if tc.want {
+				_, frame, found := strings.Cut(body, "event: preview_ready\ndata: ")
+				if !found {
+					t.Fatalf("missing preview: %s", body)
+				}
+				var event struct {
+					Expires time.Time `json:"expires_at"`
+				}
+				if err := json.NewDecoder(strings.NewReader(frame)).Decode(&event); err != nil {
+					t.Fatal(err)
+				}
+				if event.Expires.IsZero() || event.Expires.Nanosecond() != 0 || event.Expires.After(draft.ExpiresAt) {
+					t.Fatalf("invalid signed URL expiry %v (draft expires %v)", event.Expires, draft.ExpiresAt)
+				}
 				if strings.Count(body, "event: preview_ready") != 1 || !strings.Contains(body, "https://storage.test/draft") || store.presignCalls != 1 || store.presignTTLs[0] > time.Minute {
 					t.Fatal(body)
 				}

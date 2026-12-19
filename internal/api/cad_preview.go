@@ -50,9 +50,14 @@ func (s *Server) emitCADPreview(ctx context.Context, rc *http.ResponseController
 	if err != nil || link == "" {
 		return nil
 	}
+	// The storage signer encodes its start time in whole seconds.
+	expires := now.Truncate(time.Second).Add(ttl).UTC()
+	if !time.Now().Before(expires) {
+		return nil
+	}
 	*sent = job.Attempts
 	return writeFrame(rc, w, "preview_ready", map[string]any{
 		"event": "preview_ready", "quality": "draft", "final": false, "width": p.Size, "height": p.Size,
-		"url": link, "expires_at": now.Add(ttl).UTC(), "attempt": job.Attempts,
+		"url": link, "expires_at": expires, "attempt": job.Attempts,
 	})
 }

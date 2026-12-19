@@ -111,7 +111,11 @@ func sweepCADPreviews(ctx context.Context, pool *pgxpool.Pool, store objectStore
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	rows, err := pool.Query(ctx, `SELECT attempt_id FROM cad_preview_drafts WHERE expires_at<=now() ORDER BY expires_at LIMIT 100`)
+	rows, err := pool.Query(ctx, `
+        SELECT attempt_id FROM cad_preview_drafts
+        WHERE NOT object_removed AND COALESCE(last_delete_attempt_at, expires_at) <= now()
+        ORDER BY COALESCE(last_delete_attempt_at, expires_at), attempt_id
+        LIMIT 100`)
 	if err != nil {
 		return err
 	}
@@ -129,12 +133,36 @@ func sweepCADPreviews(ctx context.Context, pool *pgxpool.Pool, store objectStore
 		return err
 	}
 	for _, id := range ids {
+		// Rotate before calling storage so even a timeout that exhausts the
+		// sweep budget cannot leave the same object first on the next pass.
+		tag, err := pool.Exec(ctx, `
+            UPDATE cad_preview_drafts SET last_delete_attempt_at=now()
+            WHERE attempt_id=$1 AND NOT object_removed AND expires_at<=now()`, id)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			continue
+		}
 		if err := store.Remove(ctx, storage.CADPreviewKey(id)); err != nil {
 			continue
 		}
-		if _, err := pool.Exec(ctx, `DELETE FROM cad_preview_drafts WHERE attempt_id=$1 AND expires_at<=now()`, id); err != nil {
+		if _, err := pool.Exec(ctx, `
+            UPDATE cad_preview_drafts SET object_removed=true, size_px=NULL
+            WHERE attempt_id=$1`, id); err != nil {
 			return err
 		}
 	}
-	return nil
+	// The attempt's primary key still prevents another upload. Only release
+	// that marker once its hold can no longer authorize a publication.
+	_, err = pool.Exec(ctx, `
+        DELETE FROM cad_preview_drafts WHERE attempt_id IN (
+            SELECT d.attempt_id FROM cad_preview_drafts d
+            WHERE d.object_removed AND NOT EXISTS (
+                SELECT 1 FROM worker_slot_holds h
+                WHERE h.id=d.attempt_id AND h.state='active' AND h.released_at IS NULL
+            )
+            ORDER BY d.attempt_id LIMIT 100
+        )`)
+	return err
 }

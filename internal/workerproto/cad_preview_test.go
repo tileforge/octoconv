@@ -45,6 +45,39 @@ func TestCADPreviewLimits(t *testing.T) {
 	}
 }
 
+func TestCADPreviewSweepFairness(t *testing.T) {
+	pool := testPool(t)
+	ctx := t.Context()
+	store := newMemStore()
+	group, newer := uuid.New(), uuid.New()
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), `DELETE FROM cad_preview_drafts WHERE job_id=$1`, group); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := pool.Exec(ctx, `INSERT INTO cad_preview_drafts(attempt_id,job_id,expires_at)
+        SELECT gen_random_uuid(),$1::uuid,now()-interval '2 minutes' FROM generate_series(1,100)
+        UNION ALL SELECT $2::uuid,$1::uuid,now()-interval '1 minute'`, group, newer); err != nil {
+		t.Fatal(err)
+	}
+	key := storage.CADPreviewKey(newer)
+	store.put(key, []byte("newer"))
+	store.setRemoveErr(errors.New("store unavailable"))
+	if err := sweepCADPreviews(ctx, pool, store); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.removedKeys()) != 100 {
+		t.Fatal("unexpected cleanup batch size")
+	}
+	store.setRemoveErr(nil)
+	if err := sweepCADPreviews(ctx, pool, store); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := store.get(key); ok {
+		t.Fatal("failed batch starved newer drafts")
+	}
+}
+
 func TestCADPreviewProtocol(t *testing.T) {
 	ln := startWorkerListener(t)
 	live := ln.hello(t, readPositiveFixture(t, "manifest-cad-render.json"))
@@ -100,6 +133,10 @@ func TestCADPreviewProtocol(t *testing.T) {
 		t.Fatal("inactive attempt visible")
 	}
 	send(data, a.AttemptToken, http.StatusConflict)
+
+	if _, err := live.pool.Exec(ctx, `UPDATE worker_slot_holds SET lease_expires_at=now()+interval '30 seconds' WHERE id=$1`, attempt); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := live.pool.Exec(ctx, `UPDATE cad_preview_drafts SET expires_at=now()-interval '1 second' WHERE attempt_id=$1`, attempt); err != nil {
 		t.Fatal(err)
 	}
@@ -113,5 +150,20 @@ func TestCADPreviewProtocol(t *testing.T) {
 	}
 	if _, ok := live.store.get(key); ok {
 		t.Fatal("expired draft left in storage")
+	}
+	// Removal must not let a still-live attempt publish a second draft.
+	send(data, a.AttemptToken, http.StatusForbidden)
+	if _, ok := live.store.get(key); ok {
+		t.Fatal("expired draft reappeared")
+	}
+	if _, err := live.pool.Exec(ctx, `UPDATE worker_slot_holds SET released_at=now() WHERE id=$1`, attempt); err != nil {
+		t.Fatal(err)
+	}
+	if err := sweepCADPreviews(ctx, live.pool, live.store); err != nil {
+		t.Fatal(err)
+	}
+	var exists bool
+	if err := live.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM cad_preview_drafts WHERE attempt_id=$1)`, attempt).Scan(&exists); err != nil || exists {
+		t.Fatalf("released attempt kept preview marker: %v", err)
 	}
 }
