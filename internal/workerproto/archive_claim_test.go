@@ -27,6 +27,7 @@ func TestArchiveClaimPresignsEveryStoredInput(t *testing.T) {
 		t.Fatalf("pull status %d", status)
 	}
 	assignment := decodeOneAssignment(t, resp)
+	assertArchiveAssignmentParameters(t, assignment)
 	if got, err := jsonUUID(assignment["job_id"]); err != nil || got != jobID {
 		t.Fatalf("assigned job %v %v", got, err)
 	}
@@ -60,20 +61,26 @@ func TestArchiveClaimPresignsEveryStoredInput(t *testing.T) {
 
 func archiveClaimManifest(t *testing.T) []byte {
 	t.Helper()
-	return mustJSON(t, map[string]any{
-		"capabilities": []any{
-			map[string]any{
-				"id":               "octoconv.archive.zip",
-				"version":          1,
-				"legacy":           map[string]any{"operation": "archive", "engine": "archive"},
-				"client_operation": "archive",
-				"inputs":           []any{map[string]any{"role": "source", "min": 1, "max": 32}},
-				"outputs":          []any{map[string]any{"role": "primary", "min": 1, "max": 1}},
-				"parameter_schema": map[string]any{},
-				"formats":          []any{map[string]any{"from": "files", "to": "zip"}},
-			},
-		},
-	})
+	return readPositiveFixture(t, "manifest-archive-zip.json")
+}
+
+func assertArchiveAssignmentParameters(t *testing.T, assignment map[string]json.RawMessage) {
+	t.Helper()
+	var manifest struct {
+		Capabilities []struct {
+			ParameterSchema json.RawMessage `json:"parameter_schema"`
+		} `json:"capabilities"`
+	}
+	if err := json.Unmarshal(archiveClaimManifest(t), &manifest); err != nil {
+		t.Fatal(err)
+	}
+	var params any
+	if err := json.Unmarshal(assignment["parameters"], &params); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateParameters(manifest.Capabilities[0].ParameterSchema, params); err != nil {
+		t.Fatalf("archive assignment parameters: %v", err)
+	}
 }
 
 func insertArchiveClaimJob(t *testing.T, pool *pgxpool.Pool, parts []claimInput) uuid.UUID {
