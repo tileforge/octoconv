@@ -45,6 +45,9 @@ func TestCADRenderClaimPresignsMeasurements(t *testing.T) {
 	ln := startWorkerListener(t)
 	live := ln.hello(t, readPositiveFixture(t, "manifest-cad-render.json"))
 	_, a := claimCADRender(t, live, "step")
+	if scope, ok := a.Extensions["cad_step_cache_scope"].(string); !ok || len(scope) != 64 {
+		t.Fatal("missing STEP cache scope")
+	}
 	if len(a.Outputs) != 2 || a.Outputs[0].Role != "primary" || a.Outputs[0].Format != "png" {
 		t.Fatalf("outputs = %+v", a.Outputs)
 	}
