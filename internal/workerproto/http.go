@@ -116,6 +116,7 @@ func (h *Handler) Routes() http.Handler {
 	r.Delete("/worker/v1/sessions/{id}", h.handleDelete)
 	r.Post("/worker/v1/attempts/{id}/lease", h.handleLease)
 	r.Post("/worker/v1/attempts/{id}/progress", h.handleProgress)
+	r.Post("/worker/v1/attempts/{id}/preview", h.handleCADPreview)
 	r.Post("/worker/v1/attempts/{id}/fail", h.handleFail)
 	r.Post("/worker/v1/attempts/{id}/complete", h.handleComplete)
 	r.Post("/worker/v1/attempts/{id}/stopped", h.handleStopped)

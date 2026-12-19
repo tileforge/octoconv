@@ -13,6 +13,7 @@
     { "$ref": "#/$defs/heartbeatResponse" },
     { "$ref": "#/$defs/leaseResponse" },
     { "$ref": "#/$defs/progressRequest" },
+    { "$ref": "#/$defs/previewRequest" },
     { "$ref": "#/$defs/failRequest" },
     { "$ref": "#/$defs/stoppedRequest" },
     { "$ref": "#/$defs/error" }
@@ -146,6 +147,16 @@
         "lease_expires_at": { "type": "string", "format": "date-time" },
         "attempt_deadline": { "type": "string", "format": "date-time" },
         "control": { "$ref": "#/$defs/control" },
+        "extensions": { "$ref": "#/$defs/extensions" }
+      }
+    },
+    "previewRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol_version", "png"],
+      "properties": {
+        "protocol_version": { "const": 2 },
+        "png": { "type": "string", "contentEncoding": "base64", "contentMediaType": "image/png", "maxLength": 245760 },
         "extensions": { "$ref": "#/$defs/extensions" }
       }
     },

@@ -291,7 +291,7 @@ func cadDocClosed(tag string) (map[string]bool, bool) {
 		return cadColors, true
 	case "finish":
 		return cadFinishes, true
-	case "dimensions":
+	case "dimensions", "progressive":
 		return map[string]bool{"true": true, "false": true}, true
 	}
 	return nil, false
@@ -306,6 +306,8 @@ func cadDocOnly(t *testing.T, tag string) CADOpts {
 			continue
 		}
 		switch fv := f.Field(i); fv.Kind() {
+		case reflect.Bool:
+			fv.SetBool(true)
 		case reflect.Slice:
 			if tag != "body_surfaces" {
 				t.Fatalf("unexpected array option %s", tag)
@@ -528,6 +530,8 @@ func TestCADDocMatchesTheCode(t *testing.T) {
 			}
 			want := "none"
 			switch fv := cadDocField(resolved, tag); fv.Kind() {
+			case reflect.Bool:
+				want = strconv.FormatBool(fv.Bool())
 			case reflect.String:
 				if fv.String() != "" {
 					want = fv.String()

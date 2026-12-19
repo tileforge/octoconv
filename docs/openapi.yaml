@@ -415,6 +415,20 @@ components:
           description: Human-readable failure detail. Only present when status=failed.
       required: [job_id, status]
 
+    PreviewReadyEvent:
+      type: object
+      description: Temporary CAD draft available during the current attempt.
+      required: [event, quality, final, width, height, attempt, url, expires_at]
+      properties:
+        event: {type: string, enum: [preview_ready]}
+        quality: {type: string, enum: [draft]}
+        final: {type: boolean, enum: [false]}
+        width: {type: integer, minimum: 256, maximum: 512}
+        height: {type: integer, minimum: 256, maximum: 512}
+        attempt: {type: integer, minimum: 1}
+        url: {type: string, format: uri}
+        expires_at: {type: string, format: date-time}
+
     ProgressEvent:
       type: object
       description: >-
@@ -562,6 +576,13 @@ components:
             output; unknown and client-assumed units are labeled explicitly.
             False returns the unannotated PNG. Applies only to 3D
             render jobs; dxf and convert reject this option even when false.
+        progressive:
+          type: boolean
+          default: false
+          description: >-
+            Request a best-effort preview_ready SSE event before the final
+            STEP, IGES or STL PNG. Applies to both render modes and requires
+            a model manifest with progressive support.
         render_mode:
           type: string
           enum: [technical, realistic]
@@ -2172,8 +2193,11 @@ paths:
         status (`done`/`failed`/`canceled`). The terminal event carries
         `status` only -- never a presigned URL; fetch `GET /v1/jobs/{id}` for
         the result. Streams are also closed by a server-side maximum duration
-        (`SSE_MAX_STREAM_DURATION`). The data of every event is
-        ProgressEvent.
+        (`SSE_MAX_STREAM_DURATION`). The data of each progress event is
+        ProgressEvent. For progressive 3D CAD jobs a separate named
+        `preview_ready` event may carry PreviewReadyEvent. Its short-lived
+        PNG URL is independent of the final outputs. Do not wait for it
+        before handling completion.
 
         For a cad job an event is also emitted when `stage` changes, and its
         data carries `stage`, `stage_index` and `stage_count`. The stream

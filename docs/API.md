@@ -10,7 +10,7 @@ really pings Postgres, Redis and S3.
 | `POST /v1/jobs` | Create a conversion job from a multipart upload |
 | `GET /v1/jobs` | List the caller's jobs, paginated |
 | `GET /v1/jobs/{id}` | Job status, and a presigned download URL once `done` |
-| `GET /v1/jobs/{id}/events` | Server-sent progress stream for one job |
+| `GET /v1/jobs/{id}/events` | Server-sent progress and optional [CAD draft events](CAD.md#optional-progressive-preview) for one job |
 | `POST /v1/jobs/{id}/cancel` | Cancel a `queued` or `active` job |
 | `POST /v1/inspect` | Inspect a file synchronously — no job, no storage write |
 | `GET /v1/formats` | Supported operations and format pairs, from the live registry |
