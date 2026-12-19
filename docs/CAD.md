@@ -170,12 +170,11 @@ and drawing renders.
 
 ## Stages
 
-A `cad` job reports the stage it is in. `GET /v1/jobs/{id}`, every `progress` event of
-`GET /v1/jobs/{id}/events` and every progress webhook of a `cad` job carry three keys: `stage`, the word of
-the current stage; `stage_index`, its position in the job's route, counted from 1; and `stage_count`, the
-length of the route. `progress_pct` and `eta_seconds` of a `cad` job are always null, from `queued` to the
-terminal status: the stage is the progress of this class. A job of any other class carries none of the three
-keys.
+A `cad` job reports its stage through `GET /v1/jobs/{id}` and progress snapshots on
+`GET /v1/jobs/{id}/events`. CAD jobs do not support progress webhooks. Each snapshot includes
+the stage name (`stage`), its one-based position (`stage_index`) and the route length
+(`stage_count`). Other engines omit those fields. For CAD, `progress_pct` and `eta_seconds`
+stay null throughout the job, including after completion.
 
 The three keys are null while the job is `queued` and before its first stage starts. A new attempt and a
 return to the queue reset them to null, and the route starts again from 1. On `done`, `failed` and

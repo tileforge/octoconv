@@ -146,7 +146,7 @@ Protocol errors are a third vocabulary. The body is `code`, `message`, and `retr
 
 Stable engine-failure strings travel inside `fail`. The core maps them onto the existing client allow-list. The migrated image class stays `engine_error`. Those strings are not protocol codes.
 
-Worker percent is an integer from 0 through 99, or JSON null when progress is unknown. A worker MUST NOT send 100. The value 100 is `invalid_progress`. The core sets client-visible progress to 100 only when the job becomes `done`. Unknown progress stays null.
+Worker percent is an integer from 0 through 99, or JSON null when progress is unknown. A worker MUST NOT send 100. The value 100 is `invalid_progress`. For percentage-based jobs, the core sets client-visible progress to 100 only when the job becomes `done`. CAD workers send `percent: null` and the stage name, index and count. CAD jobs retain the last stage and a null percentage on completion.
 
 ## Assignment
 

@@ -112,6 +112,15 @@ func TestCADRenderCompletePublishesMeasurements(t *testing.T) {
 	ln := startWorkerListener(t)
 	live := ln.hello(t, readPositiveFixture(t, "manifest-cad-render.json"))
 	id, a := claimCADRender(t, live, "step")
+	progressURL := attemptPaths(live.addr, uuid.MustParse(a.AttemptID))[1]
+	for i, stage := range []string{"guard", "mesh", "render", "judge"} {
+		raw := []byte(fmt.Sprintf(`{"protocol_version":2,"percent":null,"stage":%q,"stage_index":%d,"stage_count":4}`, stage, i+1))
+		status, _, body := postAttempt(t, live, progressURL, a.AttemptToken, raw)
+		if status != http.StatusOK {
+			t.Fatalf("progress %d: %s", status, body)
+		}
+		assertCADStage(t, live, id, stage, i+1)
+	}
 	primary := stageCADArtifact(live, a, "primary", 0, "png", []byte("render"))
 	doc := stageCADArtifact(live, a, "measurements", 1, "json", []byte(stepMeasurements))
 	url := attemptPaths(live.addr, uuid.MustParse(a.AttemptID))[3]
@@ -119,6 +128,7 @@ func TestCADRenderCompletePublishesMeasurements(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("complete status %d: %s", status, resp)
 	}
+	assertCADStage(t, live, id, "judge", 4)
 	outputs, err := jobs.NewRepo(live.pool).Outputs(t.Context(), id)
 	if err != nil || len(outputs) != 2 || outputs[0].Role != "primary" || outputs[0].Filename != "out.png" {
 		t.Fatalf("outputs = %+v, error = %v", outputs, err)
@@ -290,5 +300,19 @@ func TestCADRenderRejectsOldBinaryWithNewManifest(t *testing.T) {
 	status, _, body := doJSON(t, live.client, http.MethodPost, "https://"+live.addr+"/worker/v1/sessions", "", raw, nil)
 	if status != http.StatusForbidden || !bytes.Contains(body, []byte("manifest_mismatch")) {
 		t.Fatalf("legacy HELLO status %d, want 403 manifest_mismatch", status)
+	}
+}
+
+func assertCADStage(t *testing.T, live liveSession, id uuid.UUID, stage string, index int) {
+	t.Helper()
+	job, err := jobs.NewRepo(live.pool).Get(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.Stage == nil || *job.Stage != stage || job.StageIndex == nil || *job.StageIndex != index || job.StageCount == nil || *job.StageCount != 4 {
+		t.Fatalf("missing stage %s %d/4 on %s job", stage, index, job.Status)
+	}
+	if job.ProgressPct != nil || job.EtaSeconds != nil {
+		t.Fatalf("%s CAD job must keep percent and ETA null", job.Status)
 	}
 }
