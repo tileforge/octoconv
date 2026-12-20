@@ -10,5 +10,6 @@ FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/ /usr/local/bin/
+RUN ln -s /usr/local/bin/standalone /usr/local/bin/octoconv
 USER nobody
 ENTRYPOINT ["/usr/local/bin/standalone"]

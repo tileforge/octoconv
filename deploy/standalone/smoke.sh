@@ -26,8 +26,10 @@ trap cleanup EXIT
 addr=$(dc port core 8090)
 [[ "$addr" =~ ^127\.0\.0\.1:[0-9]+$ ]] || exit 1
 api="http://$addr"
-files=$(dc exec -T storage printenv FILES_PORT)
-[[ "$files" =~ ^[0-9]+$ ]] || exit 1
+endpoint=$(dc exec -T core printenv S3_ENDPOINT)
+[[ "$endpoint" =~ ^[a-z0-9.-]+:[0-9]+$ ]] || exit 1
+binding=$(dc port storage "${endpoint##*:}")
+[[ "$binding" =~ ^[0-9.]+:[0-9]+$ ]] || exit 1
 dc exec -T core cat /identity/ca.crt > "$tmp/ca.crt"
 dc exec -T core /bin/sh /launcher clients create "standalone-check-$(date +%s)" > "$tmp/client"
 awk '/api key / {print "Authorization: ApiKey "$NF}' "$tmp/client" > "$tmp/header"
@@ -47,8 +49,8 @@ for _ in {1..60}; do
     sleep 1
 done
 test "$status" = "done"
-python3 -c 'import json,sys; url=json.load(sys.stdin)["download_url"]; assert url.startswith("https://files.localhost:"+sys.argv[1]+"/"); print("url = "+json.dumps(url))' "$files" < "$tmp/result" |
-curl --max-time 15 --noproxy '*' -fsS --resolve "files.localhost:$files:127.0.0.1" --cacert "$tmp/ca.crt" --config - -o "$tmp/out.zip"
+python3 -c 'import json,sys; url=json.load(sys.stdin)["download_url"]; assert url.startswith("https://"+sys.argv[1]+"/"); print("url = "+json.dumps(url))' "$endpoint" < "$tmp/result" |
+curl --max-time 15 --noproxy '*' -fsS --resolve "$endpoint:${binding%:*}" --cacert "$tmp/ca.crt" --config - -o "$tmp/out.zip"
 python3 - "$tmp/out.zip" <<'PY'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as archive:

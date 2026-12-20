@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -72,6 +73,57 @@ func TestComposeTopology(t *testing.T) {
 		for _, p := range s.Ports {
 			if (name != "core" && name != "storage") || p.HostIP != "127.0.0.1" {
 				t.Errorf("%s: unexpected port binding", name)
+			}
+		}
+	}
+}
+
+func TestDistributedTopology(t *testing.T) {
+	cmd := exec.Command("docker", "compose", "-f", "compose.yaml", "-f", "remote.yaml", "config", "--format", "json")
+	cmd.Dir = "../../deploy/standalone"
+	cmd.Env = append(os.Environ(), "WORKER_BIND=10.0.0.42", "WORKER_PUBLIC_HOST="+testHost, "REMOTE_WORKERS=cad-render", "FILES_PORT=19100", "COMPOSE_PROFILES=")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Services map[string]struct {
+			composeService
+			Environment map[string]string
+		}
+	}
+	if err = json.Unmarshal(out, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"bootstrap", "renew"} {
+		if cfg.Services[name].NetworkMode != "none" {
+			t.Fatalf("issuer %s is online", name)
+		}
+	}
+	for _, name := range []string{"configure", "core"} {
+		if cfg.Services[name].Environment["S3_ENDPOINT"] != testHost+":19100" {
+			t.Fatalf("unreachable S3 links from %s", name)
+		}
+	}
+	if _, ok := cfg.Services["cad-render"]; ok {
+		t.Fatal("remote-only enrollment pulled in local CAD worker")
+	}
+	gw := cfg.Services["enroll"]
+	if len(gw.Volumes) != 2 || len(gw.Ports) != 1 || gw.Ports[0].HostIP != "10.0.0.42" {
+		t.Fatal("unexpected enrollment exposure")
+	}
+	for _, v := range gw.Volumes {
+		if !v.ReadOnly || (v.Source != "tls-enroll" && v.Source != "issuer-socket") {
+			t.Errorf("unsafe enrollment volume %s", v.Source)
+		}
+	}
+	for name, svc := range cfg.Services {
+		for _, v := range svc.Volumes {
+			if v.Source == "invitations" && name != "renew" {
+				t.Errorf("role %s reads invitations", name)
+			}
+			if v.Source == "authority" && name != "renew" && name != "bootstrap" {
+				t.Errorf("role %s has CA access", name)
 			}
 		}
 	}

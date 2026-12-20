@@ -24,7 +24,7 @@ func installation(t *testing.T) (string, owners, time.Time) {
 			t.Fatal(err)
 		}
 	}
-	return root, owners{os.Geteuid(), os.Geteuid()}, time.Now().UTC().Truncate(time.Second)
+	return root, owners{app: os.Geteuid(), store: os.Geteuid()}, time.Now().UTC().Truncate(time.Second)
 }
 
 func read(t *testing.T, root string, names ...string) []byte {

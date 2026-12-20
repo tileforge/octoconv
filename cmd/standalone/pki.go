@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 
@@ -40,9 +41,11 @@ type authority struct {
 }
 
 type identity struct {
-	name string
-	id   uuid.UUID
-	uid  int
+	name        string
+	id          uuid.UUID
+	uid         int
+	external    string
+	reconfigure bool
 }
 
 func privateKey() (*ecdsa.PrivateKey, []byte, error) {
@@ -57,13 +60,13 @@ func privateKey() (*ecdsa.PrivateKey, []byte, error) {
 	return key, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), nil
 }
 
-func issue(template, parent *x509.Certificate, key, signer *ecdsa.PrivateKey) ([]byte, error) {
+func issue(template, parent *x509.Certificate, public *ecdsa.PublicKey, signer *ecdsa.PrivateKey) ([]byte, error) {
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	if err != nil {
 		return nil, err
 	}
 	template.SerialNumber = serial.Add(serial, big.NewInt(1))
-	der, err := x509.CreateCertificate(rand.Reader, template, parent, &key.PublicKey, signer)
+	der, err := x509.CreateCertificate(rand.Reader, template, parent, public, signer)
 	if err != nil {
 		return nil, err
 	}
@@ -126,7 +129,7 @@ func loadCA(dir string, now time.Time, create bool) (authority, error) {
 			KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
 			BasicConstraintsValid: true, IsCA: true, MaxPathLenZero: true,
 		}
-		public, err := issue(template, template, key, key)
+		public, err := issue(template, template, &key.PublicKey, key)
 		if err != nil {
 			return authority{}, err
 		}
@@ -157,7 +160,7 @@ func (i identity) matches(cert *x509.Certificate) bool {
 		return false
 	}
 	if i.id == uuid.Nil {
-		return cert.ExtKeyUsage[0] == x509.ExtKeyUsageServerAuth && len(cert.DNSNames) == 1 && cert.DNSNames[0] == i.name && len(cert.URIs) == 0
+		return cert.ExtKeyUsage[0] == x509.ExtKeyUsageServerAuth && len(cert.DNSNames) > 0 && cert.DNSNames[0] == i.name && len(cert.URIs) == 0
 	}
 	return cert.ExtKeyUsage[0] == x509.ExtKeyUsageClientAuth && len(cert.URIs) == 1 && cert.URIs[0].String() == identityPrefix+i.id.String() && len(cert.DNSNames) == 0
 }
@@ -168,8 +171,8 @@ func (ca authority) ensureLeaf(dir string, i identity, now time.Time, create boo
 	if err := install(filepath.Join(dir, "ca.crt"), ca.public, create); err != nil {
 		return err
 	}
-	link := filepath.Join(dir, "current")
 	var predecessor string
+	link := filepath.Join(dir, "current")
 	prev, err := os.Readlink(link)
 	if err == nil {
 		if id, parseErr := uuid.Parse(prev); parseErr != nil || id.String() != prev {
@@ -187,7 +190,13 @@ func (ca authority) ensureLeaf(dir string, i identity, now time.Time, create boo
 			return fmt.Errorf("unexpected identity for %s", i.name)
 		}
 		predecessor = cert.SerialNumber.String()
-		if cert.NotAfter.After(now.Add(renewBefore)) {
+		// Adding or removing the optional remote hostname is an explicit
+		// bootstrap action, never a reason to relax hostname verification.
+		if i.id == uuid.Nil && !slices.Equal(cert.DNSNames, i.names()) {
+			if !i.reconfigure {
+				return fmt.Errorf("run bootstrap to change %s SANs", i.name)
+			}
+		} else if cert.NotAfter.After(now.Add(renewBefore)) {
 			return nil
 		}
 	} else if !create || !errors.Is(err, fs.ErrNotExist) {
@@ -202,13 +211,13 @@ func (ca authority) ensureLeaf(dir string, i identity, now time.Time, create boo
 		KeyUsage: x509.KeyUsageDigitalSignature, BasicConstraintsValid: true,
 	}
 	if i.id == uuid.Nil {
-		template.DNSNames = []string{i.name}
+		template.DNSNames = i.names()
 		template.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
 	} else {
 		template.URIs = []*url.URL{{Scheme: "urn", Opaque: "octoconv:worker:" + i.id.String()}}
 		template.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
 	}
-	leaf, err := issue(template, ca.cert, key, ca.key)
+	leaf, err := issue(template, ca.cert, &key.PublicKey, ca.key)
 	if err != nil {
 		return err
 	}
@@ -282,7 +291,10 @@ func secrets(root string, fresh bool) error {
 	return nil
 }
 
-type owners struct{ app, store int }
+type owners struct {
+	app, store int
+	remote     remoteConfig
+}
 
 func (owner owners) provision(root string, workers []worker, now time.Time, create bool) error {
 	state := filepath.Join(root, "authority")
@@ -311,11 +323,23 @@ func (owner owners) provision(root string, workers []worker, now time.Time, crea
 		return err
 	}
 	core := filepath.Join(root, "core")
-	if err = ca.ensureLeaf(core, identity{name: "core", uid: owner.app}, now, fresh); err != nil {
+	if err = ca.ensureLeaf(core, identity{name: "core", uid: owner.app, external: owner.remote.host, reconfigure: create}, now, fresh); err != nil {
 		return err
 	}
-	if err = ca.ensureLeaf(filepath.Join(root, "storage"), identity{name: "files.localhost", uid: owner.store}, now, fresh); err != nil {
+	if err = ca.ensureLeaf(filepath.Join(root, "storage"), identity{name: "files.localhost", uid: owner.store, external: owner.remote.host, reconfigure: create}, now, fresh); err != nil {
 		return err
+	}
+	if owner.remote.host != "" {
+		gateway := identity{name: "enroll", uid: owner.app, external: "join." + owner.remote.host, reconfigure: create}
+		issued := filepath.Join(state, "enroll.initialized")
+		_, statErr := os.Stat(issued)
+		first := create && errors.Is(statErr, fs.ErrNotExist)
+		if err = ca.ensureLeaf(filepath.Join(root, "enroll"), gateway, now, first); err != nil {
+			return err
+		}
+		if err = install(issued, ca.public, first); err != nil {
+			return err
+		}
 	}
 	var failures []error
 	for _, w := range workers {
@@ -369,17 +393,39 @@ func (owner owners) provisionWorker(root string, w worker, ca authority, now tim
 		}
 	}
 	for path, data := range map[string][]byte{
-		filepath.Join(core, w.role+".id"):   raw,
-		filepath.Join(md, "manifest.json"):  body,
-		filepath.Join(dir, "worker.id"):     raw,
-		filepath.Join(dir, "manifest.json"): body,
+		filepath.Join(core, w.role+".id"):  raw,
+		filepath.Join(md, "manifest.json"): body,
 	} {
 		if err = install(path, data, newRole); err != nil {
 			return err
 		}
 	}
-	if err = ca.ensureLeaf(dir, identity{w.role, id, owner.app}, now, newRole); err != nil {
-		return err
+	remoteOnly := filepath.Join(state, w.role+".remote-only")
+	if owner.remote.only[w.role] {
+		if newRole {
+			if err = install(remoteOnly, raw, true); err != nil {
+				return err
+			}
+		}
+	} else {
+		// Only roles created without a local replica may gain one later.
+		// A missing volume for a previously local worker still fails closed.
+		_, statErr := os.Stat(remoteOnly)
+		firstLocal := newRole || (create && statErr == nil)
+		if err = install(filepath.Join(dir, "worker.id"), raw, firstLocal); err != nil {
+			return err
+		}
+		if err = install(filepath.Join(dir, "manifest.json"), body, firstLocal); err != nil {
+			return err
+		}
+		if err = ca.ensureLeaf(dir, identity{name: w.role, id: id, uid: owner.app}, now, firstLocal); err != nil {
+			return err
+		}
+		if create && statErr == nil {
+			if err = os.Remove(remoteOnly); err != nil {
+				return err
+			}
+		}
 	}
 	if newRole {
 		if err = os.Rename(pending, path); err != nil {

@@ -1,0 +1,58 @@
+# Opt in explicitly with -f compose.yaml -f remote.yaml. Bind to a private
+# interface. The listener on 8443 always requires Worker Protocol mTLS.
+x-enrollment: &enrollment
+  WORKER_PUBLIC_HOST: "${WORKER_PUBLIC_HOST:?Set a private DNS name for this host}"
+  REMOTE_WORKERS: "${REMOTE_WORKERS:?List the roles permitted to join}"
+x-files: &files
+  <<: *enrollment
+  S3_ENDPOINT: "${WORKER_PUBLIC_HOST}:${FILES_PORT:-19100}"
+
+services:
+  bootstrap:
+    environment: *enrollment
+    volumes:
+      - tls-enroll:/provision/enroll
+  renew:
+    environment: *enrollment
+    volumes:
+      - tls-enroll:/provision/enroll
+      - invitations:/join/private
+      - issuer-socket:/join/socket
+  configure:
+    environment: *files
+  core:
+    environment: *files
+    ports:
+      - "${WORKER_BIND:?Set the private interface IP}:8443:8443"
+  storage:
+    networks:
+      workers:
+        aliases: ["${WORKER_PUBLIC_HOST}"]
+    ports: !override
+      - "${WORKER_BIND}:${FILES_PORT:-19100}:${FILES_PORT:-19100}"
+  enroll:
+    build:
+      context: ../..
+      dockerfile: deploy/standalone/Dockerfile
+    entrypoint: ["/bin/sh", "/launcher", "enroll"]
+    configs: [launcher]
+    init: true
+    read_only: true
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      core: { condition: service_healthy }
+      renew: { condition: service_started }
+    environment: *enrollment
+    ports:
+      - "${WORKER_BIND}:8444:8444"
+    networks: [public]
+    volumes:
+      - tls-enroll:/identity:ro
+      - issuer-socket:/join/socket:ro
+
+volumes:
+  tls-enroll:
+  issuer-socket:
+  invitations:
