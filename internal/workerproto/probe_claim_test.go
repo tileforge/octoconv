@@ -134,10 +134,6 @@ func TestProbeCompleteAcceptsThePairInEitherOrder(t *testing.T) {
 }
 
 func TestProbeCompleteRejectsAPartialPairBeforeCopy(t *testing.T) {
-	ln := startWorkerListener(t)
-	clearProbeClaimJobs(t, ln.pool)
-	live := ln.hello(t, probeClaimManifest(t))
-	clientID := insertClient(t, live.pool)
 	primary := []byte("sanitized-png")
 	report := []byte(`{"ok":true}`)
 	primarySum := sha256.Sum256(primary)
@@ -163,6 +159,11 @@ func TestProbeCompleteRejectsAPartialPairBeforeCopy(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			// Each case needs its own session and pull budget.
+			ln := startWorkerListener(t)
+			clearProbeClaimJobs(t, ln.pool)
+			live := ln.hello(t, probeClaimManifest(t))
+			clientID := insertClient(t, live.pool)
 			jobID := insertProbeClaimJob(t, ln.pool, clientID)
 			status, resp := pullOnce(t, live, 1)
 			if status != http.StatusOK {

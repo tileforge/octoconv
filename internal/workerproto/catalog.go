@@ -63,8 +63,18 @@ func NewRepo(pool *pgxpool.Pool) *Repo {
 	return &Repo{pool: pool}
 }
 
-// Approve is the only catalog insert. It stores the exact manifest bytes.
+// Approve stores the exact manifest bytes, replacing a previous approval.
 func (r *Repo) Approve(ctx context.Context, workerID uuid.UUID, fileBytes []byte) error {
+	return r.approve(ctx, workerID, fileBytes, false)
+}
+
+// ApproveInitial provisions a new identity. A repeated bootstrap can confirm
+// an existing approval but must never replace operator decisions.
+func (r *Repo) ApproveInitial(ctx context.Context, workerID uuid.UUID, fileBytes []byte) error {
+	return r.approve(ctx, workerID, fileBytes, true)
+}
+
+func (r *Repo) approve(ctx context.Context, workerID uuid.UUID, fileBytes []byte, initial bool) error {
 	if workerID == uuid.Nil {
 		return errors.New("approve manifest: worker id is required")
 	}
@@ -75,32 +85,55 @@ func (r *Repo) Approve(ctx context.Context, workerID uuid.UUID, fileBytes []byte
 	sum := sha256.Sum256(fileBytes)
 	digest := hex.EncodeToString(sum[:])
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO worker_identities (worker_id, manifest_sha256, manifest_bytes)
+		if initial {
+			tag, err := tx.Exec(ctx, `INSERT INTO worker_identities (worker_id, manifest_sha256, manifest_bytes)
+				VALUES ($1, $2, $3) ON CONFLICT (worker_id) DO NOTHING`, workerID, digest, fileBytes)
+			if err != nil {
+				return fmt.Errorf("insert identity: %w", err)
+			}
+			if tag.RowsAffected() == 0 {
+				var matches bool
+				err = tx.QueryRow(ctx, `SELECT EXISTS(
+					SELECT FROM worker_identities i JOIN worker_capabilities c USING(worker_id)
+					WHERE i.worker_id = $1 AND i.manifest_sha256 = $2 AND i.manifest_bytes = $3
+					  AND c.id = $4 AND c.version = $5
+				)`, workerID, digest, fileBytes, parsed.id, parsed.version).Scan(&matches)
+				if err != nil {
+					return err
+				}
+				if !matches {
+					return fmt.Errorf("worker %s: existing approval differs from bundled manifest", workerID)
+				}
+				return nil
+			}
+		} else {
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO worker_identities (worker_id, manifest_sha256, manifest_bytes)
 			VALUES ($1, $2, $3)
 			ON CONFLICT (worker_id) DO UPDATE
 			SET manifest_sha256 = EXCLUDED.manifest_sha256,
 			    manifest_bytes = EXCLUDED.manifest_bytes,
 			    approved_at = now()`,
-			workerID, digest, fileBytes); err != nil {
-			return fmt.Errorf("upsert identity: %w", err)
-		}
-		if _, err := tx.Exec(ctx, `
+				workerID, digest, fileBytes); err != nil {
+				return fmt.Errorf("upsert identity: %w", err)
+			}
+			if _, err := tx.Exec(ctx, `
 			DELETE FROM worker_capability_ports
 			WHERE (capability_id, capability_version) IN (
 				SELECT id, version FROM worker_capabilities WHERE worker_id = $1
 			)`, workerID); err != nil {
-			return fmt.Errorf("delete ports: %w", err)
-		}
-		if _, err := tx.Exec(ctx, `
+				return fmt.Errorf("delete ports: %w", err)
+			}
+			if _, err := tx.Exec(ctx, `
 			DELETE FROM worker_capability_formats
 			WHERE (capability_id, capability_version) IN (
 				SELECT id, version FROM worker_capabilities WHERE worker_id = $1
 			)`, workerID); err != nil {
-			return fmt.Errorf("delete formats: %w", err)
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM worker_capabilities WHERE worker_id = $1`, workerID); err != nil {
-			return fmt.Errorf("delete capability: %w", err)
+				return fmt.Errorf("delete formats: %w", err)
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM worker_capabilities WHERE worker_id = $1`, workerID); err != nil {
+				return fmt.Errorf("delete capability: %w", err)
+			}
 		}
 		var legacyOp, legacyEngine any
 		if parsed.hasLegacy {

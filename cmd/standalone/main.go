@@ -1,0 +1,168 @@
+// Command standalone prepares only the bundled local deployment.
+package main
+
+import (
+	"bytes"
+	"context"
+	"embed"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/minio/minio-go/v7"
+	"github.com/minio/minio-go/v7/pkg/credentials"
+	"github.com/tileforge/octoconv/internal/db"
+	"github.com/tileforge/octoconv/internal/workerproto"
+)
+
+//go:embed manifests/*.json
+var manifests embed.FS
+
+type worker struct {
+	role, family, file string
+}
+
+// One identity per capability, including the four CAD stacks. The deployment
+// never accepts paths or manifest bytes from an enrolling worker.
+var catalog = []worker{
+	{"archive", "archive", "manifest-archive-zip.json"},
+	{"image", "image", "manifest-image-convert.json"},
+	{"cad-convert", "cad", "manifest-cad-convert.json"},
+	{"cad-render", "cad", "manifest-cad-render.json"},
+	{"caddraw-convert", "cad", "manifest-caddraw-convert.json"},
+	{"caddraw-render", "cad", "manifest-caddraw-render.json"},
+	{"audio", "audio", "manifest-audio-convert.json"},
+	{"av", "av", "manifest-av-convert.json"},
+	{"html", "html", "manifest-html-convert.json"},
+	{"ocr", "ocr", "manifest-ocr-convert.json"},
+	{"pandoc", "pandoc", "manifest-pandoc-convert.json"},
+	{"probe", "probe", "manifest-probe-sanitize.json"},
+	{"tectonic", "tectonic", "manifest-tectonic-convert.json"},
+}
+
+func selected(profiles string) ([]worker, error) {
+	enabled := map[string]bool{"archive": true}
+	for _, v := range strings.Split(profiles, ",") {
+		if name := strings.TrimSpace(v); name != "" {
+			enabled[name] = true
+		}
+	}
+	var result []worker
+	for _, w := range catalog {
+		if enabled[w.family] {
+			result = append(result, w)
+		}
+	}
+	for _, w := range result {
+		delete(enabled, w.family)
+	}
+	if len(enabled) > 0 {
+		return nil, fmt.Errorf("unknown standalone worker profile: %v", enabled)
+	}
+	return result, nil
+}
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if len(os.Args) != 2 {
+		log.Fatal("usage: standalone init|renew|configure")
+	}
+	workers, err := selected(os.Getenv("WORKER_PROFILES"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	owner := owners{app: nobody, store: minioUser}
+	switch os.Args[1] {
+	case "init":
+		err = owner.provision("/provision", workers, time.Now(), true)
+	case "renew":
+		err = owner.runRenewal(ctx, "/provision", workers)
+	case "configure":
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+		err = configure(ctx, workers)
+	default:
+		err = errors.New("invalid standalone command")
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+}
+
+func configure(ctx context.Context, workers []worker) error {
+	pool, err := db.Connect(ctx)
+	if err != nil {
+		return fmt.Errorf("postgres: %w", err)
+	}
+	defer pool.Close()
+	if err := db.Migrate(ctx, pool); err != nil {
+		return err
+	}
+	store, err := minio.New(os.Getenv("S3_ENDPOINT"), &minio.Options{
+		Creds:  credentials.NewStaticV4(os.Getenv("S3_ACCESS_KEY"), os.Getenv("S3_SECRET_KEY"), ""),
+		Secure: true,
+	})
+	if err != nil {
+		return err
+	}
+	bucket := os.Getenv("S3_BUCKET")
+	for {
+		exists, e := store.BucketExists(ctx, bucket)
+		if e == nil {
+			if !exists {
+				if e = store.MakeBucket(ctx, bucket, minio.MakeBucketOptions{}); e != nil {
+					return fmt.Errorf("create bucket: %w", e)
+				}
+			}
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("storage not ready: %w", e)
+		case <-time.After(time.Second):
+		}
+	}
+	repo := workerproto.NewRepo(pool)
+	for _, w := range workers {
+		id, body, err := approvedFiles("/identity", w)
+		if err != nil {
+			return err
+		}
+		if err := repo.ApproveInitial(ctx, id, body); err != nil {
+			return fmt.Errorf("approve %s: %w", w.role, err)
+		}
+		log.Printf("configured %s (%s)", w.role, id)
+	}
+	return nil
+}
+
+func approvedFiles(root string, w worker) (uuid.UUID, []byte, error) {
+	raw, err := os.ReadFile(filepath.Join(root, w.role+".id"))
+	if err != nil {
+		return uuid.Nil, nil, err
+	}
+	id, err := uuid.Parse(string(raw))
+	if err != nil || id.String() != string(raw) || id == uuid.Nil {
+		return uuid.Nil, nil, fmt.Errorf("invalid %s identity", w.role)
+	}
+	trusted, err := manifests.ReadFile("manifests/" + w.file)
+	if err != nil {
+		return uuid.Nil, nil, err
+	}
+	installed, err := os.ReadFile(filepath.Join(root, "manifests", id.String(), "manifest.json"))
+	if err != nil {
+		return uuid.Nil, nil, err
+	}
+	if !bytes.Equal(installed, trusted) {
+		return uuid.Nil, nil, fmt.Errorf("untrusted %s manifest", w.role)
+	}
+	return id, trusted, nil
+}
