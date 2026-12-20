@@ -71,7 +71,9 @@ list. For the workspace and the default ZIP worker use
 COMPOSE_PROFILES=ui
 ```
 
-To start image, CAD and audio workers as well use
+Enable a worker for each conversion you plan to run. For example, use
+`COMPOSE_PROFILES=ui,image` for PNG to JPEG conversion.
+To start image, CAD and audio workers together use
 `COMPOSE_PROFILES=ui,image,cad,audio`. From `deploy/standalone` run
 
 ```sh
@@ -84,6 +86,12 @@ Open **Настройки**, enter the [client API key](#client-access) and sele
 The browser calls `/v1` on the UI origin. Its proxy forwards requests
 to `http://core:8090` even when the host API port changes. The UI has
 no worker credentials, database access or signing volumes.
+
+This profile is for a local workspace. Core counts `/v1` requests from one
+UI proxy together before authentication (60 requests per minute by default).
+A busy tab can cause HTTP 429 in other tabs or clients using that proxy.
+Wait for the interval in `Retry-After` before retrying. Core ignores
+forwarded IP headers and keeps separate per-client quotas after authentication.
 
 Downloads and CAD previews use signed HTTPS links directly to storage.
 The browser must resolve the storage hostname and trust this installation's
