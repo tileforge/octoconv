@@ -37,6 +37,7 @@ const (
 
 // Handler serves worker session routes.
 type Handler struct {
+	renewalTransport            http.RoundTripper
 	rotationDir                 string
 	repo                        *Repo
 	jobsRepo                    *jobs.Repo
@@ -135,6 +136,9 @@ func (h *Handler) Routes() http.Handler {
 	r.Use(middleware.RequestID)
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
+	if h.renewalTransport != nil {
+		r.Post(RenewalPath, h.handleRenewal)
+	}
 	r.Post("/worker/v1/sessions", h.handleHello)
 	r.Post("/worker/v1/sessions/{id}/heartbeat", h.handleHeartbeat)
 	r.Post("/worker/v1/sessions/{id}/pull", h.handlePull)

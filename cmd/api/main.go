@@ -376,6 +376,9 @@ func main() {
 		tlsCfg.ClientCAs = clientCAs
 		workerHandler := workerproto.NewHandler(workerCatalog, jobsRepo, store, engineTimeoutsFromEnv()[convert.EngineImage])
 		workerHandler.SetRotationDir(listenerEnv.ManifestDir)
+		if socket := os.Getenv("WORKER_RENEW_SOCKET"); socket != "" {
+			workerHandler.SetRenewalSocket(socket)
+		}
 		workerHandler.SetDocumentUncompressedCeiling(documentUncompressed)
 		workerHandler.SetImagePixelCeiling(imagePixels)
 		workerHandler.SetEngineBudgets(engineTimeoutsFromEnv())

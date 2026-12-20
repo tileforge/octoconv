@@ -117,8 +117,18 @@ func TestDistributedTopology(t *testing.T) {
 			t.Errorf("unsafe enrollment volume %s", v.Source)
 		}
 	}
+	if cfg.Services["core"].Environment["WORKER_RENEW_SOCKET"] != renewalSocket {
+		t.Fatal("missing renewal socket configuration")
+	}
+	sockets := map[string]bool{}
 	for name, svc := range cfg.Services {
 		for _, v := range svc.Volumes {
+			if v.Source == "renewal-socket" {
+				if v.Target != "/join/renew" || (name != "renew" && name != "core") || (name == "core") != v.ReadOnly {
+					t.Fatalf("unsafe renewal mount on %s", name)
+				}
+				sockets[name] = true
+			}
 			if v.Source == "invitations" && name != "renew" {
 				t.Errorf("role %s reads invitations", name)
 			}
@@ -126,5 +136,8 @@ func TestDistributedTopology(t *testing.T) {
 				t.Errorf("role %s has CA access", name)
 			}
 		}
+	}
+	if !sockets["core"] || !sockets["renew"] {
+		t.Fatal("missing renewal socket mount")
 	}
 }

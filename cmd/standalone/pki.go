@@ -24,12 +24,13 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/tileforge/octoconv/internal/workerproto"
 )
 
 const (
 	identityPrefix = "urn:octoconv:worker:"
 	validity       = 90 * 24 * time.Hour
-	renewBefore    = 30 * 24 * time.Hour
+	renewBefore    = workerproto.RenewBefore
 	nobody         = 65534
 	minioUser      = 65532
 )

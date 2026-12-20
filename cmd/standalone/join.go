@@ -28,6 +28,9 @@ import (
 func fingerprint(der []byte) string { return fmt.Sprintf("%x", sha256.Sum256(der)) }
 
 func workerCommand(ctx context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "renew" {
+		return renewCommand(ctx, args[1:])
+	}
 	if len(args) >= 2 && args[0] == "token" && args[1] == "create" {
 		flags := flag.NewFlagSet("worker token create", flag.ContinueOnError)
 		kind := flags.String("type", "", "worker role (cad means cad-render)")
@@ -75,7 +78,7 @@ func workerCommand(ctx context.Context, args []string) error {
 		fmt.Printf("Enrolled %s (%s), certificate serial %s. Mount %s at /identity read-only.\n", token.Role, token.ID, serial, *dir)
 		return nil
 	}
-	return errors.New("usage: octoconv worker token create --type ROLE [--ttl 10m] | worker join --core URL --token-file PATH --ca-fingerprint SHA256 [--out DIR]")
+	return errors.New("usage: octoconv worker token create --type ROLE [--ttl 10m] | worker join --core URL --token-file PATH --ca-fingerprint SHA256 [--out DIR] | worker renew [--identity DIR] [--watch]")
 }
 
 func readInvitation(path string) (invitation, error) {

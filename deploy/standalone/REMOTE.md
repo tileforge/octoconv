@@ -108,9 +108,13 @@ Build the chosen worker image using the source revision and Dockerfile in
 ```sh
 docker build -t octoconv-cad-remote \
   'https://github.com/tileforge/octoconv-worker-cad.git#859da605bb162f1ca69227b128f23c4272085da1'
-docker run --rm --user "$(id -u):$(id -g)" \
+docker run -d --name cad-render --restart unless-stopped --init \
+  --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges:true \
   --env-file "$HOME/cad-identity/worker.env" \
-  -v "$HOME/cad-identity:/identity:ro" octoconv-cad-remote
+  -v "$HOME/cad-identity:/identity:ro" \
+  -v "$PWD/deploy/standalone/launch.sh:/launcher:ro" \
+  --entrypoint /bin/sh octoconv-cad-remote \
+  /launcher remote CAD /usr/local/bin/cad-worker
 ```
 
 The environment file contains paths, the worker UUID, the Core URL and,
@@ -118,16 +122,46 @@ for CAD, the correct stack. The private key is a separate file. Keep the
 directory private and mount it read-only. Remove both copies of the spent
 invitation. A normal restart uses these credentials without a new token.
 
-## Replace or revoke access
+For a different worker, use the prefix and executable from its entrypoint
+in [compose.yaml](compose.yaml). For example, use `remote ARCHIVE
+/usr/local/bin/archive-worker` for the archive worker.
+
+## 5. Enable automatic renewal on the remote host
+
+Run this command as the account that owns the identity directory. Keep it
+running under a process supervisor that starts it again after a reboot.
+
+```sh
+"$HOME/octoconv" worker renew --identity "$HOME/cad-identity" --watch
+```
+
+Alternatively, omit `--watch` and schedule the command daily. It exits
+successfully without a network request when renewal is not due. Certificates
+last 90 days. The watcher checks daily, starts renewing with 30 days left
+and retries errors hourly. Monitor its logs for failures. Upgrade Core and
+the isolated issuer together before starting the watcher.
+
+The CLI uses the existing mTLS listener on port 8443 and the installation
+CA. It generates a fresh key on the worker host. No invitation, Docker
+socket or extra port is needed. A retry after a lost reply reuses the
+pending key. Keep the directory intact, including pending files. The first
+renewal upgrades the flat `join` directory in place and keeps `worker.env`
+valid. The launcher notices the new pair within a minute, requests a
+graceful shutdown and lets Docker restart the worker. Allow for a short
+interruption. Core retires the old serial at the first successful session
+with its replacement.
+
+Existing workers started without the launcher need a restart to load new
+credentials. Recreate the container once using step 4 to automate this.
+For an expired certificate or a lost pending key, withdraw the old replica
+and join with a new invitation into a fresh directory.
+
+## Revoke access
 
 Each instance gets a distinct key and serial number. Instances of one
 capability share the catalog UUID and slot limit. Record the serial printed
-by `join`. Remote certificates last 90 days. Before expiry, issue a new
-invitation, join into a fresh directory, switch the worker to that directory
-and revoke the old certificate. Local automatic renewal covers only local
-service credentials.
-
-To withdraw one certificate, use its decimal serial on the Core host.
+by `join`. To withdraw one replica, use that original decimal serial or
+one of its replacement serials on the Core host.
 The issuer keeps the public certificate for this purpose.
 
 ```sh
@@ -136,10 +170,12 @@ docker compose exec -T renew cat "/join/private/$serial.crt" |
   docker compose exec -T core /bin/sh /launcher revoke-cert
 ```
 
-This closes that certificate's sessions. Other replicas remain authorized.
+This closes the replica's sessions and blocks every certificate in its
+renewal history, including any pending replacement. Other replicas remain
+authorized.
 For a compromised role, [revoke the entire UUID](README.md#withdraw-trust).
 That also rejects replacement certificates. Removing a role from
-`REMOTE_WORKERS` prevents new enrollments after recreating the services.
+`REMOTE_WORKERS` prevents new enrollments and renewals after recreating the services.
 It does not revoke existing client certificates.
 
 Keep the invitation volume private. Restoring stale invitation records

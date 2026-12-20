@@ -14,16 +14,30 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/tileforge/octoconv/internal/workerproto"
 )
+
+const renewalSocket = "/join/renew/issuer.sock"
 
 type exchange func(context.Context, signingRequest) (signedWorker, error)
 
 // Both the public listener and Unix socket expose exactly one bounded request.
 func enrollmentHandler(sign exchange) http.Handler {
+	return issuerHandler(joinPath, sign)
+}
+
+func (s issuer) renewalHandler() http.Handler {
+	return issuerHandler(workerproto.RenewalPath, func(_ context.Context, req workerproto.Renewal) (signedWorker, error) {
+		return s.renew(req, time.Now())
+	})
+}
+
+func issuerHandler[T any](path string, sign func(context.Context, T) (signedWorker, error)) http.Handler {
 	slots := make(chan struct{}, 8)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if r.Method != http.MethodPost || r.RequestURI != joinPath {
+		if r.Method != http.MethodPost || r.RequestURI != path {
 			http.NotFound(w, r)
 			return
 		}
@@ -34,7 +48,7 @@ func enrollmentHandler(sign exchange) http.Handler {
 			http.Error(w, "busy", http.StatusServiceUnavailable)
 			return
 		}
-		var req signingRequest
+		var req T
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxMessage))
 		dec.DisallowUnknownFields()
 		if r.Header.Get("Content-Type") != "application/json" || dec.Decode(&req) != nil || dec.Decode(&struct{}{}) != io.EOF {
@@ -43,11 +57,11 @@ func enrollmentHandler(sign exchange) http.Handler {
 		}
 		result, err := sign(r.Context(), req)
 		if errors.Is(err, errDenied) {
-			http.Error(w, "invitation rejected", http.StatusForbidden)
+			http.Error(w, "request rejected", http.StatusForbidden)
 			return
 		}
 		if err != nil {
-			http.Error(w, "enrollment unavailable", http.StatusServiceUnavailable)
+			http.Error(w, "issuer unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -67,6 +81,24 @@ func runServer(ctx context.Context, ln net.Listener, handler http.Handler) error
 	return err
 }
 
+func listenIssuer(path string) (net.Listener, error) {
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	if err = os.Chmod(path, 0600); err == nil {
+		err = os.Chown(path, nobody, -1)
+	}
+	if err != nil {
+		ln.Close()
+		return nil, err
+	}
+	return ln, nil
+}
+
 // Only renew has the authority key and private ticket store. Expose the Unix
 // socket to the unprivileged relay via a read-only volume.
 func (owner owners) serveIssuer(ctx context.Context, workers []worker) error {
@@ -77,23 +109,20 @@ func (owner owners) serveIssuer(ctx context.Context, workers []worker) error {
 	if err := signer.expire(time.Now()); err != nil {
 		return err
 	}
-	if err := os.Remove(socketPath); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	ln, err := net.Listen("unix", socketPath)
+	ln, err := listenIssuer(socketPath)
 	if err != nil {
 		return err
 	}
 	defer ln.Close()
-	if err = os.Chown(socketPath, nobody, -1); err != nil {
+	renewals, err := listenIssuer(renewalSocket)
+	if err != nil {
 		return err
 	}
-	if err = os.Chmod(socketPath, 0600); err != nil {
-		return err
-	}
+	defer renewals.Close()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	done := make(chan error, 2)
+	done := make(chan error, 3)
+	go func() { done <- runServer(ctx, renewals, signer.renewalHandler()) }()
 	go func() { done <- owner.runRenewal(ctx, signer.root, workers) }()
 	go func() {
 		done <- runServer(ctx, ln, enrollmentHandler(func(_ context.Context, r signingRequest) (signedWorker, error) {

@@ -215,6 +215,10 @@ func (s issuer) redeem(req signingRequest, now time.Time) (signedWorker, error) 
 	if err = s.consume(path, data); err != nil {
 		return signedWorker{}, err
 	}
+	return s.issueWorker(ca, w, id, key, body, now)
+}
+
+func (s issuer) issueWorker(ca authority, w worker, id uuid.UUID, key *ecdsa.PublicKey, body []byte, now time.Time) (signedWorker, error) {
 	template := &x509.Certificate{
 		Subject: pkix.Name{CommonName: w.role}, NotBefore: now.Add(-5 * time.Minute), NotAfter: now.Add(validity),
 		KeyUsage: x509.KeyUsageDigitalSignature, BasicConstraintsValid: true,
@@ -254,6 +258,40 @@ func (s issuer) consume(path string, verified []byte) error {
 		return errDenied
 	}
 	return dir.Sync()
+}
+
+// Only an archived remote leaf for an enabled role can request a successor.
+// The caller supplies neither the role nor the identity of the new leaf.
+func (s issuer) renew(req workerproto.Renewal, now time.Time) (signedWorker, error) {
+	leaf, err := x509.ParseCertificate(req.PeerDER)
+	if err != nil {
+		return signedWorker{}, errDenied
+	}
+	w, ok := s.config.allowed[leaf.Subject.CommonName]
+	if !ok {
+		return signedWorker{}, errDenied
+	}
+	key, err := req.Validate(leaf, now)
+	if err != nil {
+		return signedWorker{}, errDenied
+	}
+	archived, err := os.ReadFile(filepath.Join(s.grants, leaf.SerialNumber.String()+".crt"))
+	if err != nil {
+		return signedWorker{}, errDenied
+	}
+	ca, err := loadCA(filepath.Join(s.root, "authority"), now, false)
+	if err != nil {
+		return signedWorker{}, err
+	}
+	id, old, err := revocationTarget(archived, ca.public)
+	if err != nil || !old.Equal(leaf) {
+		return signedWorker{}, errDenied
+	}
+	approved, _, err := approvedFiles(filepath.Join(s.root, "core"), w)
+	if err != nil || approved != id {
+		return signedWorker{}, errDenied
+	}
+	return s.issueWorker(ca, w, id, key, nil, now)
 }
 
 func (s issuer) expire(now time.Time) error {
