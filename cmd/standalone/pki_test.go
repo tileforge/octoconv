@@ -206,3 +206,24 @@ func TestExistingWorkerVolumeMustSurvive(t *testing.T) {
 		t.Fatal("credentials recreated")
 	}
 }
+
+func TestInterruptedProvisionReusesPendingID(t *testing.T) {
+	root, owner, now := installation(t)
+	dir := filepath.Join(root, "archive")
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.provision(root, catalog[:1], now, true); err == nil {
+		t.Fatal("expected missing volume")
+	}
+	id := read(t, root, "authority", "archive.id.pending")
+	if err := os.Mkdir(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.provision(root, catalog[:1], now, true); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(id, read(t, root, "archive", "worker.id")) || !bytes.Equal(id, read(t, root, "authority", "archive.id")) {
+		t.Fatal("retry changed pending ID")
+	}
+}

@@ -310,12 +310,18 @@ func (owner owners) provision(root string, workers []worker, now time.Time, crea
 		// Only a genuinely new role may get new credentials. A lost
 		// credential volume for an existing ID is a restore operation.
 		newRole := create && errors.Is(err, fs.ErrNotExist)
+		pending := path + ".pending"
 		if newRole {
-			if _, e := os.Stat(filepath.Join(core, w.role+".id")); !errors.Is(e, fs.ErrNotExist) {
-				return fmt.Errorf("missing authority ID for %s", w.role)
+			// The final authority ID is the completion marker. Reuse the
+			// pending ID on retry, including after a partially written volume.
+			raw, err = os.ReadFile(pending)
+			if errors.Is(err, fs.ErrNotExist) {
+				if _, e := os.Stat(filepath.Join(core, w.role+".id")); !errors.Is(e, fs.ErrNotExist) {
+					return fmt.Errorf("missing authority ID for %s", w.role)
+				}
+				raw = []byte(uuid.NewString())
+				err = write(pending, raw, 0600, -1)
 			}
-			raw = []byte(uuid.NewString())
-			err = write(path, raw, 0600, -1)
 		}
 		if err != nil {
 			return err
@@ -347,6 +353,11 @@ func (owner owners) provision(root string, workers []worker, now time.Time, crea
 		}
 		if err = ca.ensureLeaf(dir, identity{w.role, id, owner.app}, now, newRole); err != nil {
 			return err
+		}
+		if newRole {
+			if err = os.Rename(pending, path); err != nil {
+				return err
+			}
 		}
 	}
 	return install(marker, ca.public, fresh)

@@ -3,8 +3,11 @@
 package workerproto
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -94,4 +97,63 @@ func TestStandaloneRevocation(t *testing.T) {
 	if err := ln.repo.openSession(ctx, newSession{ID: uuid.New(), WorkerID: id, TokenHash: strings.Repeat("a", 64), ManifestSHA: manifestDigest(session.manifest), Serial: "55", IssuerSHA: strings.Repeat("a", 64), FreeSlots: 1}); !errors.Is(err, ErrWorkerNotFound) {
 		t.Fatalf("late HELLO: %v", err)
 	}
+}
+
+func TestRevokeDuringPull(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	ln := startWorkerListener(t)
+	live := ln.hello(t, archiveClaimManifest(t))
+	// Hold the first row lock that a real pull takes.
+	tx, err := ln.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `SELECT FROM worker_sessions WHERE id=$1 FOR UPDATE`, live.sessionID); err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan error, 1)
+	go func() { result <- ln.repo.RevokeWorker(ctx, live.workerID) }()
+	// Observe that the revoker is waiting for this session, then take the
+	// identity row immediately. The revoker cannot hold it yet.
+	for {
+		var waiting bool
+		if err = ln.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity
+        WHERE $1::int = ANY(pg_blocking_pids(pid)))`, int(tx.Conn().PgConn().PID())).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err = tx.Exec(ctx, `SELECT FROM worker_identities WHERE worker_id=$1 FOR UPDATE NOWAIT`, live.workerID); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-result; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRevokedHelloOnExistingTLS(t *testing.T) {
+	ln := startWorkerListener(t)
+	manifest := archiveClaimManifest(t)
+	live := ln.hello(t, manifest)
+	pair := mintClientCert(t, ln.ca, ln.caKey, live.workerID)
+	conn := dialWorkerTLS(t, ln.addr, ln.ca, pair, "worker.octoconv.local")
+	defer conn.Close()
+	client := &rawHTTP{t: t, conn: conn, reader: bufio.NewReader(conn)}
+	body := helloBody(live.workerID, manifestDigest(manifest), 1)
+	if status, _, _ := client.exchange(http.MethodPost, "/worker/v1/sessions", "", body, nil); status != 200 {
+		t.Fatalf("initial hello: %d", status)
+	}
+	if err := ln.repo.RevokeWorker(t.Context(), live.workerID); err != nil {
+		t.Fatal(err)
+	}
+	status, hdr, resp := client.exchange(http.MethodPost, "/worker/v1/sessions", "", body, nil)
+	assertProtocolError(t, status, hdr, resp, http.StatusUnauthorized, "session_closed")
 }

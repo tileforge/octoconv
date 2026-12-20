@@ -64,22 +64,36 @@ type newSession struct {
 }
 
 func (r *Repo) openSession(ctx context.Context, s newSession) error {
-	tag, err := r.pool.Exec(ctx, `
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if err := lockSessionAdmission(ctx, tx, s.WorkerID); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `
 		INSERT INTO worker_sessions (
 			id, worker_id, token_hash, cert_serial_decimal, issuer_sha256, free_slots, manifest_sha256, expires_at
 		)
 		SELECT $1, worker_id, $3, $4, $5, $6, $7, now() + interval '86400 seconds'
 		FROM worker_identities WHERE worker_id = $2 AND revoked_at IS NULL
-		FOR SHARE`,
-		s.ID, s.WorkerID, s.TokenHash, s.Serial, s.IssuerSHA, s.FreeSlots, s.ManifestSHA,
-	)
-	if err != nil {
-		return fmt.Errorf("insert session: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrWorkerNotFound
-	}
-	return nil
+        AND NOT EXISTS (SELECT 1 FROM worker_certificate_denylist
+            WHERE serial_decimal=$4 AND issuer_sha256=$5)
+        FOR SHARE`,
+			s.ID, s.WorkerID, s.TokenHash, s.Serial, s.IssuerSHA, s.FreeSlots, s.ManifestSHA,
+		)
+		if err != nil {
+			return fmt.Errorf("insert session: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrWorkerNotFound
+		}
+		return nil
+	})
+}
+
+// Gate concurrent HELLOs while enumerating sessions for revocation. Pulls
+// never take this lock. They lock session rows before the identity row.
+func lockSessionAdmission(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('octoconv.worker.session/' || $1::uuid::text, 0))`, id)
+	return err
 }
 
 func (r *Repo) closeSession(ctx context.Context, id uuid.UUID) error {
@@ -166,7 +180,7 @@ func (r *Repo) RevokeIdentity(ctx context.Context, workerID uuid.UUID, serial *b
 }
 
 // RevokeWorker blocks all credentials for this UUID, including replacement
-// certificates. Locking the identity serializes revocation with openSession.
+// certificates. Session admission is serialized with revocation.
 func (r *Repo) RevokeWorker(ctx context.Context, workerID uuid.UUID) error {
 	return r.revoke(ctx, workerID, func(tx pgx.Tx) error {
 		result, err := tx.Exec(ctx, `UPDATE worker_identities
@@ -183,7 +197,7 @@ func (r *Repo) RevokeWorker(ctx context.Context, workerID uuid.UUID) error {
 
 func (r *Repo) revoke(ctx context.Context, workerID uuid.UUID, deny func(pgx.Tx) error) error {
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		if err := deny(tx); err != nil {
+		if err := lockSessionAdmission(ctx, tx, workerID); err != nil {
 			return err
 		}
 		sessionRows, err := tx.Query(ctx, `
@@ -201,6 +215,9 @@ func (r *Repo) revoke(ctx context.Context, workerID uuid.UUID, deny func(pgx.Tx)
 			return fmt.Errorf("lock worker sessions: %w", err)
 		}
 		sessionRows.Close()
+		if err := deny(tx); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE worker_sessions
 			SET closed_at = COALESCE(closed_at, now())
@@ -327,6 +344,9 @@ func (r *Repo) DenylistSerial(ctx context.Context, workerID uuid.UUID, serial *b
 		return err
 	}
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if err := lockSessionAdmission(ctx, tx, workerID); err != nil {
+			return err
+		}
 		if err := insertDenylist(ctx, tx, workerID, serial, issuerSHA256); err != nil {
 			return err
 		}

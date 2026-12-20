@@ -210,6 +210,10 @@ func (h *Handler) handleHello(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusInternalServerError, "invalid_message")
 		return
 	}
+	if approved.digest == "" {
+		writeCode(w, http.StatusUnauthorized, "session_closed")
+		return
+	}
 	if approved.digest != req.ManifestSHA256 {
 		writeCode(w, http.StatusForbidden, "manifest_mismatch")
 		return
