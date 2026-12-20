@@ -72,6 +72,20 @@ func selected(profiles string) ([]worker, error) {
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if len(os.Args) >= 2 && os.Args[1] == "worker" {
+		if err := workerCommand(ctx, os.Args[2:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "revoke-cert" {
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		if err := revokeLeaf(ctx, os.Stdin); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) == 3 && os.Args[1] == "revoke" {
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
@@ -87,12 +101,22 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	owner := owners{app: nobody, store: minioUser}
+	remote, workers, err := deployment(workers, os.Getenv("WORKER_PUBLIC_HOST"), os.Getenv("REMOTE_WORKERS"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	owner := owners{app: nobody, store: minioUser, remote: remote}
 	switch os.Args[1] {
 	case "init":
 		err = owner.provision("/provision", workers, time.Now(), true)
 	case "renew":
-		err = owner.runRenewal(ctx, "/provision", workers)
+		if remote.host == "" {
+			err = owner.runRenewal(ctx, "/provision", workers)
+		} else {
+			err = owner.serveIssuer(ctx, workers)
+		}
+	case "enroll":
+		err = serveGateway(ctx, remote.host)
 	case "configure":
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()

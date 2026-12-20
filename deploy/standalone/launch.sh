@@ -17,16 +17,20 @@ case "$mode" in
             "${prefix}_PROTOCOL_WORKER_ID=$(cat "$tls/worker.id")" \
             "${prefix}_PROTOCOL_MANIFEST_PATH=$tls/manifest.json"
         ;;
+    enroll)
+        export ENROLL_TLS_DIR="$cert"
+        set -- /usr/local/bin/standalone enroll
+        ;;
     storage)
         MINIO_ROOT_PASSWORD=$(cat /run/object/password)
         export MINIO_ROOT_PASSWORD
         set -- /usr/bin/minio server --certs-dir "$cert" --address ":$FILES_PORT" /data
         ;;
-    configure|api|clients|revoke)
+    configure|api|clients|revoke|revoke-cert)
         dbpass=$(cat /run/db/password)
         export DATABASE_URL="postgres://octo:$dbpass@postgres:5432/octo_db"
-        if [ "$mode" = revoke ]; then
-            exec /usr/local/bin/standalone revoke "$@"
+        if [ "$mode" = revoke ] || [ "$mode" = revoke-cert ]; then
+            exec /usr/local/bin/standalone "$mode" "$@"
         fi
         if [ "$mode" = clients ]; then
             API_KEY_SALT=$(cat /run/api/salt)

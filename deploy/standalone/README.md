@@ -2,6 +2,9 @@
 
 [Project README](../../README.md) · [Worker Protocol v2](../../docs/WORKER-PROTOCOL.md)
 
+For workers on other machines, see [Join a remote worker](REMOTE.md).
+Remote access is disabled by default.
+
 Start a dedicated local installation with Docker Compose v2 and a Linux host
 or VM. Optional conversion engines require Landlock. The first build fetches
 the public worker repositories at the commits pinned in [compose.yaml](compose.yaml).
