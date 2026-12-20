@@ -76,6 +76,18 @@ Attempt-scoped calls also send header `Octoconv-Attempt`. The assignment object 
 
 hrefs exist only on the assignment. Renew does not mint or extend them. A new link requires a new assignment message. This profile has no route, request body, response body, or schema branch that mints or extends an `href`.
 
+The optional [Standalone remote overlay](../deploy/standalone/REMOTE.md)
+also enables `POST /standalone/v1/certificates/renew` on the worker mTLS
+listener. This is a credential operation outside session and attempt calls.
+It accepts only a verified remote client certificate within 30 days of expiry,
+a fresh P-256 CSR and proof by the current key. Core rechecks authorization
+and revocation on each request. It records one replacement per serial before
+returning it. A retry with the same public key returns the same certificate.
+The first successful HELLO with the replacement retires the predecessor.
+Explicit withdrawal covers the entire replica and leaves sibling replicas
+of the same worker ID active. Existing Worker Protocol v2 clients require
+no changes.
+
 Identity revoke denylists the certificate serial and closes every session for that identity. The next call returns `session_closed`. Rotation is an overlapping new certificate, then denylist the old serial. Session tokens are not rotated in place. A restarted process creates a new session and does not release old leases or bypass owner limits. Session close is durable. Dedup rows MAY be deleted after close, and a request after close is still `session_closed`.
 
 Credentials are not forwarded to another origin. `direct` file requests carry no `Authorization` and no attempt token. `gateway` uses the attempt token only against the gateway origin named in the assignment. Workers do not follow redirects, because a caller-supplied `Authorization` is not reliably stripped. Any 3xx is a worker-local outcome named `origin_rejected`; the body is not sent to the new URI. `origin_rejected` is not a core error-table row.

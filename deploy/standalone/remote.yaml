@@ -18,10 +18,15 @@ services:
       - tls-enroll:/provision/enroll
       - invitations:/join/private
       - issuer-socket:/join/socket
+      - renewal-socket:/join/renew
   configure:
     environment: *files
   core:
-    environment: *files
+    environment:
+      <<: *files
+      WORKER_RENEW_SOCKET: /join/renew/issuer.sock
+    volumes:
+      - renewal-socket:/join/renew:ro
     ports:
       - "${WORKER_BIND:?Set the private interface IP}:8443:8443"
   storage:
@@ -55,4 +60,5 @@ services:
 volumes:
   tls-enroll:
   issuer-socket:
+  renewal-socket:
   invitations:

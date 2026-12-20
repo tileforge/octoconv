@@ -4,9 +4,22 @@ set -eu
 mode=$1
 shift
 tls=/identity
-generation=$(readlink "$tls/current")
+generation_name() {
+    if [ "$mode" = remote ] && [ ! -L "$tls/current" ]; then
+        printf '%s' .
+    else
+        readlink "$tls/current"
+    fi
+}
+generation=$(generation_name)
 cert="$tls/$generation"
 case "$mode" in
+    remote)
+        prefix=$1
+        shift
+        export "${prefix}_PROTOCOL_CLIENT_CERT=$cert/public.crt" \
+            "${prefix}_PROTOCOL_CLIENT_KEY=$cert/private.key"
+        ;;
     worker)
         prefix=$1
         shift
@@ -58,7 +71,7 @@ child=$!
 trap 'kill -TERM "$child" 2>/dev/null || true' TERM INT
 (
     while sleep 60; do
-        if [ "$(readlink "$tls/current")" != "$generation" ]; then
+        if [ "$(generation_name)" != "$generation" ]; then
             kill -TERM "$child" 2>/dev/null || true
             exit
         fi

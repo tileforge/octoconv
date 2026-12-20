@@ -72,7 +72,7 @@ func TestRemoteJoinThroughCore(t *testing.T) {
 	if !server.ClientCAs.AppendCertsFromPEM(read(t, s.root, "core", "ca.crt")) {
 		t.Fatal("test CA")
 	}
-	core := listenTLS(t, s.root, "core", server, workerproto.NewHandler(repo, nil, nil, 0).Routes())
+	handler := workerproto.NewHandler(repo, nil, nil, 0)
 	socket := filepath.Join(t.TempDir(), "s")
 	// macOS limits the length of Unix socket paths.
 	if len(socket) > 100 {
@@ -87,6 +87,15 @@ func TestRemoteJoinThroughCore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	renewLn, err := net.Listen("unix", socket+"r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	renewSrv := http.Server{ReadHeaderTimeout: time.Second, Handler: s.renewalHandler()}
+	go func() { _ = renewSrv.Serve(renewLn) }()
+	t.Cleanup(func() { _ = renewSrv.Close() })
+	handler.SetRenewalSocket(socket + "r")
+	core := listenTLS(t, s.root, "core", server, handler.Routes())
 	signer := http.Server{ReadHeaderTimeout: time.Second, Handler: enrollmentHandler(func(_ context.Context, r signingRequest) (signedWorker, error) { return s.redeem(r, time.Now()) })}
 	go func() { _ = signer.Serve(ln) }()
 	t.Cleanup(func() { _ = signer.Close() })
@@ -143,7 +152,79 @@ func TestRemoteJoinThroughCore(t *testing.T) {
 		defer tr.CloseIdleConnections()
 		return checkSession(ctx, tr, a, manifest)
 	}
-	serialID, leaf, err := revocationTarget(read(t, first, "public.crt"), read(t, first, "ca.crt"))
+
+	if err = renewIdentity(ctx, first, func(context.Context, string, string) (net.Conn, error) {
+		t.Fatal("fresh certificate attempted renewal")
+		return nil, errors.New("unreachable")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Issue a real near-expiry leaf without changing the clock, listener or policy.
+	old := shortLived(t, s, first)
+	previous := t.TempDir()
+	for _, name := range []string{"ca.crt", "public.crt", "private.key"} {
+		if err = write(filepath.Join(previous, name), read(t, first, name), 0400, -1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = repo.SetDispatch(ctx, id, false); err != nil {
+		t.Fatal(err)
+	}
+	if err = renewIdentity(ctx, first, dial); !errors.Is(err, workerproto.ErrRenewalDenied) {
+		t.Fatalf("disabled worker: %v", err)
+	}
+	if err = repo.SetDispatch(ctx, id, true); err != nil {
+		t.Fatal(err)
+	}
+	if err = renewIdentity(ctx, first, func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("offline")
+	}); err == nil {
+		t.Fatal("renewed while offline")
+	}
+	if !bytes.Equal(read(t, first, "private.key"), read(t, previous, "private.key")) || check(first) != nil {
+		t.Fatal("failed renewal changed active credentials")
+	}
+
+	// Simulate losing a committed response. A new key cannot obtain a second
+	// certificate. Retrying with the persisted key must reproduce the first.
+	gen := filepath.Join(first, "renew-"+old.leaf.SerialNumber.String())
+	key, _, err := pendingKey(gen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := &http.Transport{DialContext: dial, TLSClientConfig: &tls.Config{RootCAs: old.roots, Certificates: []tls.Certificate{old.pair}, MinVersion: tls.VersionTLS13}}
+	defer tr.CloseIdleConnections()
+	request := makeRenewal(t, old, key)
+	issued, err := workerproto.ExchangeRenewal(ctx, tr, a.Core, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _, err := privateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = workerproto.ExchangeRenewal(ctx, tr, a.Core, makeRenewal(t, old, other)); !errors.Is(err, workerproto.ErrRenewalDenied) {
+		t.Fatalf("second successor: %v", err)
+	}
+	if err = renewIdentity(ctx, first, dial); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(issued, read(t, first, "public.crt")) || bytes.Equal(read(t, first, "private.key"), read(t, previous, "private.key")) {
+		t.Fatal("incorrect retry or key reuse")
+	}
+	if err = check(previous); err != nil {
+		t.Fatalf("old leaf retired before HELLO: %v", err)
+	}
+	if err = check(first); err != nil {
+		t.Fatalf("replacement HELLO: %v", err)
+	}
+	if check(previous) == nil {
+		t.Fatal("retired leaf admitted")
+	}
+	if _, err = workerproto.ExchangeRenewal(ctx, tr, a.Core, request); err == nil {
+		t.Fatal("renewed a retired leaf on existing connection")
+	}
+	serialID, leaf, err := revocationTarget(read(t, previous, "public.crt"), read(t, previous, "ca.crt"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,6 +236,22 @@ func TestRemoteJoinThroughCore(t *testing.T) {
 	}
 	if err = check(second); err != nil {
 		t.Fatalf("other replica: %v", err)
+	}
+	// Explicit revocation must also close the overlap window before the
+	// new worker has ever established its first session.
+	_, pending := enroll("pending")
+	original := shortLived(t, s, pending)
+	if err = renewIdentity(ctx, pending, dial); err != nil {
+		t.Fatal(err)
+	}
+	if err = repo.DenylistSerial(ctx, id, original.leaf.SerialNumber, fingerprint(original.leaf.RawIssuer)); err != nil {
+		t.Fatal(err)
+	}
+	if check(pending) == nil {
+		t.Fatal("pending replacement admitted after replica revocation")
+	}
+	if err = check(second); err != nil {
+		t.Fatalf("unrelated replica denied: %v", err)
 	}
 	if err = repo.RevokeWorker(ctx, id); err != nil {
 		t.Fatal(err)
