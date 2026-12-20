@@ -171,6 +171,7 @@ func (ca authority) ensureLeaf(dir string, i identity, now time.Time, create boo
 	if err := install(filepath.Join(dir, "ca.crt"), ca.public, create); err != nil {
 		return err
 	}
+	var predecessor string
 	link := filepath.Join(dir, "current")
 	prev, err := os.Readlink(link)
 	if err == nil {
@@ -188,6 +189,7 @@ func (ca authority) ensureLeaf(dir string, i identity, now time.Time, create boo
 		if !i.matches(cert) || cert.CheckSignatureFrom(ca.cert) != nil || now.Before(cert.NotBefore) {
 			return fmt.Errorf("unexpected identity for %s", i.name)
 		}
+		predecessor = cert.SerialNumber.String()
 		// Adding or removing the optional remote hostname is an explicit
 		// bootstrap action, never a reason to relax hostname verification.
 		if i.id == uuid.Nil && !slices.Equal(cert.DNSNames, i.names()) {
@@ -229,6 +231,17 @@ func (ca authority) ensureLeaf(dir string, i identity, now time.Time, create boo
 	}
 	if err := write(filepath.Join(gen, "public.crt"), leaf, 0444, -1); err != nil {
 		return err
+	}
+	// Only the offline issuer can publish this link. Core retires the old
+	// serial on the successor's first successful HELLO, not at issue time.
+	if predecessor != "" && i.id != uuid.Nil {
+		receipts := filepath.Join(filepath.Dir(dir), "core", "manifests", i.id.String(), "rotations")
+		if err = os.MkdirAll(receipts, 0755); err != nil {
+			return err
+		}
+		if err = write(filepath.Join(receipts, template.SerialNumber.String()), []byte(predecessor), 0444, -1); err != nil {
+			return err
+		}
 	}
 	tmp := link + "-" + next
 	if err := os.Symlink(next, tmp); err != nil {
@@ -328,85 +341,98 @@ func (owner owners) provision(root string, workers []worker, now time.Time, crea
 			return err
 		}
 	}
+	var failures []error
 	for _, w := range workers {
-		path := filepath.Join(state, w.role+".id")
-		raw, err := os.ReadFile(path)
-		// Only a genuinely new role may get new credentials. A lost
-		// credential volume for an existing ID is a restore operation.
-		newRole := create && errors.Is(err, fs.ErrNotExist)
-		pending := path + ".pending"
-		if newRole {
-			// The final authority ID is the completion marker. Reuse the
-			// pending ID on retry, including after a partially written volume.
-			raw, err = os.ReadFile(pending)
-			if errors.Is(err, fs.ErrNotExist) {
-				if _, e := os.Stat(filepath.Join(core, w.role+".id")); !errors.Is(e, fs.ErrNotExist) {
-					return fmt.Errorf("missing authority ID for %s", w.role)
-				}
-				raw = []byte(uuid.NewString())
-				err = write(pending, raw, 0600, -1)
-			}
+		if err := owner.provisionWorker(root, w, ca, now, create); err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", w.role, err))
 		}
-		if err != nil {
+	}
+	if err := errors.Join(failures...); err != nil {
+		return err
+	}
+	return install(marker, ca.public, fresh)
+}
+
+func (owner owners) provisionWorker(root string, w worker, ca authority, now time.Time, create bool) error {
+	var err error
+	state, core := filepath.Join(root, "authority"), filepath.Join(root, "core")
+	path := filepath.Join(state, w.role+".id")
+	raw, err := os.ReadFile(path)
+	// Only a genuinely new role may get new credentials. A lost
+	// credential volume for an existing ID is a restore operation.
+	newRole := create && errors.Is(err, fs.ErrNotExist)
+	pending := path + ".pending"
+	if newRole {
+		// The final authority ID is the completion marker. Reuse the
+		// pending ID on retry, including after a partially written volume.
+		raw, err = os.ReadFile(pending)
+		if errors.Is(err, fs.ErrNotExist) {
+			if _, e := os.Stat(filepath.Join(core, w.role+".id")); !errors.Is(e, fs.ErrNotExist) {
+				return fmt.Errorf("missing authority ID for %s", w.role)
+			}
+			raw = []byte(uuid.NewString())
+			err = write(pending, raw, 0600, -1)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	id, err := uuid.Parse(string(raw))
+	if err != nil || id == uuid.Nil || id.String() != string(raw) {
+		return fmt.Errorf("invalid identity for %s", w.role)
+	}
+	dir := filepath.Join(root, w.role)
+	md := filepath.Join(core, "manifests", id.String())
+	body, err := manifests.ReadFile("manifests/" + w.file)
+	if err != nil {
+		return err
+	}
+	if newRole {
+		if err = os.MkdirAll(md, 0755); err != nil {
 			return err
 		}
-		id, err := uuid.Parse(string(raw))
-		if err != nil || id == uuid.Nil || id.String() != string(raw) {
-			return fmt.Errorf("invalid identity for %s", w.role)
-		}
-		dir := filepath.Join(root, w.role)
-		md := filepath.Join(core, "manifests", id.String())
-		body, err := manifests.ReadFile("manifests/" + w.file)
-		if err != nil {
+	}
+	for path, data := range map[string][]byte{
+		filepath.Join(core, w.role+".id"):  raw,
+		filepath.Join(md, "manifest.json"): body,
+	} {
+		if err = install(path, data, newRole); err != nil {
 			return err
 		}
+	}
+	remoteOnly := filepath.Join(state, w.role+".remote-only")
+	if owner.remote.only[w.role] {
 		if newRole {
-			if err = os.MkdirAll(md, 0755); err != nil {
+			if err = install(remoteOnly, raw, true); err != nil {
 				return err
 			}
 		}
-		for path, data := range map[string][]byte{
-			filepath.Join(core, w.role+".id"):  raw,
-			filepath.Join(md, "manifest.json"): body,
-		} {
-			if err = install(path, data, newRole); err != nil {
-				return err
-			}
+	} else {
+		// Only roles created without a local replica may gain one later.
+		// A missing volume for a previously local worker still fails closed.
+		_, statErr := os.Stat(remoteOnly)
+		firstLocal := newRole || (create && statErr == nil)
+		if err = install(filepath.Join(dir, "worker.id"), raw, firstLocal); err != nil {
+			return err
 		}
-		remoteOnly := filepath.Join(state, w.role+".remote-only")
-		if owner.remote.only[w.role] {
-			if newRole {
-				if err = install(remoteOnly, raw, true); err != nil {
-					return err
-				}
-			}
-		} else {
-			// Only roles created without a local replica may gain one later.
-			// A missing volume for a previously local worker still fails closed.
-			_, statErr := os.Stat(remoteOnly)
-			firstLocal := newRole || (create && statErr == nil)
-			if err = install(filepath.Join(dir, "worker.id"), raw, firstLocal); err != nil {
-				return err
-			}
-			if err = install(filepath.Join(dir, "manifest.json"), body, firstLocal); err != nil {
-				return err
-			}
-			if err = ca.ensureLeaf(dir, identity{name: w.role, id: id, uid: owner.app}, now, firstLocal); err != nil {
-				return err
-			}
-			if create && statErr == nil {
-				if err = os.Remove(remoteOnly); err != nil {
-					return err
-				}
-			}
+		if err = install(filepath.Join(dir, "manifest.json"), body, firstLocal); err != nil {
+			return err
 		}
-		if newRole {
-			if err = os.Rename(pending, path); err != nil {
+		if err = ca.ensureLeaf(dir, identity{name: w.role, id: id, uid: owner.app}, now, firstLocal); err != nil {
+			return err
+		}
+		if create && statErr == nil {
+			if err = os.Remove(remoteOnly); err != nil {
 				return err
 			}
 		}
 	}
-	return install(marker, ca.public, fresh)
+	if newRole {
+		if err = os.Rename(pending, path); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (owner owners) runRenewal(ctx context.Context, root string, workers []worker) error {
@@ -414,7 +440,10 @@ func (owner owners) runRenewal(ctx context.Context, root string, workers []worke
 	defer ticker.Stop()
 	for {
 		if err := owner.provision(root, workers, time.Now(), false); err != nil {
-			return err
+			log.Printf("certificate renewal: %v", err)
+			ticker.Reset(time.Hour)
+		} else {
+			ticker.Reset(24 * time.Hour)
 		}
 		select {
 		case <-ctx.Done():

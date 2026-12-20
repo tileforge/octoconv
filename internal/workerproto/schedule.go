@@ -1895,9 +1895,15 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 	// that lock first so digest, version and schema refer to one approval.
 	var maxSlots int
 	var digest string
+	var enabled bool
 	if err := tx.QueryRow(ctx, `
-		SELECT max_slots, manifest_sha256 FROM worker_identities WHERE worker_id = $1 FOR UPDATE`, sess.WorkerID).Scan(&maxSlots, &digest); err != nil {
+		SELECT max_slots, manifest_sha256, dispatch_enabled AND revoked_at IS NULL FROM worker_identities WHERE worker_id = $1 FOR UPDATE`, sess.WorkerID).Scan(&maxSlots, &digest, &enabled); err != nil {
 		return claimDecision{}, fmt.Errorf("lock identity: %w", err)
+	}
+	if !enabled {
+		wire := emptyPull(cancelIDs)
+		wire.Control.Drain = true
+		return claimDecision{wire: wire, emptyNow: true}, nil
 	}
 	var capabilityID string
 	var capabilityVersion int

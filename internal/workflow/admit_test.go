@@ -685,3 +685,27 @@ func denyImage(t *testing.T, pool *pgxpool.Pool, clientID uuid.UUID) {
 		t.Fatalf("limit: %v", err)
 	}
 }
+
+func TestAdmitRejectsWithdrawnCapability(t *testing.T) {
+	pool := testPool(t)
+	store := NewStore(pool)
+	cap := insertCapability(t, pool, capabilitySpec{})
+	client := insertClient(t, pool)
+	name := uniqueName()
+	ctx := t.Context()
+	if _, err := store.Publish(ctx, PublishInput{Name: name, Version: 1, ClientIDs: []uuid.UUID{client}, Steps: twoSteps(cap.id), Budgets: imageBudget()}); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{
+		"UPDATE worker_identities SET dispatch_enabled=false WHERE worker_id=$1",
+		"UPDATE worker_identities SET dispatch_enabled=true,revoked_at=now() WHERE worker_id=$1",
+	} {
+		if _, err := pool.Exec(ctx, query, cap.workerID); err != nil {
+			t.Fatal(err)
+		}
+		_, err := store.Admit(ctx, AdmitInput{ClientID: client, Name: name, Version: 1, SourceFormat: "jpg", Deadline: time.Now().Add(10 * time.Minute), Budgets: imageBudget()})
+		if !errors.Is(err, ErrRejected) {
+			t.Fatalf("admission after withdrawal: %v", err)
+		}
+	}
+}

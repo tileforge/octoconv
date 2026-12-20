@@ -54,6 +54,7 @@ type storedSession struct {
 }
 
 type newSession struct {
+	Predecessor string
 	ManifestSHA string
 	ID          uuid.UUID
 	WorkerID    uuid.UUID
@@ -68,8 +69,15 @@ func (r *Repo) openSession(ctx context.Context, s newSession) error {
 		if err := lockSessionAdmission(ctx, tx, s.WorkerID); err != nil {
 			return err
 		}
+		// Retire the previous leaf and close only its sessions in the
+		// same transaction. If admission fails the old serial stays usable.
+		if s.Predecessor != "" {
+			if err := retireSerial(ctx, tx, s.WorkerID, s.IssuerSHA, s.Predecessor); err != nil {
+				return err
+			}
+		}
 		tag, err := tx.Exec(ctx, `
-		INSERT INTO worker_sessions (
+        INSERT INTO worker_sessions (
 			id, worker_id, token_hash, cert_serial_decimal, issuer_sha256, free_slots, manifest_sha256, expires_at
 		)
 		SELECT $1, worker_id, $3, $4, $5, $6, $7, now() + interval '86400 seconds'
@@ -87,6 +95,17 @@ func (r *Repo) openSession(ctx context.Context, s newSession) error {
 		}
 		return nil
 	})
+}
+
+func retireSerial(ctx context.Context, tx pgx.Tx, id uuid.UUID, issuer, serial string) error {
+	tag, err := tx.Exec(ctx, `INSERT INTO worker_certificate_denylist (issuer_sha256,serial_decimal,worker_id)
+        VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, issuer, serial, id)
+	if err != nil || tag.RowsAffected() == 0 {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE worker_sessions SET closed_at=now()
+        WHERE worker_id=$1 AND issuer_sha256=$2 AND cert_serial_decimal=$3 AND closed_at IS NULL`, id, issuer, serial)
+	return err
 }
 
 // Gate concurrent HELLOs while enumerating sessions for revocation. Pulls
@@ -183,6 +202,13 @@ func (r *Repo) RevokeIdentity(ctx context.Context, workerID uuid.UUID, serial *b
 // certificates. Session admission is serialized with revocation.
 func (r *Repo) RevokeWorker(ctx context.Context, workerID uuid.UUID) error {
 	return r.revoke(ctx, workerID, func(tx pgx.Tx) error {
+		// Keep denials for every observed certificate, including for older
+		// servers that only understand serial-level revocation.
+		if _, err := tx.Exec(ctx, `INSERT INTO worker_certificate_denylist (issuer_sha256,serial_decimal,worker_id)
+            SELECT DISTINCT issuer_sha256,cert_serial_decimal,worker_id
+            FROM worker_sessions WHERE worker_id=$1 ON CONFLICT DO NOTHING`, workerID); err != nil {
+			return err
+		}
 		result, err := tx.Exec(ctx, `UPDATE worker_identities
             SET revoked_at=COALESCE(revoked_at,now()) WHERE worker_id=$1`, workerID)
 		if err != nil {

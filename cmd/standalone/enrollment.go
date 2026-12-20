@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -22,6 +23,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -210,17 +212,7 @@ func (s issuer) redeem(req signingRequest, now time.Time) (signedWorker, error) 
 	if err != nil {
 		return signedWorker{}, err
 	}
-	// Unlink is the single-use boundary, including across concurrent requests
-	// and restarts. Fail closed if persistence or signing subsequently fails.
-	if err = os.Remove(path); err != nil {
-		return signedWorker{}, errDenied
-	}
-	dir, err := os.Open(s.grants)
-	if err != nil {
-		return signedWorker{}, err
-	}
-	defer dir.Close()
-	if err = dir.Sync(); err != nil {
+	if err = s.consume(path, data); err != nil {
 		return signedWorker{}, err
 	}
 	template := &x509.Certificate{
@@ -240,6 +232,28 @@ func (s issuer) redeem(req signingRequest, now time.Time) (signedWorker, error) 
 	}
 	log.Printf("issued %s certificate serial %s, expires %s", w.role, serial, template.NotAfter.UTC().Format(time.RFC3339))
 	return signedWorker{cert, body}, nil
+}
+
+// Serialize the final check and removal across issuer processes. Multiple
+// requests may have verified the same ticket before reaching this point.
+// Persist the removal before signing, even if issuing the leaf then fails.
+func (s issuer) consume(path string, verified []byte) error {
+	dir, err := os.Open(s.grants)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if err := syscall.Flock(int(dir.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	current, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(current, verified) {
+		return errDenied
+	}
+	if err := os.Remove(path); err != nil {
+		return errDenied
+	}
+	return dir.Sync()
 }
 
 func (s issuer) expire(now time.Time) error {
