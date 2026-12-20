@@ -176,7 +176,10 @@ func TestProfileSelection(t *testing.T) {
 		profiles string
 		count    int
 	}{
-		{"", 1}, {"archive", 1}, {"image,cad,image", 6}, {"html,av,ocr,image,audio,probe,pandoc,tectonic,cad", 13}, {"untrusted", 0}, {"../cad", 0}, {"document", 0}, {"imagepdf", 0},
+		{"", 1}, {"archive", 1}, {"image,cad,image", 6},
+		{"ui", 1}, {"ui,image,cad,audio", 7}, {"ui,unknown", 0},
+		{"html,av,ocr,image,audio,probe,pandoc,tectonic,cad", 13},
+		{"untrusted", 0}, {"../cad", 0}, {"document", 0}, {"imagepdf", 0},
 	} {
 		t.Run("profiles="+tc.profiles, func(t *testing.T) {
 			got, err := selected(tc.profiles)

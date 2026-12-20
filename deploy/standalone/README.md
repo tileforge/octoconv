@@ -56,11 +56,66 @@ files, downloads the result over verified TLS, checks both members and revokes
 the test key. It requires Bash, curl and Python 3. The client and job stay in
 the local history.
 
+## Web workspace
+
+The `ui` profile serves the [OctoConv workspace](https://github.com/tileforge/octoconv-ui)
+at [http://127.0.0.1:8080](http://127.0.0.1:8080). The default installation
+skips the UI and needs no access to its private image.
+
+Use `docker login ghcr.io` with an account that can read the UI package
+or select a local image as described below.
+In `deploy/standalone/.env`, add `ui` to the existing `COMPOSE_PROFILES`
+list. For the workspace and the default ZIP worker use
+
+```dotenv
+COMPOSE_PROFILES=ui
+```
+
+To start image, CAD and audio workers as well use
+`COMPOSE_PROFILES=ui,image,cad,audio`. From `deploy/standalone` run
+
+```sh
+docker compose up -d
+docker compose ps ui
+```
+
+Open **Настройки**, enter the [client API key](#client-access) and select
+**Применить настройки**. Keep the key out of Compose and `.env`.
+The browser calls `/v1` on the UI origin. Its proxy forwards requests
+to `http://core:8090` even when the host API port changes. The UI has
+no worker credentials, database access or signing volumes.
+
+Downloads and CAD previews use signed HTTPS links directly to storage.
+The browser must resolve the storage hostname and trust this installation's
+public CA. Export it on the Core host with
+`docker compose exec -T core cat /identity/ca.crt > "$HOME/octoconv-ca.crt"`.
+Use a dedicated browser profile with that CA for this installation.
+Keep the private authority key on the Core host.
+
+| Optional setting in `.env` | Purpose |
+|---|---|
+| `UI_PORT=18080` | Change the loopback port from 8080 to 18080 |
+| `OCTOCONV_UI_IMAGE=octoconv-ui:local` | Use a prebuilt local image instead of the pinned GHCR release |
+
+To use a local checkout of the private UI, build it first with
+`docker build -t octoconv-ui:local /path/to/octoconv-ui` and set the
+image override above. Only use a trusted image as it handles API keys.
+The remote worker overlay keeps the UI on loopback.
+
+On a disposable installation run `bash smoke.sh --ui` to check the page,
+the proxy's health endpoint, rejection of requests without a client key
+and a ZIP job through the proxy. This uses the same temporary client and
+cleanup as the [API check](#client-access).
+
+To disable the UI, run `docker compose stop ui` before removing `ui`
+from the profile list. The API and workers can keep running.
+
 ## Choose more workers
 
 Set `COMPOSE_PROFILES` in `deploy/standalone/.env` to persist the selection.
-Compose and the offline issuer consume the same list. Use the variable for
-both, since a CLI-only `--profile` flag does not configure the issuer.
+Keep `ui` in that list if the workspace is enabled. Compose and the offline
+issuer consume the same list. A CLI-only `--profile` flag does not configure
+the issuer.
 
 ```dotenv
 COMPOSE_PROFILES=image,cad
@@ -83,8 +138,8 @@ included. The optional profiles use these capabilities.
 
 Only the capabilities supported by the current core registry are bundled.
 The published Document and ImagePDF clients still send protocol v1. Core
-requires v2. Those clients need an upgrade before enrollment. This stack
-does not start the optional web UI or webhook delivery service.
+requires v2. Those clients need an upgrade before enrollment. Webhook
+delivery remains a separate service.
 
 Drain outstanding work before removing a profile. Run `docker compose down`
 with the original profile list, edit `.env` and start again. On startup, configuration stops dispatch to removed profiles, including new

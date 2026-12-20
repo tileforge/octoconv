@@ -23,9 +23,23 @@ cleanup() {
 }
 trap cleanup EXIT
 # Ask the running services, including overrides read by Compose from .env.
-addr=$(dc port core 8090)
+if [[ $# == 0 ]]; then
+    addr=$(dc port core 8090)
+elif [[ $# == 1 && $1 == --ui ]]; then
+    addr=$(dc port ui 8080)
+else
+    echo "Usage: bash smoke.sh [--ui]" >&2
+    exit 2
+fi
 [[ "$addr" =~ ^127\.0\.0\.1:[0-9]+$ ]] || exit 1
 api="http://$addr"
+if [[ ${1:-} == --ui ]]; then
+    curl --max-time 15 --noproxy '*' -fsS "$api/" -o "$tmp/index.html"
+    grep -qi '<html' "$tmp/index.html"
+    curl --max-time 15 --noproxy '*' -fsS "$api/healthz" -o /dev/null
+    code=$(curl --max-time 15 --noproxy '*' -sS -o /dev/null -w '%{http_code}' "$api/v1/jobs")
+    [[ "$code" == 401 ]] || { echo "Expected 401 without an API key, got $code" >&2; exit 1; }
+fi
 endpoint=$(dc exec -T core printenv S3_ENDPOINT)
 [[ "$endpoint" =~ ^[a-z0-9.-]+:[0-9]+$ ]] || exit 1
 binding=$(dc port storage "${endpoint##*:}")

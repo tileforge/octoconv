@@ -50,7 +50,8 @@ var catalog = []worker{
 func selected(profiles string) ([]worker, error) {
 	enabled := map[string]bool{"archive": true}
 	for _, v := range strings.Split(profiles, ",") {
-		if name := strings.TrimSpace(v); name != "" {
+		// The optional web UI shares COMPOSE_PROFILES but has no worker identity.
+		if name := strings.TrimSpace(v); name != "" && name != "ui" {
 			enabled[name] = true
 		}
 	}

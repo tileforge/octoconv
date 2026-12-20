@@ -179,6 +179,27 @@ services:
       timeout: 3s
       retries: 20
 
+  ui:
+    profiles: [ui]
+    image: "${OCTOCONV_UI_IMAGE:-ghcr.io/tileforge/octoconv-ui:v0.3.0@sha256:9c7a0ac6eebfa8401bddbb5faca4dcdc25d122559b113617b4098877565316a2}"
+    restart: unless-stopped
+    depends_on:
+      core:
+        condition: service_healthy
+        restart: true
+    environment:
+      OCTOCONV_API_UPSTREAM: http://core:8090
+    networks: [public]
+    ports:
+      - "127.0.0.1:${UI_PORT:-8080}:8080"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
   archive:
     <<: *worker
     build:

@@ -59,6 +59,8 @@ The first run builds pinned workers and provisions local TLS certificates,
 worker identities and approved manifests. The API is available on
 `http://127.0.0.1:8090`. [Standalone](deploy/standalone/README.md) covers
 optional engines, certificate renewal, ports and persistent volumes.
+Enable the [web workspace](deploy/standalone/README.md#web-workspace) with
+`COMPOSE_PROFILES=ui` if you have access to the private UI image.
 
 ## Quick start
 
