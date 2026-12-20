@@ -253,7 +253,10 @@ func (h *Handler) handleHello(w http.ResponseWriter, r *http.Request) {
 		Serial:      serial,
 		IssuerSHA:   issuerSHA256(leaf),
 		FreeSlots:   int(slots),
-	}); err != nil {
+	}); errors.Is(err, ErrWorkerNotFound) {
+		writeCode(w, http.StatusUnauthorized, "session_closed")
+		return
+	} else if err != nil {
 		writeCode(w, http.StatusInternalServerError, "invalid_message")
 		return
 	}

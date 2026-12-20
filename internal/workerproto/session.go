@@ -64,16 +64,20 @@ type newSession struct {
 }
 
 func (r *Repo) openSession(ctx context.Context, s newSession) error {
-	_, err := r.pool.Exec(ctx, `
+	tag, err := r.pool.Exec(ctx, `
 		INSERT INTO worker_sessions (
 			id, worker_id, token_hash, cert_serial_decimal, issuer_sha256, free_slots, manifest_sha256, expires_at
-		) VALUES (
-			$1, $2, $3, $4, $5, $6, $7, now() + interval '86400 seconds'
-		)`,
+		)
+		SELECT $1, worker_id, $3, $4, $5, $6, $7, now() + interval '86400 seconds'
+		FROM worker_identities WHERE worker_id = $2 AND revoked_at IS NULL
+		FOR SHARE`,
 		s.ID, s.WorkerID, s.TokenHash, s.Serial, s.IssuerSHA, s.FreeSlots, s.ManifestSHA,
 	)
 	if err != nil {
 		return fmt.Errorf("insert session: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrWorkerNotFound
 	}
 	return nil
 }
@@ -131,7 +135,7 @@ func (r *Repo) approvedManifest(ctx context.Context, workerID uuid.UUID) (approv
 	err := r.pool.QueryRow(ctx, `
 		SELECT manifest_sha256, EXISTS(
 			SELECT 1 FROM worker_capabilities WHERE worker_id = $1 AND id = 'octoconv.render.cad' AND version >= 3
-		) FROM worker_identities WHERE worker_id = $1`, workerID).Scan(&approved.digest, &approved.requireCADBuild)
+		) FROM worker_identities WHERE worker_id = $1 AND revoked_at IS NULL`, workerID).Scan(&approved.digest, &approved.requireCADBuild)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return approvedManifest{}, nil
 	}
@@ -144,7 +148,7 @@ func (r *Repo) approvedManifest(ctx context.Context, workerID uuid.UUID) (approv
 func (r *Repo) identityExists(ctx context.Context, workerID uuid.UUID) (bool, error) {
 	var exists bool
 	err := r.pool.QueryRow(ctx, `
-		SELECT EXISTS(SELECT 1 FROM worker_identities WHERE worker_id = $1)`, workerID).Scan(&exists)
+		SELECT EXISTS(SELECT 1 FROM worker_identities WHERE worker_id = $1 AND revoked_at IS NULL)`, workerID).Scan(&exists)
 	if err != nil {
 		return false, fmt.Errorf("identity exists: %w", err)
 	}
@@ -156,8 +160,30 @@ func (r *Repo) RevokeIdentity(ctx context.Context, workerID uuid.UUID, serial *b
 	if err := validateDenial(workerID, serial, issuerSHA256); err != nil {
 		return err
 	}
+	return r.revoke(ctx, workerID, func(tx pgx.Tx) error {
+		return insertDenylist(ctx, tx, workerID, serial, issuerSHA256)
+	})
+}
+
+// RevokeWorker blocks all credentials for this UUID, including replacement
+// certificates. Locking the identity serializes revocation with openSession.
+func (r *Repo) RevokeWorker(ctx context.Context, workerID uuid.UUID) error {
+	return r.revoke(ctx, workerID, func(tx pgx.Tx) error {
+		result, err := tx.Exec(ctx, `UPDATE worker_identities
+            SET revoked_at=COALESCE(revoked_at,now()) WHERE worker_id=$1`, workerID)
+		if err != nil {
+			return fmt.Errorf("revoke worker: %w", err)
+		}
+		if result.RowsAffected() == 0 {
+			return ErrWorkerNotFound
+		}
+		return nil
+	})
+}
+
+func (r *Repo) revoke(ctx context.Context, workerID uuid.UUID, deny func(pgx.Tx) error) error {
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		if err := insertDenylist(ctx, tx, workerID, serial, issuerSHA256); err != nil {
+		if err := deny(tx); err != nil {
 			return err
 		}
 		sessionRows, err := tx.Query(ctx, `

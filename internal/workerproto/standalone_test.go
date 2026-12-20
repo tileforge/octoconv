@@ -4,8 +4,10 @@ package workerproto
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -60,5 +62,36 @@ func TestStandaloneCatalog(t *testing.T) {
 	var count int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM worker_identities").Scan(&count); err != nil || count != len(files) {
 		t.Fatalf("identities after conflicts = %d, %v", count, err)
+	}
+}
+
+func TestStandaloneRevocation(t *testing.T) {
+	ctx := t.Context()
+	ln := startWorkerListener(t)
+	session := ln.hello(t, archiveClaimManifest(t))
+	id := session.workerID
+	if err := ln.repo.RevokeWorker(ctx, uuid.New()); !errors.Is(err, ErrWorkerNotFound) {
+		t.Fatalf("unknown worker: %v", err)
+	}
+	for range 2 {
+		if err := ln.repo.RevokeWorker(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var closed bool
+	if err := ln.pool.QueryRow(ctx, "SELECT closed_at IS NOT NULL FROM worker_sessions WHERE id=$1", session.sessionID).Scan(&closed); err != nil || !closed {
+		t.Fatalf("session still live: %v", err)
+	}
+	if err := ln.repo.ApproveInitial(ctx, id, session.manifest); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := ln.repo.identityExists(ctx, id); err != nil || ok {
+		t.Fatalf("worker trusted after bootstrap: %v", err)
+	}
+	if _, ok, err := ln.repo.Lookup(ctx, "archive", "files", "zip"); err != nil || ok {
+		t.Fatalf("revoked capability still routed: %v", err)
+	}
+	if err := ln.repo.openSession(ctx, newSession{ID: uuid.New(), WorkerID: id, TokenHash: strings.Repeat("a", 64), ManifestSHA: manifestDigest(session.manifest), Serial: "55", IssuerSHA: strings.Repeat("a", 64), FreeSlots: 1}); !errors.Is(err, ErrWorkerNotFound) {
+		t.Fatalf("late HELLO: %v", err)
 	}
 }

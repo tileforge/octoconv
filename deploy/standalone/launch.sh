@@ -22,9 +22,12 @@ case "$mode" in
         export MINIO_ROOT_PASSWORD
         set -- /usr/bin/minio server --certs-dir "$cert" --address ":$FILES_PORT" /data
         ;;
-    configure|api|clients)
+    configure|api|clients|revoke)
         dbpass=$(cat /run/db/password)
         export DATABASE_URL="postgres://octo:$dbpass@postgres:5432/octo_db"
+        if [ "$mode" = revoke ]; then
+            exec /usr/local/bin/standalone revoke "$@"
+        fi
         if [ "$mode" = clients ]; then
             API_KEY_SALT=$(cat /run/api/salt)
             export API_KEY_SALT
@@ -60,6 +63,9 @@ trap 'kill -TERM "$child" 2>/dev/null || true' TERM INT
 watcher=$!
 rc=0
 wait "$child" || rc=$?
-if kill -0 "$child" 2>/dev/null; then wait "$child" || rc=$?; fi
+if kill -0 "$child" 2>/dev/null; then
+    rc=0
+    wait "$child" || rc=$?
+fi
 kill "$watcher" 2>/dev/null || true
 exit "$rc"

@@ -186,3 +186,23 @@ func TestProfileSelection(t *testing.T) {
 		})
 	}
 }
+
+func TestExistingWorkerVolumeMustSurvive(t *testing.T) {
+	root, owner, now := installation(t)
+	if err := owner.provision(root, catalog[:1], now, true); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, "archive")
+	if err := os.Rename(dir, dir+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.provision(root, catalog[:1], now, true); err == nil {
+		t.Fatal("lost volume silently restored")
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatal("credentials recreated")
+	}
+}

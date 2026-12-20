@@ -72,8 +72,16 @@ func selected(profiles string) ([]worker, error) {
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if len(os.Args) == 3 && os.Args[1] == "revoke" {
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		if err := revoke(ctx, os.Args[2]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) != 2 {
-		log.Fatal("usage: standalone init|renew|configure")
+		log.Fatal("usage: standalone init|renew|configure|revoke ROLE")
 	}
 	workers, err := selected(os.Getenv("WORKER_PROFILES"))
 	if err != nil {
@@ -95,6 +103,29 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+}
+
+func revoke(ctx context.Context, role string) error {
+	for _, w := range catalog {
+		if w.role != role {
+			continue
+		}
+		id, _, err := approvedFiles("/identity", w)
+		if err != nil {
+			return err
+		}
+		pool, err := db.Connect(ctx)
+		if err != nil {
+			return err
+		}
+		defer pool.Close()
+		if err = workerproto.NewRepo(pool).RevokeWorker(ctx, id); err != nil {
+			return err
+		}
+		log.Printf("revoked all certificates and sessions for %s (%s)", role, id)
+		return nil
+	}
+	return errors.New("unknown worker role")
 }
 
 func configure(ctx context.Context, workers []worker) error {

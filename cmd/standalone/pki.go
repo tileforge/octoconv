@@ -307,7 +307,13 @@ func (owner owners) provision(root string, workers []worker, now time.Time, crea
 	for _, w := range workers {
 		path := filepath.Join(state, w.role+".id")
 		raw, err := os.ReadFile(path)
-		if create && errors.Is(err, fs.ErrNotExist) {
+		// Only a genuinely new role may get new credentials. A lost
+		// credential volume for an existing ID is a restore operation.
+		newRole := create && errors.Is(err, fs.ErrNotExist)
+		if newRole {
+			if _, e := os.Stat(filepath.Join(core, w.role+".id")); !errors.Is(e, fs.ErrNotExist) {
+				return fmt.Errorf("missing authority ID for %s", w.role)
+			}
 			raw = []byte(uuid.NewString())
 			err = write(path, raw, 0600, -1)
 		}
@@ -324,7 +330,7 @@ func (owner owners) provision(root string, workers []worker, now time.Time, crea
 		if err != nil {
 			return err
 		}
-		if create {
+		if newRole {
 			if err = os.MkdirAll(md, 0755); err != nil {
 				return err
 			}
@@ -335,11 +341,11 @@ func (owner owners) provision(root string, workers []worker, now time.Time, crea
 			filepath.Join(dir, "worker.id"):     raw,
 			filepath.Join(dir, "manifest.json"): body,
 		} {
-			if err = install(path, data, create); err != nil {
+			if err = install(path, data, newRole); err != nil {
 				return err
 			}
 		}
-		if err = ca.ensureLeaf(dir, identity{w.role, id, owner.app}, now, create); err != nil {
+		if err = ca.ensureLeaf(dir, identity{w.role, id, owner.app}, now, newRole); err != nil {
 			return err
 		}
 	}

@@ -5,17 +5,29 @@ umask 077
 tmp=$(mktemp -d)
 dc() { docker compose "$@"; }
 cleanup() {
+    local rc=$?
     if [ -s "$tmp/client" ]; then
         id=$(awk '/^client id:/ {print $NF}' "$tmp/client")
         if [ -n "$id" ]; then
-            dc exec -T core /bin/sh /launcher clients revoke "$id" primary >/dev/null || echo "Failed to revoke smoke client $id" >&2
+            if ! dc exec -T core /bin/sh /launcher clients revoke "$id" primary >/dev/null; then
+                echo "Failed to revoke smoke client $id" >&2
+                rc=1
+            fi
+        else
+            echo "Missing smoke client ID, could not revoke its key" >&2
+            rc=1
         fi
     fi
     rm -rf "$tmp"
+    exit "$rc"
 }
 trap cleanup EXIT
-api="http://127.0.0.1:${API_PORT:-8090}"
-files=${FILES_PORT:-19100}
+# Ask the running services, including overrides read by Compose from .env.
+addr=$(dc port core 8090)
+[[ "$addr" =~ ^127\.0\.0\.1:[0-9]+$ ]] || exit 1
+api="http://$addr"
+files=$(dc exec -T storage printenv FILES_PORT)
+[[ "$files" =~ ^[0-9]+$ ]] || exit 1
 dc exec -T core cat /identity/ca.crt > "$tmp/ca.crt"
 dc exec -T core /bin/sh /launcher clients create "standalone-check-$(date +%s)" > "$tmp/client"
 awk '/api key / {print "Authorization: ApiKey "$NF}' "$tmp/client" > "$tmp/header"

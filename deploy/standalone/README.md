@@ -85,8 +85,23 @@ does not start the optional web UI or webhook delivery service.
 
 Drain outstanding work before removing a profile. Run `docker compose down`
 with the original profile list, edit `.env` and start again. Stopping a worker
-preserves its approval and identity. Use the operator revocation procedure
-when withdrawing trust. Existing approvals are never silently replaced.
+preserves its approval and identity.
+
+### Withdraw trust
+
+To withdraw a compromised role, run this command on the Core host, replacing
+`image` with the exact worker service name, for example `cad-render`.
+
+```sh
+docker compose exec -T core /bin/sh /launcher revoke image
+docker compose stop image
+```
+
+This permanently disables **all replicas** of that worker UUID in the database,
+closes active sessions and fences their assignments. Already issued object URLs
+can remain valid until expiry. Neither certificate renewal nor a restart restores
+trust. Only use this for compromise. Replacing a revoked identity requires
+a separate operator-managed migration of the capability to a new UUID.
 
 If host ports or LAN routes overlap, choose different values in `.env` before
 starting. Defaults are `API_PORT=8090`, `FILES_PORT=19100` and
