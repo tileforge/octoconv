@@ -175,6 +175,13 @@ func (r *Repo) approve(ctx context.Context, workerID uuid.UUID, fileBytes []byte
 	})
 }
 
+// SetDispatch changes routing without granting trust or reversing revocation.
+func (r *Repo) SetDispatch(ctx context.Context, id uuid.UUID, enabled bool) error {
+	_, err := r.pool.Exec(ctx, `UPDATE worker_identities SET dispatch_enabled=$2
+        WHERE worker_id=$1 AND dispatch_enabled IS DISTINCT FROM $2`, id, enabled)
+	return err
+}
+
 // Lookup returns the single approved match for an operation and format pair.
 func (r *Repo) Lookup(ctx context.Context, operation, source, target string) (Match, bool, error) {
 	source = convert.NormalizeFormat(source)
@@ -187,7 +194,7 @@ func (r *Repo) Lookup(ctx context.Context, operation, source, target string) (Ma
 		FROM worker_capability_formats f
 		JOIN worker_capabilities c
 		  ON c.id = f.capability_id AND c.version = f.capability_version
-		JOIN worker_identities i ON i.worker_id = c.worker_id AND i.revoked_at IS NULL
+		JOIN worker_identities i ON i.worker_id = c.worker_id AND i.revoked_at IS NULL AND i.dispatch_enabled
 		WHERE f.client_operation = $1 AND f.source_format = $2 AND f.target_format = $3`,
 		operation, source, target,
 	).Scan(

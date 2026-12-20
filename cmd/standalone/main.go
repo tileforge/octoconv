@@ -162,6 +162,7 @@ func configure(ctx context.Context, workers []worker) error {
 		}
 	}
 	repo := workerproto.NewRepo(pool)
+	active := make(map[uuid.UUID]bool)
 	for _, w := range workers {
 		id, body, err := approvedFiles("/identity", w)
 		if err != nil {
@@ -170,7 +171,26 @@ func configure(ctx context.Context, workers []worker) error {
 		if err := repo.ApproveInitial(ctx, id, body); err != nil {
 			return fmt.Errorf("approve %s: %w", w.role, err)
 		}
+		active[id] = true
 		log.Printf("configured %s (%s)", w.role, id)
+	}
+	// Limit reconciliation to the local catalog. Removing a profile stops
+	// new admissions, while keeping its previous approval for reactivation.
+	for _, w := range catalog {
+		raw, e := os.ReadFile(filepath.Join("/identity", w.role+".id"))
+		if errors.Is(e, os.ErrNotExist) {
+			continue
+		}
+		if e != nil {
+			return e
+		}
+		id, e := uuid.Parse(string(raw))
+		if e != nil {
+			return e
+		}
+		if err = repo.SetDispatch(ctx, id, active[id]); err != nil {
+			return err
+		}
 	}
 	return nil
 }

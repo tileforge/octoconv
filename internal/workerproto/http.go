@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -35,6 +37,7 @@ const (
 
 // Handler serves worker session routes.
 type Handler struct {
+	rotationDir                 string
 	repo                        *Repo
 	jobsRepo                    *jobs.Repo
 	store                       objectStore
@@ -59,6 +62,28 @@ type objectStore interface {
 // NewHandler returns a handler bound to the catalog, the object store, and the image attempt budget.
 func NewHandler(repo *Repo, jobsRepo *jobs.Repo, store objectStore, imageAttemptBudget time.Duration) *Handler {
 	return &Handler{repo: repo, jobsRepo: jobsRepo, store: store, imageAttemptBudget: imageAttemptBudget}
+}
+
+// SetRotationDir points at the issuer-controlled manifests volume. Workers
+// can never tell Core which other serial to retire.
+func (h *Handler) SetRotationDir(root string) { h.rotationDir = root }
+
+func (h *Handler) predecessor(id uuid.UUID, serial string) (string, error) {
+	if h.rotationDir == "" {
+		return "", nil
+	}
+	raw, err := os.ReadFile(filepath.Join(h.rotationDir, id.String(), "rotations", serial))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	prev := string(raw)
+	if len(prev) == 0 || len(prev) > 48 || prev == serial || strings.Trim(prev, "0123456789") != "" {
+		return "", errors.New("invalid rotation record")
+	}
+	return prev, nil
 }
 
 // SetProgressWebhook installs the detached client progress-webhook delivery.
@@ -243,6 +268,11 @@ func (h *Handler) handleHello(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusUnauthorized, "session_closed")
 		return
 	}
+	prev, err := h.predecessor(certID, serial)
+	if err != nil {
+		writeCode(w, http.StatusInternalServerError, "invalid_message")
+		return
+	}
 	wire, tokenHash, err := NewSessionToken()
 	if err != nil {
 		writeCode(w, http.StatusInternalServerError, "invalid_message")
@@ -255,6 +285,7 @@ func (h *Handler) handleHello(w http.ResponseWriter, r *http.Request) {
 		WorkerID:    certID,
 		TokenHash:   tokenHash,
 		Serial:      serial,
+		Predecessor: prev,
 		IssuerSHA:   issuerSHA256(leaf),
 		FreeSlots:   int(slots),
 	}); errors.Is(err, ErrWorkerNotFound) {

@@ -227,3 +227,24 @@ func TestInterruptedProvisionReusesPendingID(t *testing.T) {
 		t.Fatal("retry changed pending ID")
 	}
 }
+
+func TestRenewalIsolatesBrokenRole(t *testing.T) {
+	root, owner, now := installation(t)
+	if err := owner.provision(root, catalog[:2], now, true); err != nil {
+		t.Fatal(err)
+	}
+	original := verifyLeaf(t, root, "image", now, x509.ExtKeyUsageClientAuth, "")
+	if err := os.Remove(filepath.Join(root, "archive", "current", "private.key")); err != nil {
+		t.Fatal(err)
+	}
+	after := now.Add(validity - renewBefore + time.Hour)
+	if err := owner.provision(root, catalog[:2], after, false); err == nil {
+		t.Fatal("missing key should fail")
+	}
+	replacement := verifyLeaf(t, root, "image", after, x509.ExtKeyUsageClientAuth, "")
+	id := string(read(t, root, "image", "worker.id"))
+	previous := read(t, root, "core", "manifests", id, "rotations", replacement.SerialNumber.String())
+	if string(previous) != original.SerialNumber.String() {
+		t.Fatal("wrong rotation link")
+	}
+}

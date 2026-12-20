@@ -260,8 +260,8 @@ func resolveStep(ctx context.Context, q rowQuery, step Step, budgets map[string]
 	var schema []byte
 	err := q.QueryRow(ctx, `
 		SELECT legacy_engine, parameter_schema
-		FROM worker_capabilities
-		WHERE id = $1 AND version = $2`, step.CapabilityID, step.CapabilityVersion).Scan(&engine, &schema)
+		FROM worker_capabilities c JOIN worker_identities i USING (worker_id)
+		WHERE c.id = $1 AND c.version = $2 AND i.revoked_at IS NULL AND i.dispatch_enabled`, step.CapabilityID, step.CapabilityVersion).Scan(&engine, &schema)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return storedStep{}, ErrRejected
 	}

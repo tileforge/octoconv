@@ -84,8 +84,8 @@ requires v2. Those clients need an upgrade before enrollment. This stack
 does not start the optional web UI or webhook delivery service.
 
 Drain outstanding work before removing a profile. Run `docker compose down`
-with the original profile list, edit `.env` and start again. Stopping a worker
-preserves its approval and identity.
+with the original profile list, edit `.env` and start again. On startup, configuration stops dispatch to removed profiles, including new
+workflow admissions. It preserves the identity and approval for reactivation.
 
 ### Withdraw trust
 
@@ -102,6 +102,13 @@ closes active sessions and fences their assignments. Already issued object URLs
 can remain valid until expiry. Neither certificate renewal nor a restart restores
 trust. Only use this for compromise. Replacing a revoked identity requires
 a separate operator-managed migration of the capability to a new UUID.
+
+**Rollback after revocation.** Keep the worker listener closed on versions
+that predate the revocation marker. Core also records serial denials for
+certificates seen in sessions, but older binaries cannot block unseen
+certificates for the UUID. Before reopening an older listener, replace the
+trusted client CA and reissue certificates only to trusted roles. Never
+roll back to the previous trust bundle after a compromise.
 
 If host ports or LAN routes overlap, choose different values in `.env` before
 starting. Defaults are `API_PORT=8090`, `FILES_PORT=19100` and
@@ -126,7 +133,9 @@ starting at .0, .32 and .64. Use the chosen file port in client commands.
    certificates last 90 days. With 30 days remaining, the issuer publishes
    a new key pair and certificate by switching a directory link. The launcher
    checks for that change every minute and requests a graceful shutdown.
-   Docker restarts the process with its new files. Allow for a short service
+   Docker restarts the process with its new files. Core retires the previous
+   worker serial when the replacement establishes its first session. A failure
+   in one worker directory is reported and retried without blocking others. Allow for a short service
    interruption. The 10-year root requires planned manual replacement.
 
 Treat access to the Docker daemon or the signing volumes as administrative

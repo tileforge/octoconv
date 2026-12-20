@@ -157,3 +157,39 @@ func TestRevokedHelloOnExistingTLS(t *testing.T) {
 	status, hdr, resp := client.exchange(http.MethodPost, "/worker/v1/sessions", "", body, nil)
 	assertProtocolError(t, status, hdr, resp, http.StatusUnauthorized, "session_closed")
 }
+
+func TestProfileDispatchAndReplacement(t *testing.T) {
+	ctx := t.Context()
+	ln := startWorkerListener(t)
+	live := ln.hello(t, archiveClaimManifest(t))
+	for _, on := range []bool{false, true} {
+		if err := ln.repo.SetDispatch(ctx, live.workerID, on); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok, err := ln.repo.Lookup(ctx, "archive", "files", "zip"); err != nil || ok != on {
+			t.Fatalf("dispatch %v: %v %v", on, ok, err)
+		}
+	}
+	var old, issuer string
+	if err := ln.pool.QueryRow(ctx, "SELECT cert_serial_decimal,issuer_sha256 FROM worker_sessions WHERE id=$1", live.sessionID).Scan(&old, &issuer); err != nil {
+		t.Fatal(err)
+	}
+	next := newSession{ID: live.sessionID, WorkerID: live.workerID, Serial: "5678", IssuerSHA: issuer, Predecessor: old, TokenHash: strings.Repeat("a", 64), ManifestSHA: manifestDigest(live.manifest)}
+	if err := ln.repo.openSession(ctx, next); err == nil {
+		t.Fatal("duplicate session ID accepted")
+	}
+	if denied, err := ln.repo.serialDenied(ctx, issuer, old); err != nil || denied {
+		t.Fatal("rejected replacement retired old serial")
+	}
+	next.ID = uuid.New()
+	if err := ln.repo.openSession(ctx, next); err != nil {
+		t.Fatal(err)
+	}
+	if denied, err := ln.repo.serialDenied(ctx, issuer, old); err != nil || !denied {
+		t.Fatal("predecessor still trusted")
+	}
+	var closed bool
+	if err := ln.pool.QueryRow(ctx, "SELECT closed_at IS NOT NULL FROM worker_sessions WHERE id=$1", live.sessionID).Scan(&closed); err != nil || !closed {
+		t.Fatal("old session still open")
+	}
+}
