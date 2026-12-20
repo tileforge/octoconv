@@ -47,56 +47,56 @@ security boundaries, recovery and deployment requirements.
 
 ## Setup
 
-You need **Go 1.27.3+**, **Docker with Compose**, and a Linux Docker host or VM
-with Landlock support. Workers refuse to start if required confinement is unavailable.
-
-From the repository root, start the image-conversion path:
+For a self-hosted installation, use Docker Compose on a Linux host or VM with
+Landlock. From the repository root, start the API, storage and ZIP worker.
 
 ```bash
-cp .env.example .env
-# Set API_KEY_SALT to your own random value in .env before creating a key.
-docker compose up -d --wait postgres redis minio
-docker compose run --rm createbucket
-
-set -a
-. ./.env
-set +a
-go run ./cmd/migrate
-docker compose up -d --build worker webhook-worker-1
-go run ./cmd/manage-clients create "demo"
-# Save the printed API key; it is shown only once.
-go run ./cmd/api
+cd deploy/standalone
+docker compose up -d
 ```
 
-The API runs locally so its download URLs use `localhost:9100`. This starts only
-the image worker and recovery service. See [local setup](docs/GETTING-STARTED.md)
-for other engines, the full Compose stack, ports and existing-volume migration.
+The first run builds pinned workers and provisions local TLS certificates,
+worker identities and approved manifests. The API is available on
+`http://127.0.0.1:8090`. [Standalone](deploy/standalone/README.md) covers
+optional engines, certificate renewal, ports and persistent volumes.
 
 ## Quick start
 
-In a second terminal, use the key above to convert a checked-in sample:
+Run the archive check from the same directory. It creates a temporary client
+key, uploads two files, verifies the downloaded ZIP and revokes the key.
 
 ```bash
-export OCTOCONV_API_KEY='<your-api-key>'
-curl -sS http://localhost:8090/v1/jobs \
+bash smoke.sh
+```
+
+To convert an image, add the image profile and create your own API client.
+Save the printed key securely. It is shown once.
+
+```bash
+export COMPOSE_PROFILES=image
+docker compose up -d
+docker compose exec -T core /bin/sh /launcher clients create demo
+ca_file="$(mktemp)"
+docker compose exec -T core cat /identity/ca.crt > "$ca_file"
+```
+
+Submit the checked-in sample and poll the returned job ID until `status` is
+`done`. Download the signed result using the installation's public CA.
+
+```bash
+read -rs -p 'API key: ' OCTOCONV_API_KEY
+curl -fsS http://127.0.0.1:8090/v1/jobs \
   -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
-  -F file=@internal/convert/testdata/ocr/text_sample.png \
-  -F target=webp
-# {"job_id":"...","status":"queued"}
-```
-
-Use the returned job ID to poll until `status` is `done`, then download from
-`download_url`:
-
-```bash
-curl -sS "http://localhost:8090/v1/jobs/<job_id>" \
+  -F file=@../../internal/e2e/testdata/sample.png -F target=jpg
+curl -fsS "http://127.0.0.1:8090/v1/jobs/<job_id>" \
   -H "Authorization: ApiKey $OCTOCONV_API_KEY"
-curl -L '<download_url>' -o result.webp
+curl --cacert "$ca_file" --noproxy '*' --resolve files.localhost:19100:127.0.0.1 \
+  '<download_url>' -o result.jpg
 ```
 
-For completion notifications, submit an HTTPS `callback_url`; for live progress,
-subscribe to `GET /v1/jobs/{id}/events`. [HTTP API](docs/API.md) covers these routes,
-status codes and request limits.
+Follow live progress on `GET /v1/jobs/{id}/events`. See the
+[HTTP API](docs/API.md) for the client contract and
+[local development](docs/GETTING-STARTED.md) for the separate development stack.
 
 ## Documentation
 

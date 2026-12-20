@@ -1,0 +1,163 @@
+# Standalone OctoConv
+
+[Project README](../../README.md) · [Worker Protocol v2](../../docs/WORKER-PROTOCOL.md)
+
+Start a dedicated local installation with Docker Compose v2 and a Linux host
+or VM. Optional conversion engines require Landlock. The first build fetches
+the public worker repositories at the commits pinned in [compose.yaml](compose.yaml).
+No Go toolchain or certificate files are needed on the host.
+
+## Start
+
+From the repository root, run
+
+```sh
+cd deploy/standalone
+docker compose up -d
+```
+
+The default installation runs the archive worker, API, PostgreSQL, Redis and
+MinIO. It uses separate volumes and networks from the development stack.
+The API listens on `127.0.0.1:8090`. The worker listener on `core:8443` is
+private. Only the API and HTTPS object storage have loopback port bindings.
+
+Check `docker compose ps -a`. The `bootstrap` and `configure` jobs should exit
+with status 0. Check `docker compose logs bootstrap configure` if either fails.
+
+## Client access
+
+Worker authentication and client keys are independent. To provision a client,
+run the following command once and save the printed API key securely.
+
+```sh
+docker compose exec -T core /bin/sh /launcher clients create demo
+```
+
+Use that key with the [HTTP API](../../docs/API.md). Choose `POST /v1/jobs`
+with `operation=archive` and `target=zip` to pack files. The separate
+`POST /v1/jobs/archive` route streams completed results.
+
+Downloads use signed URLs on `https://files.localhost:19100`. Export the
+installation's **public** CA certificate for your local client. Keep the host
+and port of signed URLs intact. Use the CA for this installation only.
+
+```sh
+ca_file="$(mktemp)"
+docker compose exec -T core cat /identity/ca.crt > "$ca_file"
+curl --cacert "$ca_file" --noproxy '*' \
+  --resolve files.localhost:19100:127.0.0.1 "$DOWNLOAD_URL" -o result.zip
+```
+
+On a disposable installation, `bash smoke.sh` creates a client, packs two text
+files, downloads the result over verified TLS, checks both members and revokes
+the test key. It requires Bash, curl and Python 3. The client and job stay in
+the local history.
+
+## Choose more workers
+
+Set `COMPOSE_PROFILES` in `deploy/standalone/.env` to persist the selection.
+Compose and the offline issuer consume the same list. Use the variable for
+both, since a CLI-only `--profile` flag does not configure the issuer.
+
+```dotenv
+COMPOSE_PROFILES=image,cad
+```
+
+Run `docker compose up -d --build` after a change. The archive worker is always
+included. The optional profiles use these capabilities.
+
+| Profile | Operations |
+|---|---|
+| `image` | Image conversion |
+| `cad` | Four independent workers for 3D conversion, 3D previews, drawing conversion and drawing previews |
+| `audio` | Local transcription with the worker's packaged model |
+| `av` | Audio and video conversion |
+| `ocr` | Text recognition |
+| `html` | HTML to PDF |
+| `pandoc` | Document format conversion |
+| `probe` | Content sanitization |
+| `tectonic` | LaTeX to PDF |
+
+Only the capabilities supported by the current core registry are bundled.
+The published Document and ImagePDF clients still send protocol v1. Core
+requires v2. Those clients need an upgrade before enrollment. This stack
+does not start the optional web UI or webhook delivery service.
+
+Drain outstanding work before removing a profile. Run `docker compose down`
+with the original profile list, edit `.env` and start again. On startup, configuration stops dispatch to removed profiles, including new
+workflow admissions. It preserves the identity and approval for reactivation.
+
+### Withdraw trust
+
+To withdraw a compromised role, run this command on the Core host, replacing
+`image` with the exact worker service name, for example `cad-render`.
+
+```sh
+docker compose exec -T core /bin/sh /launcher revoke image
+docker compose stop image
+```
+
+This permanently disables **all replicas** of that worker UUID in the database,
+closes active sessions and fences their assignments. Already issued object URLs
+can remain valid until expiry. Neither certificate renewal nor a restart restores
+trust. Only use this for compromise. Replacing a revoked identity requires
+a separate operator-managed migration of the capability to a new UUID.
+
+**Rollback after revocation.** Keep the worker listener closed on versions
+that predate the revocation marker. Core also records serial denials for
+certificates seen in sessions, but older binaries cannot block unseen
+certificates for the UUID. Before reopening an older listener, replace the
+trusted client CA and reissue certificates only to trusted roles. Never
+roll back to the previous trust bundle after a compromise.
+
+If host ports or LAN routes overlap, choose different values in `.env` before
+starting. Defaults are `API_PORT=8090`, `FILES_PORT=19100` and
+`STANDALONE_SUBNET_PREFIX=10.232.254`. The prefix reserves three /27 networks
+starting at .0, .32 and .64. Use the chosen file port in client commands.
+
+## Trust and lifecycle
+
+1. The network-isolated `bootstrap` job generates a private CA, application
+   secrets and a stable UUID per enabled capability. It issues distinct client
+   and server certificates. Client URI SANs use `urn:octoconv:worker:<uuid>`.
+2. The `configure` job migrates the dedicated database, ensures the storage
+   bucket exists and registers the exact bytes of each
+   [bundled manifest](../../cmd/standalone/manifests). Conflicting approvals
+   stop setup. Workers cannot submit manifests for approval.
+3. The [launcher](launch.sh) reads each service's own read-only files. It
+   supplies the existing six worker variables internally. Workers have no
+   database or Redis credentials. Core verifies TLS 1.3, the client identity,
+   revocation status and the approved manifest digest.
+4. The network-isolated `renew` service checks certificates daily. It reads
+   the CA volume read-only and has no application secret volumes. Leaf
+   certificates last 90 days. With 30 days remaining, the issuer publishes
+   a new key pair and certificate by switching a directory link. The launcher
+   checks for that change every minute and requests a graceful shutdown.
+   Docker restarts the process with its new files. Core retires the previous
+   worker serial when the replacement establishes its first session. A failure
+   in one worker directory is reported and retried without blocking others. Allow for a short service
+   interruption. The 10-year root requires planned manual replacement.
+
+Treat access to the Docker daemon or the signing volumes as administrative
+access. Protect backups of all volumes together, including the CA, service
+identities, API salt, storage credentials and database. Keep the CA private key
+off the host filesystem outside protected Docker storage and backups.
+
+`docker compose down` preserves the installation. Removing volumes destroys
+its data and trust state. If a credential or manifest check fails, stop and
+restore the matching volumes or review the upgrade before continuing.
+Never copy credentials from another installation.
+
+## Maintaining the catalog
+
+For a worker update, review the pinned source commit and the corresponding
+manifest together. Copy the exact worker manifest bytes, including whitespace.
+Changing an approved manifest requires a coordinated catalog migration and
+worker rollout. Keep the existing operator-managed deployment for custom PKI
+and externally managed manifests.
+
+From the repository root, run `go test -tags=integration ./cmd/standalone`
+to check the expanded Compose configuration. With `DATABASE_URL` pointing
+to a disposable PostgreSQL database, `go test -tags=integration
+./internal/workerproto -run '^TestStandaloneCatalog$'` tests all approvals and
+conflicts. The protocol test suite resets worker tables in that database.

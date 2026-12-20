@@ -2,6 +2,10 @@
 
 [Back to OctoConv](../README.md) · [Documentation](README.md)
 
+For a self-contained local installation with automatic worker enrollment, see
+[Standalone](../deploy/standalone/README.md). The following instructions describe
+the development environment.
+
 **Requires** Go 1.27.3+, Docker and Docker Compose, with Landlock available in
 the Linux Docker host or VM. Run commands from the repository root.
 

@@ -1,4 +1,5 @@
 /.env
+/deploy/standalone/.env
 /bin/
 *.test
 .DS_Store
@@ -20,5 +21,6 @@ deploy/worker-tls/*.key
 /mcp-http
 /mcp-server
 /migrate
+/standalone
 /webhook-worker
 # cmd-binaries-end

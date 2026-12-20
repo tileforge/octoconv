@@ -54,6 +54,7 @@ type storedSession struct {
 }
 
 type newSession struct {
+	Predecessor string
 	ManifestSHA string
 	ID          uuid.UUID
 	WorkerID    uuid.UUID
@@ -64,18 +65,54 @@ type newSession struct {
 }
 
 func (r *Repo) openSession(ctx context.Context, s newSession) error {
-	_, err := r.pool.Exec(ctx, `
-		INSERT INTO worker_sessions (
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if err := lockSessionAdmission(ctx, tx, s.WorkerID); err != nil {
+			return err
+		}
+		// Retire the previous leaf and close only its sessions in the
+		// same transaction. If admission fails the old serial stays usable.
+		if s.Predecessor != "" {
+			if err := retireSerial(ctx, tx, s.WorkerID, s.IssuerSHA, s.Predecessor); err != nil {
+				return err
+			}
+		}
+		tag, err := tx.Exec(ctx, `
+        INSERT INTO worker_sessions (
 			id, worker_id, token_hash, cert_serial_decimal, issuer_sha256, free_slots, manifest_sha256, expires_at
-		) VALUES (
-			$1, $2, $3, $4, $5, $6, $7, now() + interval '86400 seconds'
-		)`,
-		s.ID, s.WorkerID, s.TokenHash, s.Serial, s.IssuerSHA, s.FreeSlots, s.ManifestSHA,
-	)
-	if err != nil {
-		return fmt.Errorf("insert session: %w", err)
+		)
+		SELECT $1, worker_id, $3, $4, $5, $6, $7, now() + interval '86400 seconds'
+		FROM worker_identities WHERE worker_id = $2 AND revoked_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM worker_certificate_denylist
+            WHERE serial_decimal=$4 AND issuer_sha256=$5)
+        FOR SHARE`,
+			s.ID, s.WorkerID, s.TokenHash, s.Serial, s.IssuerSHA, s.FreeSlots, s.ManifestSHA,
+		)
+		if err != nil {
+			return fmt.Errorf("insert session: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrWorkerNotFound
+		}
+		return nil
+	})
+}
+
+func retireSerial(ctx context.Context, tx pgx.Tx, id uuid.UUID, issuer, serial string) error {
+	tag, err := tx.Exec(ctx, `INSERT INTO worker_certificate_denylist (issuer_sha256,serial_decimal,worker_id)
+        VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, issuer, serial, id)
+	if err != nil || tag.RowsAffected() == 0 {
+		return err
 	}
-	return nil
+	_, err = tx.Exec(ctx, `UPDATE worker_sessions SET closed_at=now()
+        WHERE worker_id=$1 AND issuer_sha256=$2 AND cert_serial_decimal=$3 AND closed_at IS NULL`, id, issuer, serial)
+	return err
+}
+
+// Gate concurrent HELLOs while enumerating sessions for revocation. Pulls
+// never take this lock. They lock session rows before the identity row.
+func lockSessionAdmission(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('octoconv.worker.session/' || $1::uuid::text, 0))`, id)
+	return err
 }
 
 func (r *Repo) closeSession(ctx context.Context, id uuid.UUID) error {
@@ -131,7 +168,7 @@ func (r *Repo) approvedManifest(ctx context.Context, workerID uuid.UUID) (approv
 	err := r.pool.QueryRow(ctx, `
 		SELECT manifest_sha256, EXISTS(
 			SELECT 1 FROM worker_capabilities WHERE worker_id = $1 AND id = 'octoconv.render.cad' AND version >= 3
-		) FROM worker_identities WHERE worker_id = $1`, workerID).Scan(&approved.digest, &approved.requireCADBuild)
+		) FROM worker_identities WHERE worker_id = $1 AND revoked_at IS NULL`, workerID).Scan(&approved.digest, &approved.requireCADBuild)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return approvedManifest{}, nil
 	}
@@ -144,7 +181,7 @@ func (r *Repo) approvedManifest(ctx context.Context, workerID uuid.UUID) (approv
 func (r *Repo) identityExists(ctx context.Context, workerID uuid.UUID) (bool, error) {
 	var exists bool
 	err := r.pool.QueryRow(ctx, `
-		SELECT EXISTS(SELECT 1 FROM worker_identities WHERE worker_id = $1)`, workerID).Scan(&exists)
+		SELECT EXISTS(SELECT 1 FROM worker_identities WHERE worker_id = $1 AND revoked_at IS NULL)`, workerID).Scan(&exists)
 	if err != nil {
 		return false, fmt.Errorf("identity exists: %w", err)
 	}
@@ -156,8 +193,37 @@ func (r *Repo) RevokeIdentity(ctx context.Context, workerID uuid.UUID, serial *b
 	if err := validateDenial(workerID, serial, issuerSHA256); err != nil {
 		return err
 	}
+	return r.revoke(ctx, workerID, func(tx pgx.Tx) error {
+		return insertDenylist(ctx, tx, workerID, serial, issuerSHA256)
+	})
+}
+
+// RevokeWorker blocks all credentials for this UUID, including replacement
+// certificates. Session admission is serialized with revocation.
+func (r *Repo) RevokeWorker(ctx context.Context, workerID uuid.UUID) error {
+	return r.revoke(ctx, workerID, func(tx pgx.Tx) error {
+		// Keep denials for every observed certificate, including for older
+		// servers that only understand serial-level revocation.
+		if _, err := tx.Exec(ctx, `INSERT INTO worker_certificate_denylist (issuer_sha256,serial_decimal,worker_id)
+            SELECT DISTINCT issuer_sha256,cert_serial_decimal,worker_id
+            FROM worker_sessions WHERE worker_id=$1 ON CONFLICT DO NOTHING`, workerID); err != nil {
+			return err
+		}
+		result, err := tx.Exec(ctx, `UPDATE worker_identities
+            SET revoked_at=COALESCE(revoked_at,now()) WHERE worker_id=$1`, workerID)
+		if err != nil {
+			return fmt.Errorf("revoke worker: %w", err)
+		}
+		if result.RowsAffected() == 0 {
+			return ErrWorkerNotFound
+		}
+		return nil
+	})
+}
+
+func (r *Repo) revoke(ctx context.Context, workerID uuid.UUID, deny func(pgx.Tx) error) error {
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		if err := insertDenylist(ctx, tx, workerID, serial, issuerSHA256); err != nil {
+		if err := lockSessionAdmission(ctx, tx, workerID); err != nil {
 			return err
 		}
 		sessionRows, err := tx.Query(ctx, `
@@ -175,6 +241,9 @@ func (r *Repo) RevokeIdentity(ctx context.Context, workerID uuid.UUID, serial *b
 			return fmt.Errorf("lock worker sessions: %w", err)
 		}
 		sessionRows.Close()
+		if err := deny(tx); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE worker_sessions
 			SET closed_at = COALESCE(closed_at, now())
@@ -301,6 +370,9 @@ func (r *Repo) DenylistSerial(ctx context.Context, workerID uuid.UUID, serial *b
 		return err
 	}
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if err := lockSessionAdmission(ctx, tx, workerID); err != nil {
+			return err
+		}
 		if err := insertDenylist(ctx, tx, workerID, serial, issuerSHA256); err != nil {
 			return err
 		}
