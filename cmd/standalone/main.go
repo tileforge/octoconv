@@ -34,6 +34,8 @@ type worker struct {
 var catalog = []worker{
 	{"archive", "archive", "manifest-archive-zip.json"},
 	{"image", "image", "manifest-image-convert.json"},
+	{"document", "document", "manifest-document-convert.json"},
+	{"imagepdf", "imagepdf", "manifest-imagepdf.json"},
 	{"cad-convert", "cad", "manifest-cad-convert.json"},
 	{"cad-render", "cad", "manifest-cad-render.json"},
 	{"caddraw-convert", "cad", "manifest-caddraw-convert.json"},

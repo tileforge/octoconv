@@ -135,9 +135,45 @@ transaction-start time — a known, accepted narrow window, not a refund path.
 
 </details>
 
+## ImagePDF rollout
+
+The client API and worker listener can run on separate replicas. Older
+schedulers always return an empty pull for ImagePDF. The admission switch
+controls discovery, creation, repeats, ZIP conversion and new workflow
+definitions and runs. It leaves worker pulls and existing workflows alone.
+
+1. Keep `IMAGEPDF_ADMISSION_ENABLED=false` on every client API. This is
+   the default outside Standalone. Upgrade **all** worker listeners and
+   schedulers first, including any that could receive traffic on failover.
+2. Approve the ImagePDF manifest and start a compatible worker. Verify its
+   session and that worker pulls reach only upgraded schedulers.
+3. Enable `IMAGEPDF_ADMISSION_ENABLED=true` on the client APIs and restart
+   them. Verify PNG to PDF in `GET /v1/formats` and submit a test PNG.
+   With both PDF profiles, Standalone also provides `bash smoke-pdf.sh`.
+
+Before rollback, turn admission off on every API and let in-flight requests
+finish. Keep the approval, compatible listener and worker active until all
+accepted work has finished. Include retries, archives awaiting conversion
+and workflows that have yet to reach the ImagePDF step. On the Core
+database, check that the following count is zero before draining the
+worker or replacing the scheduler.
+
+```sql
+SELECT count(*)
+FROM jobs j
+LEFT JOIN workflow_snapshots w ON w.job_id = j.id
+WHERE j.status IN ('queued', 'active')
+  AND (j.capability_id = 'octoconv.convert.imagepdf'
+    OR j.options #>> '{archive_extraction,pair_capability_id}' = 'octoconv.convert.imagepdf'
+    OR w.document @> '{"steps":[{"capability_id":"octoconv.convert.imagepdf"}]}'::jsonb);
+```
+
+If a scheduler was downgraded early, restore a compatible listener before
+the job deadline. A job already marked failed needs a new submission.
+
 ## Protocol image rollout
 
-There is no down migration. Do not drop a column and do not edit a migration that schema_migrations has recorded. The first protocol worker is the image worker. The legacy image worker stays up. document, html, audio, av, ocr, pandoc, and cad stay on asynq. png to pdf stays 422. imagepdf does not get a ScaledObject. The image scaler query stays `sum(octoconv_queue_depth{queue="image", state=~"pending|active|retry"})`.
+There is no down migration. Do not drop a column and do not edit a migration that schema_migrations has recorded. The first protocol worker is the image worker. The legacy image worker stays up. document, html, audio, av, ocr, pandoc, and cad stay on asynq. Without an active ImagePDF approval, png to pdf stays 422. imagepdf does not get a ScaledObject. The image scaler query stays `sum(octoconv_queue_depth{queue="image", state=~"pending|active|retry"})`.
 
 Forward order:
 

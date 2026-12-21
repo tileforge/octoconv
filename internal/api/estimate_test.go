@@ -15,6 +15,7 @@ import (
 	"github.com/tileforge/octoconv/internal/convert"
 	"github.com/tileforge/octoconv/internal/errcode"
 	"github.com/tileforge/octoconv/internal/jobs"
+	"github.com/tileforge/octoconv/internal/workerproto"
 )
 
 // fakeEngineQuotaRepo embeds fakeRepo (handlers_test.go) and overrides
@@ -757,5 +758,47 @@ func TestPartialEngineTimeoutsAreFilledIn(t *testing.T) {
 		if srv.engineTimeouts[engine] == 0 {
 			t.Errorf("engine %q was omitted by the caller and left at zero", engine)
 		}
+	}
+}
+
+func TestAvailableOperationsImagePDF(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		approved, admit bool
+		size            int64
+		want, available bool
+	}{
+		{"active", true, true, 100, true, true},
+		{"oversize", true, true, 101, true, false},
+		{"unapproved", false, true, 100, false, false},
+		{"paused", true, false, 100, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := newFakeEngineQuotaRepo()
+			repo.verdicts[convert.EngineImage] = jobs.ErrConcurrencyLimit
+			srv, _ := newTestServer(repo, &fakeStorage{}, &fakeQueue{})
+			srv.maxEngineBytes = map[string]int64{convert.EngineImage: 100}
+			srv.imagePDFAdmission = tc.admit
+			cat := &fakeCatalog{found: tc.approved, match: workerproto.Match{CapabilityID: workerproto.ImagePDFCapability, CapabilityVersion: 1, ClientOperation: convert.OperationConvert}}
+			srv.SetCapabilityCatalog(cat)
+			found := false
+			for _, o := range srv.availableOperations(t.Context(), uuid.New(), "png", tc.size) {
+				if o.Operation != "convert" || o.Target != "pdf" {
+					continue
+				}
+				if found || o.Engine != "image" || o.Available != tc.available || o.MaxBytes != 100 || o.Quota.Allowed == nil || *o.Quota.Allowed || o.Quota.Reason != jobs.QuotaReasonConcurrency {
+					t.Fatalf("unexpected offer %+v", o)
+				}
+				found = true
+			}
+			if found != tc.want || repo.calls[convert.EngineImage] != 1 {
+				t.Fatalf("offered %v, quota calls %v", found, repo.calls)
+			}
+			calls := cat.calls
+			srv.availableOperations(t.Context(), uuid.New(), "jpg", tc.size)
+			if cat.calls != calls {
+				t.Error("unrelated format queried ImagePDF")
+			}
+		})
 	}
 }

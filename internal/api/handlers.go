@@ -604,39 +604,16 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	// one) is the source of truth fed into the pair-check (D-05). This
 	// message text is unchanged from before this plan -- it is already on
 	// the wire and consumers key off it.
-	engine, ok := convert.Default.EngineForOp(operation, detected, target)
-	if !ok {
-		writeError(w, http.StatusUnprocessableEntity, errcode.UnsupportedConversion,
-			"unsupported conversion: "+detected+" -> "+target)
+	engine, match, ok, err := s.resolveJobPair(ctx, operation, detected, target)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, errcode.InternalError, "failed to create job")
 		return
 	}
-
-	var pinID string
-	var pinVersion int
-	var pinSchema []byte
-	var legacyMatch bool
-	if s.catalog != nil {
-		match, found, err := s.catalog.Lookup(ctx, operation, detected, target)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, errcode.InternalError, "failed to create job")
-			return
-		}
-		if found && match.LegacyEngine == "" {
-			writeError(w, http.StatusUnprocessableEntity, errcode.UnsupportedConversion,
-				"unsupported conversion: "+detected+" -> "+target)
-			return
-		}
-		if found && match.LegacyEngine != engine {
-			writeError(w, http.StatusInternalServerError, errcode.InternalError, "failed to create job")
-			return
-		}
-		if found && match.LegacyOperation == operation {
-			pinID = match.CapabilityID
-			pinVersion = match.CapabilityVersion
-			pinSchema = match.ParameterSchema
-			legacyMatch = true
-		}
+	if !ok {
+		writeError(w, http.StatusUnprocessableEntity, errcode.UnsupportedConversion, "unsupported conversion: "+detected+" -> "+target)
+		return
 	}
+	pinID, pinVersion, pinSchema := match.CapabilityID, match.CapabilityVersion, match.ParameterSchema
 
 	// TEX-03: the tex-package admission gate. Placed after the engine class is
 	// known and strictly BEFORE s.storage.Upload below, for the reason every
@@ -1090,7 +1067,7 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if legacyMatch {
+	if pinID != "" {
 		instance := map[string]any{}
 		if normalizedOpts != nil {
 			instance = normalizedOpts
@@ -1113,7 +1090,7 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	pandocProtocol := engine == convert.EnginePandoc
 	tectonicProtocol := engine == convert.EngineTectonic
 	probeProtocol := engine == convert.EngineProbe
-	if legacyMatch && pinID != "" && (imageProtocol || cadProtocol || documentProtocol || htmlProtocol || audioProtocol || avProtocol || ocrProtocol || pandocProtocol || tectonicProtocol || probeProtocol) {
+	if pinID != "" && (imageProtocol || cadProtocol || documentProtocol || htmlProtocol || audioProtocol || avProtocol || ocrProtocol || pandocProtocol || tectonicProtocol || probeProtocol) {
 		budget := s.engineTimeouts[engine]
 		if budget <= 0 {
 			budget = 120 * time.Second
@@ -1709,25 +1686,12 @@ func (s *Server) createExtractionJob(w http.ResponseWriter, r *http.Request, ope
 	client, _ := auth.ClientFromContext(ctx)
 	source := convert.NormalizeFormat(r.FormValue(formFieldSource))
 	target := convert.NormalizeFormat(r.FormValue(formFieldTarget))
-	pairEngine, ok := convert.Default.EngineForOp(operation, source, target)
-	if !ok || source == "" || target == "" {
-		writeError(w, http.StatusUnprocessableEntity, errcode.UnsupportedConversion, "unsupported conversion: "+source+" -> "+target)
-		return
-	}
-	if s.catalog == nil {
-		writeError(w, http.StatusUnprocessableEntity, errcode.UnsupportedConversion, "unsupported conversion: "+source+" -> "+target)
-		return
-	}
-	pairMatch, found, lookupErr := s.catalog.Lookup(ctx, operation, source, target)
+	pairEngine, pairMatch, ok, lookupErr := s.resolveJobPair(ctx, operation, source, target)
 	if lookupErr != nil {
 		writeError(w, http.StatusInternalServerError, errcode.InternalError, "failed to create job")
 		return
 	}
-	if !found || pairMatch.LegacyEngine == "" || pairMatch.LegacyEngine != pairEngine || pairMatch.LegacyOperation != operation {
-		if found && pairMatch.LegacyEngine != "" && pairMatch.LegacyEngine != pairEngine {
-			writeError(w, http.StatusInternalServerError, errcode.InternalError, "failed to create job")
-			return
-		}
+	if !ok || pairMatch.CapabilityID == "" || source == "" || target == "" {
 		writeError(w, http.StatusUnprocessableEntity, errcode.UnsupportedConversion, "unsupported conversion: "+source+" -> "+target)
 		return
 	}

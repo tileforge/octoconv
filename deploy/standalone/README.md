@@ -72,6 +72,8 @@ included. The optional profiles use these capabilities.
 | Profile | Operations |
 |---|---|
 | `image` | Image conversion |
+| `imagepdf` | A single PNG image to a one-page PDF |
+| `document` | LibreOffice conversions between Office and OpenDocument formats and PDF export |
 | `cad` | Four independent workers for 3D conversion, 3D previews, drawing conversion and drawing previews |
 | `audio` | Local transcription with the worker's packaged model |
 | `av` | Audio and video conversion |
@@ -81,10 +83,31 @@ included. The optional profiles use these capabilities.
 | `probe` | Content sanitization |
 | `tectonic` | LaTeX to PDF |
 
-Only the capabilities supported by the current core registry are bundled.
-The published Document and ImagePDF clients still send protocol v1. Core
-requires v2. Those clients need an upgrade before enrollment. This stack
-does not start the optional web UI or webhook delivery service.
+Document and ImagePDF are independent of the `image` profile. For both
+workers set `COMPOSE_PROFILES=document,imagepdf` and rebuild. The Document
+worker requires Linux Landlock ABI 3 or newer. Keep the two temporary
+filesystems private to each Document container. The startup check must
+successfully render a sample and verify denied access outside the job.
+The optional web UI and webhook delivery run separately.
+
+ImagePDF requires the approved `octoconv.convert.imagepdf` manifest.
+Standalone runs admission and scheduling in the same Core container, so
+`IMAGEPDF_ADMISSION_ENABLED` defaults to `true` here. Set it to `false`
+before a rollback to stop new work while keeping the worker profile
+enabled for existing jobs. See [ImagePDF rollout](../../docs/OPERATIONS.md#imagepdf-rollout).
+
+Core
+lists PNG to PDF under `operations.convert.image` while the role is enabled.
+Submit one PNG with `operation=convert` and `target=pdf`. The client quota
+and attempt timeout use the image class. Assignments are exclusive to
+ImagePDF. Disabling the role removes this pair from discovery and new jobs.
+
+On a disposable installation with both profiles, run
+`bash smoke-pdf.sh` from `deploy/standalone`. The script needs Bash,
+curl, Python 3 and Poppler's `pdfinfo`. It submits the sample PNG and ODT,
+downloads both signed results with the installation CA, verifies a single
+page in each PDF and revokes the temporary client key. The jobs remain
+in history.
 
 Drain outstanding work before removing a profile. Run `docker compose down`
 with the original profile list, edit `.env` and start again. On startup, configuration stops dispatch to removed profiles, including new

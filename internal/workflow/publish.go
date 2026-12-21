@@ -17,9 +17,10 @@ import (
 
 	"github.com/tileforge/octoconv/internal/convert"
 	"github.com/tileforge/octoconv/internal/jobs"
+	"github.com/tileforge/octoconv/internal/workerproto"
 )
 
-const imagepdfCapability = "octoconv.convert.imagepdf"
+const imagepdfCapability = workerproto.ImagePDFCapability
 
 // ErrRejected means the chain is not admissible. Nothing was stored.
 var ErrRejected = errors.New("workflow rejected")
@@ -43,11 +44,12 @@ type Step struct {
 
 // PublishInput is an operator publish of one definition version.
 type PublishInput struct {
-	Name      string
-	Version   int
-	ClientIDs []uuid.UUID
-	Steps     []Step
-	Budgets   map[string]time.Duration
+	AllowImagePDF bool
+	Name          string
+	Version       int
+	ClientIDs     []uuid.UUID
+	Steps         []Step
+	Budgets       map[string]time.Duration
 }
 
 // Definition is one stored name@version and the clients who may admit it.
@@ -128,7 +130,7 @@ func (s *Store) Publish(ctx context.Context, in PublishInput) (Definition, error
 		if n != len(in.ClientIDs) {
 			return ErrRejected
 		}
-		resolved, err := resolveChain(ctx, tx, in.Steps, in.Budgets)
+		resolved, err := resolveChain(ctx, tx, in.Steps, in.Budgets, in.AllowImagePDF)
 		if err != nil {
 			return err
 		}
@@ -226,12 +228,15 @@ func (s *Store) Snapshot(ctx context.Context, jobID uuid.UUID, name string, vers
 	})
 }
 
-func resolveChain(ctx context.Context, q rowQuery, steps []Step, budgets map[string]time.Duration) ([]storedStep, error) {
+func resolveChain(ctx context.Context, q rowQuery, steps []Step, budgets map[string]time.Duration, allowImagePDF bool) ([]storedStep, error) {
 	if len(steps) < 2 || len(steps) > 8 {
 		return nil, ErrRejected
 	}
 	out := make([]storedStep, 0, len(steps))
 	for i, step := range steps {
+		if step.CapabilityID == imagepdfCapability && !allowImagePDF {
+			return nil, ErrRejected
+		}
 		resolved, err := resolveStep(ctx, q, step, budgets)
 		if err != nil {
 			return nil, err
@@ -245,9 +250,6 @@ func resolveChain(ctx context.Context, q rowQuery, steps []Step, budgets map[str
 }
 
 func resolveStep(ctx context.Context, q rowQuery, step Step, budgets map[string]time.Duration) (storedStep, error) {
-	if step.CapabilityID == imagepdfCapability {
-		return storedStep{}, ErrRejected
-	}
 	if step.CapabilityVersion < 1 || len(step.Parameters) != 0 {
 		return storedStep{}, ErrRejected
 	}
@@ -257,21 +259,29 @@ func resolveStep(ctx context.Context, q rowQuery, step Step, budgets map[string]
 		return storedStep{}, ErrRejected
 	}
 	var engine *string
+	var operation string
 	var schema []byte
 	err := q.QueryRow(ctx, `
-		SELECT legacy_engine, parameter_schema
+		SELECT legacy_engine, parameter_schema, c.client_operation
 		FROM worker_capabilities c JOIN worker_identities i USING (worker_id)
-		WHERE c.id = $1 AND c.version = $2 AND i.revoked_at IS NULL AND i.dispatch_enabled`, step.CapabilityID, step.CapabilityVersion).Scan(&engine, &schema)
+		WHERE c.id = $1 AND c.version = $2 AND i.revoked_at IS NULL AND i.dispatch_enabled`, step.CapabilityID, step.CapabilityVersion).Scan(&engine, &schema, &operation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return storedStep{}, ErrRejected
 	}
 	if err != nil {
 		return storedStep{}, fmt.Errorf("read capability: %w", err)
 	}
+	if step.CapabilityID == imagepdfCapability {
+		if engine != nil || step.CapabilityVersion != 1 || !workerproto.ImagePDFPair(operation, source, target) {
+			return storedStep{}, ErrRejected
+		}
+		image := convert.EngineImage
+		engine = &image
+	}
 	if engine == nil || *engine == "" {
 		return storedStep{}, ErrRejected
 	}
-	if _, ok := budgets[*engine]; !ok {
+	if budget, ok := budgets[*engine]; !ok || (*engine == convert.EngineImage && !workerproto.ImageBudgetFits(budget)) {
 		return storedStep{}, ErrRejected
 	}
 	input, output, err := loadSingleFilePorts(ctx, q, step.CapabilityID, step.CapabilityVersion)

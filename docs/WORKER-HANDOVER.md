@@ -8,7 +8,12 @@ This page points an author at Worker Protocol version 2 and tells an operator wh
 
 Every message uses protocol_version 2. The schema is [docs/worker-protocol/v1.schema.json](worker-protocol/v1.schema.json). Message examples are under [docs/worker-protocol/examples/](worker-protocol/examples/). Follow the scenarios in [docs/worker-protocol/conformance.md](worker-protocol/conformance.md). Do not invent a private scenario list.
 
-This repository does not publish a Python worker. png to pdf stays 422.
+This repository does not publish a Python worker. Use
+[tileforge/octoconv-worker-imagepdf](https://github.com/tileforge/octoconv-worker-imagepdf)
+with Worker Protocol v2. Without active approval, png to pdf stays 422.
+The optional Standalone profile is `imagepdf`. It shares image quotas but
+uses its own identity, worker slots and capability. The separate `document`
+profile requires Landlock and private temporary mounts.
 
 ## Class repository
 

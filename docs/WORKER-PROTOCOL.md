@@ -28,7 +28,7 @@ These eight choices are closed. Later text adds normative rules and MUST NOT cha
 
 **Decision 6.** A result is an artifact object. Dedup is SHA-256 of the exact raw body. Worker percent stops at 99. Rejected: RFC 8785 canonical JSON.
 
-**Decision 7.** The image Go worker migration target is `cmd/worker` (libvips), capability `octoconv.convert.image`. The Python operation is `octoconv.convert.imagepdf`. The repository `tileforge/octoconv-worker-imagepdf` does not exist and is not created here. Rejected as the first migrated class: document, HTML, Pandoc, CAD, Tectonic, probe, audio, video, OCR, and webhook delivery.
+**Decision 7.** The Go image worker serves `octoconv.convert.image` using libvips. The Python [ImagePDF worker](https://github.com/tileforge/octoconv-worker-imagepdf) serves `octoconv.convert.imagepdf`. Each uses its own approval and session.
 
 **Decision 8.** Each job has one immutable dispatch owner, `legacy` or `protocol`, chosen once at admission. One owner per job. `parent_id` is not `step_id`. Rejected: two owners for one job, and using `parent_id` as the step identifier.
 
@@ -293,7 +293,7 @@ Protocol progress copies a CAD stage onto the job when `stage`, `stage_index`, a
 
 Wire output roles that later engines may use are `primary`, `report`, `preview`, `thumbnail`, and `measurements`. The image and imagepdf manifests declare only `primary`. Input role `source` is a protocol field. The current `job_inputs` table has no role column. This phase does not add one.
 
-A new capability must not add a compile-time engine case or a per-worker reconciler case. `jobs.engine` cannot store a new capability id until a later phase. Phase 83, not this phase, widens that check once with the single placeholder `external`. `external` is not a queue name. Routing, quotas, usage, list filters, and KEDA do not read `external`; they use `capability_id`. For a legacy-mapped image job the accounting key stays `image`. For `octoconv.convert.imagepdf` the accounting key is the capability id. Do not collapse those onto one sentinel. This phase adds no SQL migration.
+Routing uses the approved capability ID and version. ImagePDF keeps its native manifest with no legacy mapping. Core records PNG to PDF as `jobs.engine=image` for client quotas, usage, timeouts and list filters. The libvips autoscaler excludes ImagePDF. The reconciler uses the same protocol ownership rules as other conversions.
 
 The schema branch is the closed `manifest` definition. `capabilities` is a required array of one closed capability: `id`, `version`, optional `legacy`, `client_operation`, `inputs`, `outputs`, `parameter_schema`, and `formats`. `parameter_schema` is a JSON object with `additionalProperties` true because it is an embedded JSON Schema, not a second protocol extension point. Protocol fields beside it remain closed. Each formats item is a closed object with `from` and `to` strings.
 
@@ -340,7 +340,7 @@ The published inequality is `lease_expires_at` less than or equal to `attempt_de
 | Image `attempt_budget` | `ENGINE_TIMEOUT`, default 120s | Not a new number. Policy. |
 | Image attempts | 1 initial plus 4 extra, 5 total, from `IMAGE_MAX_RETRY=4` | Policy. |
 | Image backoff | Full jitter in the closed range from 0 to the minimum of 15s and 2s times 2 to the power n, where n is the number of failures already recorded | The `octoconv.convert.image` manifest carries that policy for protocol-owned image jobs. The core classifies retryable versus terminal. |
-| imagepdf `attempt_budget` | Unset in v1 | Phase 86 measures 30 runs of `internal/e2e/testdata/sample.png` on the reference host. Budget is the ceiling of p99 times 2, floor 10s, never above the job deadline. Release of that capability waits on the measurement. |
+| ImagePDF `attempt_budget` | Image class timeout, default 120s | Capped by the job deadline. The worker benchmark reports its own measurements. |
 | `unavailable_wait` | 15 minutes, operator-set | Not the legacy reconciler staleness threshold. Protocol jobs leave the backlog when the job deadline passes. Phase 86 proves a deadline expiry removes the job from the backlog series. |
 | Job deadline, one step | `created_at` plus `unavailable_wait` plus `attempt_budget` times `max_attempts_total` | Do not treat the existing `jobs.expires_at` column as this deadline. |
 | Control message | 256 KiB (262144 bytes), else `message_too_large` | File bytes never count. Phase 86 checks the committed fixtures fit, expecting well under 64 KiB. |
@@ -362,7 +362,7 @@ Client statuses stay `awaiting_upload`, `queued`, `active`, `done`, `failed`, an
 | Terminal failure | `failed` | last percent frozen, not forced to 100 |
 | Cancel | `canceled` | not redefined by this protocol |
 
-Unknown stays null, never zero. `octoconv.convert.imagepdf` v1 reports null. A chain must not invent a percent from the step index. That policy is Phase 87.
+Unknown progress stays null. ImagePDF reports 0 before conversion and 99 before upload. Core marks a completed job as 100. A chain must not invent a percent from the step index.
 
 Today's image class can finish `done` with a null percent. After migration, a protocol image job shows 100 only when status becomes `done`, never while `active`.
 
@@ -447,7 +447,7 @@ The in-repo tectonic command is retired. The repository is `tileforge/octoconv-w
 
 The in-repo probe command is retired. The repository is `tileforge/octoconv-worker-probe`. The capability is `octoconv.sanitize.probe` version `1`. A claim presigns one source and two outputs: primary ordinal 0 and report ordinal 1 format json. This change does not approve the manifest.
 
-The Python operation is `octoconv.convert.imagepdf` version `1`, one PNG in and one single-page PDF out (assumption A6). No such repository exists. The proposed name, to be confirmed before Phase 85, is `tileforge/octoconv-worker-imagepdf` (assumption A2). This phase does not create the repository and does not pin Pillow, img2pdf, or any other library. The capability id does not depend on the repo name.
+The Python worker accepts only `octoconv.convert.imagepdf` version 1 with one PNG source and one primary PDF output. The API advertises this pair in both image format lists and PNG inspection results when approval is active, [admission is enabled](OPERATIONS.md#imagepdf-rollout) and the image budget fits the signed file lifetime. Without approval, the request returns HTTP 422 before upload. A repeat or a new workflow admission rechecks availability.
 
 The Phase 88 chain that does not need an archiver, a CAD feature, or a DAG is JPEG to PNG on the Go capability, then PNG to PDF on the Python capability. The Go input is `internal/convert/testdata/sanitize/exif_gps.jpg`. The Python single-step input is `internal/e2e/testdata/sample.png`. `png` to `png` is not a pair, so the chain cannot start from `sample.png`. The core binary stays unchanged when the new capability is attached: a catalog row, operator approval, and a separate deployment.
 
