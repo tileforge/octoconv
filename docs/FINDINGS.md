@@ -263,6 +263,7 @@ either with the prose (PR #20 review).
 | `unsupported_package` | not a finding — `errcode.unsupported_package` (a `\usepackage` this deployment's TeX bundle cannot resolve, or refuses on purpose) |
 | `multiple_inputs` | not a finding — `errcode.invalid_request` (extra `file` parts sent to a conversion that takes one file) |
 | `too_many_parts` | not a finding — `errcode.invalid_request` (more files in one job than this service accepts; a count bound, not a byte bound) |
+| `archive_path` | `errcode.invalid_request` (invalid member path in an archive request) |
 | `unsafe_filename` | not a finding — `errcode.invalid_request` (an attachment name that cannot be a plain file in the job's directory) |
 | `reserved_filename` | not a finding — `errcode.invalid_request` (an attachment named for a file the worker or the engine writes: the `in.*`/`out.*` stems) |
 | `duplicate_filename` | not a finding — `errcode.invalid_request` (two parts sharing a name would overwrite each other) |

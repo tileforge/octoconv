@@ -714,7 +714,13 @@ rules_mode() {
 mode=$1
 shift
 case "$mode" in
-  locks) [ $# -eq 0 ] || usage; lock_check ;;
+  locks)
+    [ $# -eq 0 ] || usage
+    lock_dir=$(mktemp -d)
+    trap 'rm -rf "$lock_dir"' EXIT
+    cad_measurement_locks "$lock_dir"
+    SUBSET="$lock_dir/requirements-mesh.txt" lock_check
+    ;;
   tracer) tracer "$@" ;;
   spikes) spikes "$@" ;;
   rules) rules_mode "$@" ;;

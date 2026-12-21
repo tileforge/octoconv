@@ -2713,7 +2713,10 @@ PY
 
 if [ "${1:-}" = locks ]; then
   [ $# -eq 1 ] || usage
-  lock_line
+  lock_dir=$(mktemp -d)
+  trap 'rm -rf "$lock_dir"' EXIT
+  cad_measurement_locks "$lock_dir"
+  DXF_LOCK="$lock_dir/requirements-dxf.txt" MESH_LOCK="$lock_dir/requirements-mesh.txt" lock_line
   exit
 fi
 
