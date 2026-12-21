@@ -11,7 +11,7 @@ import (
 // ImagePDF is a protocol-only capability. It shares image limits but must
 // never be routed to libvips or advertised without an active approval.
 func (s *Server) imagePDF(ctx context.Context) (workerproto.Match, bool, error) {
-	if s.catalog == nil {
+	if !s.imagePDFAdmission || s.catalog == nil || !workerproto.ImageBudgetFits(s.engineTimeouts[convert.EngineImage]) {
 		return workerproto.Match{}, false, nil
 	}
 	m, found, err := s.catalog.Lookup(ctx, convert.OperationConvert, "png", "pdf")

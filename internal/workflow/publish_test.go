@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tileforge/octoconv/internal/db"
+	"github.com/tileforge/octoconv/internal/workerproto"
 )
 
 func TestPublishStoresGrants(t *testing.T) {
@@ -190,12 +191,28 @@ func TestPublishAndAdmitImagePDF(t *testing.T) {
 	steps[1].CapabilityID = pdf.id
 	steps[1].TargetFormat = "pdf"
 	store := NewStore(pool)
-	if _, err := store.Publish(ctx, PublishInput{Name: name, Version: 1, ClientIDs: []uuid.UUID{client}, Steps: steps, Budgets: imageBudget()}); err != nil {
+	if _, err := store.Publish(ctx, PublishInput{AllowImagePDF: true, Name: name, Version: 1, ClientIDs: []uuid.UUID{client}, Steps: steps, Budgets: imageBudget()}); err != nil {
 		t.Fatal(err)
 	}
-	in := AdmitInput{ClientID: client, Name: name, Version: 1, SourceFormat: "jpg", Deadline: time.Now().Add(10 * time.Minute), Budgets: imageBudget()}
+	in := AdmitInput{AllowImagePDF: true, ClientID: client, Name: name, Version: 1, SourceFormat: "jpg", Deadline: time.Now().Add(10 * time.Minute), Budgets: imageBudget()}
 	if _, err := store.Admit(ctx, in); err != nil {
 		t.Fatal(err)
+	}
+	paused := in
+	paused.AllowImagePDF = false
+	if _, err := store.FirstEngine(ctx, paused); !errors.Is(err, ErrRejected) {
+		t.Fatalf("rollout pause allowed upload: %v", err)
+	}
+	if _, err := store.Admit(ctx, paused); !errors.Is(err, ErrRejected) {
+		t.Fatalf("rollout pause allowed admission: %v", err)
+	}
+	if _, err := store.Publish(ctx, PublishInput{Name: uniqueName(), Version: 1, ClientIDs: []uuid.UUID{client}, Steps: steps, Budgets: imageBudget()}); !errors.Is(err, ErrRejected) {
+		t.Fatalf("published while paused: %v", err)
+	}
+	tooLong := in
+	tooLong.Budgets = map[string]time.Duration{"image": time.Duration(workerproto.FileLinkMaxTTLSeconds+1) * time.Second}
+	if _, err := store.FirstEngine(ctx, tooLong); !errors.Is(err, ErrRejected) {
+		t.Fatalf("overlong budget allowed upload: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE worker_identities SET dispatch_enabled=false WHERE worker_id=$1`, pdf.workerID); err != nil {
 		t.Fatal(err)
@@ -205,11 +222,32 @@ func TestPublishAndAdmitImagePDF(t *testing.T) {
 	}
 }
 
+func TestImageWorkflowFileLinkBudget(t *testing.T) {
+	pool := testPool(t)
+	cap := insertCapability(t, pool, capabilitySpec{})
+	client := insertClient(t, pool)
+	max := time.Duration(workerproto.FileLinkMaxTTLSeconds) * time.Second
+	for _, tc := range []struct {
+		name   string
+		budget time.Duration
+		ok     bool
+	}{
+		{"zero", 0, false}, {"at cap", max, true}, {"over cap", max + time.Nanosecond, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := NewStore(pool).Publish(t.Context(), PublishInput{Name: uniqueName(), Version: 1, ClientIDs: []uuid.UUID{client}, Steps: twoSteps(cap.id), Budgets: map[string]time.Duration{"image": tc.budget}})
+			if tc.ok && err != nil || !tc.ok && !errors.Is(err, ErrRejected) {
+				t.Fatalf("publish: %v", err)
+			}
+		})
+	}
+}
+
 func TestPublishRejectsInvalidImagePDF(t *testing.T) {
 	pool := testPool(t)
 	cap := insertCapability(t, pool, capabilitySpec{id: imagepdfCapability})
 	name := uniqueName()
-	_, err := NewStore(pool).Publish(context.Background(), PublishInput{
+	_, err := NewStore(pool).Publish(context.Background(), PublishInput{AllowImagePDF: true,
 		Name: name, Version: 1, ClientIDs: []uuid.UUID{insertClient(t, pool)}, Steps: twoSteps(cap.id), Budgets: imageBudget(),
 	})
 	if !errors.Is(err, ErrRejected) {

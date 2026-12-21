@@ -2427,6 +2427,11 @@ const (
 	FileLinkMaxTTLSeconds = int(convert.CADDefaultEngineTimeout / time.Second)
 )
 
+// ImageBudgetFits keeps a new image attempt within its signed file links.
+func ImageBudgetFits(budget time.Duration) bool {
+	return budget > 0 && budget <= time.Duration(FileLinkMaxTTLSeconds)*time.Second
+}
+
 func fileLinkIntervalSQL() string {
 	return fmt.Sprintf("now() + make_interval(secs => %d)", FileLinkMaxTTLSeconds)
 }

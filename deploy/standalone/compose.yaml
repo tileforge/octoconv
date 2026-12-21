@@ -168,6 +168,8 @@ services:
     environment:
       <<: *core-env
       API_ADDR: ":8090"
+      # Core serves both API and worker pulls. The role also needs an active approval.
+      IMAGEPDF_ADMISSION_ENABLED: "${IMAGEPDF_ADMISSION_ENABLED:-true}"
       REDIS_ADDR: redis:6379
     ports:
       - "127.0.0.1:${API_PORT:-8090}:8090"

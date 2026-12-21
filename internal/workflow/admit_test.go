@@ -117,7 +117,7 @@ func TestAdmitRejectsInvalidImagePDF(t *testing.T) {
 		t.Fatalf("insert grant: %v", err)
 	}
 	beforeJobs, beforeSnaps := ownedCounts(t, pool, clientID, name)
-	_, err := store.Admit(context.Background(), AdmitInput{
+	_, err := store.Admit(context.Background(), AdmitInput{AllowImagePDF: true,
 		ClientID: clientID, Name: name, Version: 1, SourceFormat: "jpg",
 		Deadline: time.Now().Add(10 * time.Minute), Budgets: imageBudget(),
 	})

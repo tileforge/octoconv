@@ -44,11 +44,12 @@ type Step struct {
 
 // PublishInput is an operator publish of one definition version.
 type PublishInput struct {
-	Name      string
-	Version   int
-	ClientIDs []uuid.UUID
-	Steps     []Step
-	Budgets   map[string]time.Duration
+	AllowImagePDF bool
+	Name          string
+	Version       int
+	ClientIDs     []uuid.UUID
+	Steps         []Step
+	Budgets       map[string]time.Duration
 }
 
 // Definition is one stored name@version and the clients who may admit it.
@@ -129,7 +130,7 @@ func (s *Store) Publish(ctx context.Context, in PublishInput) (Definition, error
 		if n != len(in.ClientIDs) {
 			return ErrRejected
 		}
-		resolved, err := resolveChain(ctx, tx, in.Steps, in.Budgets)
+		resolved, err := resolveChain(ctx, tx, in.Steps, in.Budgets, in.AllowImagePDF)
 		if err != nil {
 			return err
 		}
@@ -227,12 +228,15 @@ func (s *Store) Snapshot(ctx context.Context, jobID uuid.UUID, name string, vers
 	})
 }
 
-func resolveChain(ctx context.Context, q rowQuery, steps []Step, budgets map[string]time.Duration) ([]storedStep, error) {
+func resolveChain(ctx context.Context, q rowQuery, steps []Step, budgets map[string]time.Duration, allowImagePDF bool) ([]storedStep, error) {
 	if len(steps) < 2 || len(steps) > 8 {
 		return nil, ErrRejected
 	}
 	out := make([]storedStep, 0, len(steps))
 	for i, step := range steps {
+		if step.CapabilityID == imagepdfCapability && !allowImagePDF {
+			return nil, ErrRejected
+		}
 		resolved, err := resolveStep(ctx, q, step, budgets)
 		if err != nil {
 			return nil, err
@@ -277,7 +281,7 @@ func resolveStep(ctx context.Context, q rowQuery, step Step, budgets map[string]
 	if engine == nil || *engine == "" {
 		return storedStep{}, ErrRejected
 	}
-	if _, ok := budgets[*engine]; !ok {
+	if budget, ok := budgets[*engine]; !ok || (*engine == convert.EngineImage && !workerproto.ImageBudgetFits(budget)) {
 		return storedStep{}, ErrRejected
 	}
 	input, output, err := loadSingleFilePorts(ctx, q, step.CapabilityID, step.CapabilityVersion)

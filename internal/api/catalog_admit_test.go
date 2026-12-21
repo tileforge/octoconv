@@ -534,20 +534,40 @@ func TestCatalogMissRefusesCAD(t *testing.T) {
 
 func TestImagePDFAdmissionAndDiscovery(t *testing.T) {
 	for _, tc := range []struct {
-		name, id      string
-		version       int
-		enabled, want bool
+		name, id             string
+		version              int
+		enabled, admit, want bool
 	}{
-		{"approved", "octoconv.convert.imagepdf", 1, true, true},
-		{"disabled", "octoconv.convert.imagepdf", 1, false, false},
-		{"other capability", "octoconv.convert.other", 1, true, false},
-		{"other version", "octoconv.convert.imagepdf", 2, true, false},
+		{"approved", "octoconv.convert.imagepdf", 1, true, true, true},
+		{"rollout paused", "octoconv.convert.imagepdf", 1, true, false, false},
+		{"disabled", "octoconv.convert.imagepdf", 1, false, true, false},
+		{"over link cap", "octoconv.convert.imagepdf", 1, true, true, false},
+		{"other capability", "octoconv.convert.other", 1, true, true, false},
+		{"other version", "octoconv.convert.imagepdf", 2, true, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo, store, q := &fakeRepo{}, &fakeStorage{}, &fakeQueue{}
 			srv, _ := newTestServer(repo, store, q)
 			catalog := &fakeCatalog{found: tc.enabled, match: workerproto.Match{CapabilityID: tc.id, CapabilityVersion: tc.version, ClientOperation: "convert", ParameterSchema: []byte(`{}`)}}
 			srv.SetCapabilityCatalog(catalog)
+			srv.imagePDFAdmission = tc.admit
+			if tc.name == "over link cap" {
+				srv.engineTimeouts[convert.EngineImage] = time.Duration(workerproto.FileLinkMaxTTLSeconds+1) * time.Second
+			}
+			status, raw := doInspect(t, srv, "in.png", pngBytesFixture())
+			var report inspectResponse
+			if status != http.StatusOK || json.Unmarshal(raw, &report) != nil {
+				t.Fatalf("inspect status %d", status)
+			}
+			var offered bool
+			for _, o := range report.Operations {
+				if o.Operation == "convert" && o.Target == "pdf" && o.Engine == convert.EngineImage {
+					offered = true
+				}
+			}
+			if offered != tc.want {
+				t.Errorf("inspect offered PNG to PDF: %v", offered)
+			}
 			formats := httptest.NewRecorder()
 			srv.Routes().ServeHTTP(formats, authed(httptest.NewRequest(http.MethodGet, "/v1/formats", nil)))
 			if formats.Code != 200 {

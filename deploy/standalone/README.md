@@ -90,7 +90,13 @@ filesystems private to each Document container. The startup check must
 successfully render a sample and verify denied access outside the job.
 The optional web UI and webhook delivery run separately.
 
-ImagePDF requires the approved `octoconv.convert.imagepdf` manifest. Core
+ImagePDF requires the approved `octoconv.convert.imagepdf` manifest.
+Standalone runs admission and scheduling in the same Core container, so
+`IMAGEPDF_ADMISSION_ENABLED` defaults to `true` here. Set it to `false`
+before a rollback to stop new work while keeping the worker profile
+enabled for existing jobs. See [ImagePDF rollout](../../docs/OPERATIONS.md#imagepdf-rollout).
+
+Core
 lists PNG to PDF under `operations.convert.image` while the role is enabled.
 Submit one PNG with `operation=convert` and `target=pdf`. The client quota
 and attempt timeout use the image class. Assignments are exclusive to

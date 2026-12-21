@@ -64,6 +64,14 @@ func TestWorkflowCreate(t *testing.T) {
 		t.Fatalf("publish status %d body %s", published.Code, published.Body.String())
 	}
 
+	saved := srv.engineTimeouts["image"]
+	srv.engineTimeouts["image"] = 24 * time.Hour
+	refused := postWorkflow(t, srv, "photo.jpeg", pngBytesFixture(), map[string]string{
+		"workflow": name + "@1", "deadline": time.Now().Add(72 * time.Hour).Format(time.RFC3339),
+	})
+	assertClientError(t, refused, http.StatusUnprocessableEntity, errcode.InvalidRequest)
+	assertNoUploadOrEnqueue(t, repo, store, q)
+	srv.engineTimeouts["image"] = saved
 	deadline := time.Now().Add(10 * time.Minute).Format(time.RFC3339)
 	rec := postWorkflow(t, srv, "photo.jpeg", pngBytesFixture(), map[string]string{
 		"workflow": name + "@1",
@@ -173,7 +181,7 @@ func TestWorkflowCreate(t *testing.T) {
 	if got := countQuery(t, pool, `SELECT count(*) FROM workflow_snapshots WHERE job_id IN (SELECT id FROM jobs WHERE client_id = $1)`, clientID); got != snaps {
 		t.Fatalf("snapshots %d, want %d", got, snaps)
 	}
-	if store.uploadCalls != 2 || q.enqueueCalls != 0 || repo.created != nil {
+	if store.uploadCalls != 1 || q.enqueueCalls != 0 || repo.created != nil {
 		t.Fatalf("unknown workflow upload %d enqueue %d", store.uploadCalls, q.enqueueCalls)
 	}
 }

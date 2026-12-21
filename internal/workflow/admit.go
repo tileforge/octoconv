@@ -26,6 +26,7 @@ type AdmitFile struct {
 // AdmitInput is one client request to run a published chain.
 // A nil File leaves jobs.step_id null. A File requires JobID and stores that upload.
 type AdmitInput struct {
+	AllowImagePDF   bool
 	ClientID        uuid.UUID
 	Name            string
 	Version         int
@@ -223,7 +224,7 @@ func readResolvedChain(ctx context.Context, tx pgx.Tx, in AdmitInput) ([]storedS
 			Parameters:        step.Parameters,
 		})
 	}
-	resolved, err := resolveChain(ctx, tx, steps, in.Budgets)
+	resolved, err := resolveChain(ctx, tx, steps, in.Budgets, in.AllowImagePDF)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -256,7 +256,8 @@ type Server struct {
 	// caller that leaves Config.EngineTimeouts nil gets the seven-engine
 	// default map (see NewServer), never an empty map that would silently
 	// report every engine's ceiling as 0.
-	engineTimeouts map[string]time.Duration
+	engineTimeouts    map[string]time.Duration
+	imagePDFAdmission bool
 }
 
 // inspectRateLimit is the chi middleware constructor Plan 58-07's POST
@@ -448,6 +449,9 @@ type Config struct {
 	// zero-second ceiling (engineTimeoutSeconds' own documented behavior
 	// for a non-positive duration), it is not backfilled from the default.
 	EngineTimeouts map[string]time.Duration
+
+	// ImagePDFAdmission gates new work independently of worker pulls during rolling upgrades.
+	ImagePDFAdmission bool
 }
 
 // NewServer builds an API server. resolver authenticates every /v1 request
@@ -718,5 +722,6 @@ func NewServer(repo Repo, storage Storage, queue Enqueuer, presets PresetRepo, p
 		intakeMinRate:                intakeMinBytesPerSecond,
 		inspectRateRPM:               cfg.InspectRateLimitRPM,
 		engineTimeouts:               cfg.EngineTimeouts,
+		imagePDFAdmission:            cfg.ImagePDFAdmission,
 	}
 }

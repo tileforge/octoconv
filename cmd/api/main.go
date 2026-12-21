@@ -158,6 +158,7 @@ func main() {
 	// relaxed" warning and its jobsRepo wiring stay below (QUOT-04/D-13),
 	// once jobsRepo exists; the value is captured here so it is validated
 	// alongside the other two.
+	imagePDFAdmission, imagePDFRecognized := envcfg.Bool("IMAGEPDF_ADMISSION_ENABLED", false)
 	quotaDisabled, quotaRecognized := envcfg.Bool("QUOTA_ENFORCEMENT_DISABLED", false)
 	allowPrivateIPs, allowPrivateIPsRecognized := envcfg.Bool("WEBHOOK_ALLOW_PRIVATE_IPS", false)
 	allowInsecureHTTP, allowInsecureHTTPRecognized := envcfg.Bool("WEBHOOK_ALLOW_INSECURE_HTTP", false)
@@ -167,6 +168,7 @@ func main() {
 		value      bool
 	}{
 		{"QUOTA_ENFORCEMENT_DISABLED", quotaRecognized, quotaDisabled},
+		{"IMAGEPDF_ADMISSION_ENABLED", imagePDFRecognized, imagePDFAdmission},
 		{"WEBHOOK_ALLOW_PRIVATE_IPS", allowPrivateIPsRecognized, allowPrivateIPs},
 		{"WEBHOOK_ALLOW_INSECURE_HTTP", allowInsecureHTTPRecognized, allowInsecureHTTP},
 	} {
@@ -279,7 +281,8 @@ func main() {
 		// so POST /v1/inspect can report each engine's upper bound. Built by
 		// a named function rather than inline so a test can walk it -- see
 		// engineTimeoutsFromEnv.
-		EngineTimeouts: engineTimeoutsFromEnv(),
+		EngineTimeouts:    engineTimeoutsFromEnv(),
+		ImagePDFAdmission: imagePDFAdmission,
 	})
 
 	// D-03/D-04 (Plan 03): activate the speed layer -- srv's CancelPublisher

@@ -447,7 +447,7 @@ The in-repo tectonic command is retired. The repository is `tileforge/octoconv-w
 
 The in-repo probe command is retired. The repository is `tileforge/octoconv-worker-probe`. The capability is `octoconv.sanitize.probe` version `1`. A claim presigns one source and two outputs: primary ordinal 0 and report ordinal 1 format json. This change does not approve the manifest.
 
-The Python worker accepts only `octoconv.convert.imagepdf` version 1 with one PNG source and one primary PDF output. The API advertises this pair in both image format lists only while its approval is active. Without approval, the request returns HTTP 422 before upload. A repeat or a new workflow admission rechecks availability.
+The Python worker accepts only `octoconv.convert.imagepdf` version 1 with one PNG source and one primary PDF output. The API advertises this pair in both image format lists and PNG inspection results when approval is active, [admission is enabled](OPERATIONS.md#imagepdf-rollout) and the image budget fits the signed file lifetime. Without approval, the request returns HTTP 422 before upload. A repeat or a new workflow admission rechecks availability.
 
 The Phase 88 chain that does not need an archiver, a CAD feature, or a DAG is JPEG to PNG on the Go capability, then PNG to PDF on the Python capability. The Go input is `internal/convert/testdata/sanitize/exif_gps.jpg`. The Python single-step input is `internal/e2e/testdata/sample.png`. `png` to `png` is not a pair, so the chain cannot start from `sample.png`. The core binary stays unchanged when the new capability is attached: a catalog row, operator approval, and a separate deployment.
 
