@@ -26,6 +26,7 @@
 
 ## Operate and maintain
 
+- [Build, verify and publish container images](CONTAINER-IMAGES.md).
 - [Operations](OPERATIONS.md): architecture, quotas, recovery and configuration.
 - [Worker handover](WORKER-HANDOVER.md): protocol version 2, certificates, and the image worker.
 - [Sandbox paths](SANDBOX-PATHS.md): measured filesystem access for each engine.
