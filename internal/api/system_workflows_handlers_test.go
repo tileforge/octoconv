@@ -17,6 +17,42 @@ import (
 	"github.com/tileforge/octoconv/internal/workflow"
 )
 
+func TestWorkflowPublishBodyLimit(t *testing.T) {
+	pool := workerAdminPool(t)
+	srv, client := newWorkflowOperator(pool, &fakeRepo{}, &fakeStorage{}, &fakeQueue{})
+	capability := insertAPICapability(t, pool)
+	insertAPIClient(t, pool, client)
+	for _, tc := range []struct {
+		name       string
+		size, want int
+	}{
+		{"at limit", smallBodyMaxBytes, http.StatusCreated},
+		{"one byte over", smallBodyMaxBytes + 1, http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			name := "wf-" + strings.ReplaceAll(uuid.NewString(), "-", "")
+			raw, err := json.Marshal(map[string]any{"name": name, "version": 1, "client_ids": []uuid.UUID{client}, "steps": apiSteps(capability)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw = append(raw, bytes.Repeat([]byte(" "), tc.size-len(raw))...)
+			req := authed(httptest.NewRequest(http.MethodPost, "/v1/system/workflows", bytes.NewReader(raw)))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			srv.Routes().ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Fatalf("status %d, want %d", rec.Code, tc.want)
+			}
+			if tc.want == http.StatusBadRequest {
+				assertClientError(t, rec, http.StatusBadRequest, errcode.InvalidRequest)
+				if n := countQuery(t, pool, `SELECT count(*) FROM workflow_definitions WHERE name=$1`, name); n != 0 {
+					t.Fatal("over-limit definition stored")
+				}
+			}
+		})
+	}
+}
+
 func TestSystemWorkflows(t *testing.T) {
 	pool := workerAdminPool(t)
 	srv, clientID := newWorkflowOperator(pool, &fakeRepo{}, &fakeStorage{}, &fakeQueue{})

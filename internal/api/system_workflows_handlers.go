@@ -33,6 +33,7 @@ func (s *Server) handleSystemWorkflowPublish(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusInternalServerError, errcode.InternalError, "failed to publish workflow")
 		return
 	}
+	r.Body = smallBodyReader(w, r.Body, smallBodyMaxBytes)
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	var body struct {

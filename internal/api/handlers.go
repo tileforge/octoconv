@@ -1354,17 +1354,17 @@ const archiveSourceFormat = "files"
 func (s *Server) createArchiveJob(w http.ResponseWriter, r *http.Request, correlationID string) {
 	ctx := r.Context()
 	client, _ := auth.ClientFromContext(ctx)
-	presetName := r.FormValue(formFieldPreset)
-	rawOpts := r.FormValue(formFieldOpts)
+	presetName := r.Form.Get(formFieldPreset)
+	rawOpts := r.Form.Get(formFieldOpts)
 	if presetName != "" || (rawOpts != "" && rawOpts != "{}") {
 		writeError(w, http.StatusUnprocessableEntity, errcode.InvalidRequest, "archive jobs do not accept preset or opts")
 		return
 	}
-	if r.FormValue(formFieldSource) != "" {
+	if r.Form.Get(formFieldSource) != "" {
 		writeError(w, http.StatusUnprocessableEntity, errcode.InvalidRequest, "archive jobs do not accept source")
 		return
 	}
-	target := convert.NormalizeFormat(r.FormValue(formFieldTarget))
+	target := convert.NormalizeFormat(r.Form.Get(formFieldTarget))
 	if target != "zip" {
 		writeError(
 			w,
@@ -1480,14 +1480,14 @@ func (s *Server) createArchiveJob(w http.ResponseWriter, r *http.Request, correl
 		admitted += size
 	}
 
-	callbackURL := r.FormValue(formFieldCallbackURL)
+	callbackURL := r.Form.Get(formFieldCallbackURL)
 	if callbackURL != "" {
 		if err := validateCallbackURL(callbackURL); err != nil {
 			writeError(w, http.StatusBadRequest, errcode.InvalidRequest, "invalid callback_url")
 			return
 		}
 	}
-	progressWebhook := r.FormValue(formFieldProgressWebhook) == "true"
+	progressWebhook := r.Form.Get(formFieldProgressWebhook) == "true"
 	if progressWebhook && callbackURL == "" {
 		progressWebhook = false
 	}
@@ -1684,8 +1684,8 @@ func normalizePairOpts(engine, operation, source, target, rawOpts string) (map[s
 func (s *Server) createExtractionJob(w http.ResponseWriter, r *http.Request, operation, correlationID string) {
 	ctx := r.Context()
 	client, _ := auth.ClientFromContext(ctx)
-	source := convert.NormalizeFormat(r.FormValue(formFieldSource))
-	target := convert.NormalizeFormat(r.FormValue(formFieldTarget))
+	source := convert.NormalizeFormat(r.Form.Get(formFieldSource))
+	target := convert.NormalizeFormat(r.Form.Get(formFieldTarget))
 	pairEngine, pairMatch, ok, lookupErr := s.resolveJobPair(ctx, operation, source, target)
 	if lookupErr != nil {
 		writeError(w, http.StatusInternalServerError, errcode.InternalError, "failed to create job")
@@ -1734,14 +1734,14 @@ func (s *Server) createExtractionJob(w http.ResponseWriter, r *http.Request, ope
 		writeError(w, http.StatusUnprocessableEntity, errcode.InvalidRequest, "exactly one file")
 		return
 	}
-	callbackURL := r.FormValue(formFieldCallbackURL)
+	callbackURL := r.Form.Get(formFieldCallbackURL)
 	if callbackURL != "" {
 		if err := validateCallbackURL(callbackURL); err != nil {
 			writeError(w, http.StatusBadRequest, errcode.InvalidRequest, "invalid callback_url")
 			return
 		}
 	}
-	progressWebhook := r.FormValue(formFieldProgressWebhook) == "true"
+	progressWebhook := r.Form.Get(formFieldProgressWebhook) == "true"
 	if progressWebhook && callbackURL == "" {
 		progressWebhook = false
 	}
@@ -1783,11 +1783,11 @@ func (s *Server) createExtractionJob(w http.ResponseWriter, r *http.Request, ope
 		writeError(w, http.StatusBadRequest, errcode.InvalidRequest, "invalid multipart form")
 		return
 	}
-	if r.FormValue(formFieldPreset) != "" {
+	if r.Form.Get(formFieldPreset) != "" {
 		writeError(w, http.StatusUnprocessableEntity, errcode.InvalidRequest, "extraction jobs do not accept preset")
 		return
 	}
-	normalizedOpts, optsRefusal := normalizePairOpts(pairEngine, operation, source, target, r.FormValue(formFieldOpts))
+	normalizedOpts, optsRefusal := normalizePairOpts(pairEngine, operation, source, target, r.Form.Get(formFieldOpts))
 	if optsRefusal != nil {
 		writeError(w, optsRefusal.status, optsRefusal.code, optsRefusal.msg)
 		return
