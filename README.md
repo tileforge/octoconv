@@ -127,13 +127,42 @@ separate private repository. The API and workers run independently of it.
 
 ## Development
 
+From the repository root with [mise](https://mise.jdx.dev/), run
+
+```sh
+mise install
+mise run build
+mise run lint
+mise run test
+```
+
+`build` writes the Go commands to `bin/`. `lint` runs `go vet`. `test`
+runs the installer and image checks, then tests Go packages serially with
+a temporary PostgreSQL 18 container and a fresh database per package.
+This requires Docker and the Compose plugin. The task ignores any application
+`DATABASE_URL` and skips live end-to-end requests. Allow up to 25 minutes per
+Go package.
+
+The [Standalone commands](deploy/standalone/README.md) also work through
+mise from a dedicated checkout. They use the same Docker volumes and
+`deploy/standalone/.env`. The installer remains independent of mise.
+
+| Command | Action |
+|---|---|
+| `mise run up` | Start Standalone. On a first install, use `mise run up -- --profiles ui,image` to select profiles. |
+| `mise run status` | List containers and worker sessions |
+| `mise run update` | Fast-forward the dedicated `main` checkout and update the installation |
+
+For direct Go checks use Go 1.27.3 or later. Some tests reset protocol
+tables. Use the same isolated PostgreSQL runner for the full suite.
+
 ```bash
 go build ./...
 go vet ./...
-go test ./... -timeout 25m
+bash scripts/mise-test.sh
 ```
 
-Tests that need external services are opt-in. See [scripts/ci-local.sh](scripts/ci-local.sh)
+Live end-to-end tests are opt-in. See [scripts/ci-local.sh](scripts/ci-local.sh)
 for the broader checks and [AGENTS.md](AGENTS.md) for review rules. Keep API changes
 backward-compatible and include the relevant validation in your pull request.
 
