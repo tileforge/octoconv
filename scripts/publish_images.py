@@ -44,16 +44,15 @@ def authorize():
     return sorted(set(CORE) | set(TOOLS))
 
 
-def manifest(ref, *, allow_missing=False, remote=False):
-    # Buildx bypasses the local manifest list created by docker manifest create.
-    command = (["docker", "buildx", "imagetools", "inspect", "--raw", ref] if remote
-               else ["docker", "manifest", "inspect", ref])
+def manifest(ref, *, allow_missing=False):
+    command = ["docker", "buildx", "imagetools", "inspect", "--raw", ref]
     result = subprocess.run(command, text=True, capture_output=True)
     if result.returncode == 0:
         return json.loads(result.stdout)
     # A connection or authentication failure gives no evidence that a tag is free.
-    if allow_missing and (re.search(r"no such manifest:|manifest unknown", result.stderr, re.IGNORECASE)
-                          or result.stderr.strip().endswith(f"{ref}: not found")):
+    error = result.stderr.strip()
+    if allow_missing and (error.endswith(f"no such manifest: {ref}")
+                          or error.endswith(f"{ref}: not found")):
         return None
     raise RuntimeError(f"cannot inspect {ref}: {result.stderr}")
 
@@ -74,16 +73,17 @@ def promote(repo, version, refs, ids):
     target = f"{repo}:{version}"
     existing = manifest(target, allow_missing=True)
     if existing is None:
-        run("docker", "manifest", "create", target, *refs)
-        verify_index(manifest(target), repo, ids)
+        create = ["docker", "buildx", "imagetools", "create"]
+        proposed = json.loads(output(*create, "--dry-run", *refs))
+        verify_index(proposed, repo, ids)
         # Recheck after assembly. Concurrent publishers outside this repository
         # must also be excluded by package permissions (see the release guide).
-        existing = manifest(target, allow_missing=True, remote=True)
+        existing = manifest(target, allow_missing=True)
         if existing is None:
-            run("docker", "manifest", "push", "--purge", target)
-            existing = manifest(target, remote=True)
-    # Re-running only failed jobs can safely encounter a matching release.
-    verify_index(existing, repo, ids)
+            run(*create, "--tag", target, *refs)
+    if existing is not None:
+        # A retry may find a previously published matching version.
+        verify_index(existing, repo, ids)
     details = output("docker", "buildx", "imagetools", "inspect", target)
     digest = re.search(r"^Digest:\s+(sha256:[0-9a-f]{64})\s*$", details, re.MULTILINE)
     if not digest:

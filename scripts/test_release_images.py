@@ -132,6 +132,35 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 publish.manifest("example")
 
+    def test_only_verified_archives_are_staged(self):
+        repo = "ghcr.io/tileforge/octoconv/core"
+        sha = "a" * 40
+        ids = ["sha256:" + digit * 64 for digit in "12"]
+        digests = ["sha256:" + digit * 64 for digit in "34"]
+        with patch.object(publish, "source_run", return_value=("v2.12", sha)), \
+                patch.dict(os.environ, GITHUB_RUN_ID="11", GITHUB_RUN_ATTEMPT="2"), \
+                patch.object(publish, "run") as docker, \
+                patch.object(publish, "inspect_image", side_effect=[ids[0], ValueError("wrong arch"), *ids]), \
+                patch.object(publish, "output", side_effect=[f"tag: digest: {d} size: 123" for d in digests]) as push, \
+                patch.object(publish, "promote") as promote:
+            with self.assertRaises(ValueError):
+                publish.publish("core", Path("/verified"))
+            push.assert_not_called()
+            self.assertTrue(all(c.args[:3] == ("docker", "image", "load") for c in docker.call_args_list))
+            publish.publish("core", Path("/verified"))
+            self.assertEqual([c.args for c in push.call_args_list],
+                             [("docker", "push", f"{repo}:build-11-2-{a}") for a in images.ARCHES])
+            promote.assert_called_once_with(repo, "v2.12", [f"{repo}@{d}" for d in digests],
+                                            dict(zip(images.ARCHES, ids)))
+
+    def test_only_the_requested_tag_can_be_missing(self):
+        missing = subprocess.CompletedProcess([], 1, "", "ERROR: ghcr.io/org/app:v1.2: not found")
+        with patch.object(subprocess, "run", return_value=missing) as check:
+            self.assertIsNone(publish.manifest("ghcr.io/org/app:v1.2", allow_missing=True))
+            self.assertIn("--raw", check.call_args.args[0])
+            with self.assertRaises(RuntimeError):
+                publish.manifest("ghcr.io/org/app:v1.3", allow_missing=True)
+
     def test_index_integrity_and_retries(self):
         repo = "ghcr.io/tileforge/octoconv/core"
         ids = {"amd64": "sha256:" + "1" * 64, "arm64": "sha256:" + "2" * 64}
@@ -145,28 +174,28 @@ class ReleaseTests(unittest.TestCase):
         target = repo + ":v2.12.0"
         payloads[repo + "@" + digest] = index
 
-        created = False
         concurrent = None
 
-        def inspect(ref, *, remote=False, **_):
-            if ref == target and created:
-                return concurrent if remote else index
+        def inspect(ref, **_):
             return payloads.get(ref)
 
+        def prepare(*cmd):
+            if "--dry-run" in cmd:
+                if concurrent is not None:
+                    payloads[target] = concurrent
+                return json.dumps(index)
+            return "Digest: " + digest
+
         def create(*cmd):
-            nonlocal created
-            if cmd[2] == "create":
-                created = True
-            if cmd[2] == "push":
-                payloads[target] = index
-                created = False
+            self.assertEqual(cmd[:6], ("docker", "buildx", "imagetools", "create", "--tag", target))
+            payloads[target] = index
 
         with patch.object(publish, "run", side_effect=create) as commands, \
                 patch.object(publish, "manifest", side_effect=inspect), \
-                patch.object(publish, "output", return_value="Digest: " + digest):
+                patch.object(publish, "output", side_effect=prepare):
             refs = list(payloads)[:2]
             self.assertEqual(publish.promote(repo, "v2.12.0", refs, ids), target + "@" + digest)
-            self.assertEqual(commands.call_count, 2)
+            commands.assert_called_once_with("docker", "buildx", "imagetools", "create", "--tag", target, *refs)
             commands.reset_mock()
             publish.promote(repo, "v2.12.0", refs, ids)
             commands.assert_not_called()
@@ -178,12 +207,12 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 publish.promote(repo, "v2.12.0", refs, {**ids, "arm64": "different"})
             commands.assert_not_called()
-            # Another writer claims the tag while the local index is built.
+            # Another writer claims the tag during the dry run.
             del payloads[target]
             concurrent = {"manifests": []}
             with self.assertRaises(ValueError):
                 publish.promote(repo, "v2.12.0", refs, ids)
-            commands.assert_called_once_with("docker", "manifest", "create", target, *refs)
+            commands.assert_not_called()
 
 
 if __name__ == "__main__":
