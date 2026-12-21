@@ -56,11 +56,77 @@ files, downloads the result over verified TLS, checks both members and revokes
 the test key. It requires Bash, curl and Python 3. The client and job stay in
 the local history.
 
+## Web workspace
+
+The `ui` profile serves [OctoConv UI v0.4.0](https://github.com/tileforge/octoconv-ui/releases/tag/v0.4.0)
+at [http://127.0.0.1:8080](http://127.0.0.1:8080). The default installation
+skips the UI and needs no access to its private image.
+
+Use `docker login ghcr.io` with an account that can read the UI package
+or select a local image as described below.
+In `deploy/standalone/.env`, add `ui` to the existing `COMPOSE_PROFILES`
+list. For the workspace and the default ZIP worker use
+
+```dotenv
+COMPOSE_PROFILES=ui
+```
+
+Enable a worker for each conversion you plan to run. For example, use
+`COMPOSE_PROFILES=ui,image` for PNG to JPEG conversion.
+To start image, CAD and audio workers together use
+`COMPOSE_PROFILES=ui,image,cad,audio`. From `deploy/standalone` run
+
+```sh
+docker compose up -d
+docker compose ps ui
+```
+
+Open **Настройки**, enter the [client API key](#client-access) and select
+**Применить настройки**. Keep the key out of Compose and `.env`.
+The browser calls `/v1` on the UI origin. Its proxy forwards requests
+to `http://core:8090` even when the host API port changes. The UI has
+no worker credentials, database access or signing volumes.
+
+For the **Воркеры** tab, follow [Web access for operators](#web-access-for-operators).
+Use a dedicated operator client. Ordinary keys retain the task and format views.
+
+This profile is for a local workspace. Core counts `/v1` requests from one
+UI proxy together before authentication (60 requests per minute by default).
+A busy tab can cause HTTP 429 in other tabs or clients using that proxy.
+Wait for the interval in `Retry-After` before retrying. Core ignores
+forwarded IP headers and keeps separate per-client quotas after authentication.
+
+Downloads and CAD previews use signed HTTPS links directly to storage.
+The browser must resolve the storage hostname and trust this installation's
+public CA. Export it on the Core host with
+`docker compose exec -T core cat /identity/ca.crt > "$HOME/octoconv-ca.crt"`.
+Use a dedicated browser profile with that CA for this installation.
+Keep the private authority key on the Core host.
+
+| Optional setting in `.env` | Purpose |
+|---|---|
+| `UI_PORT=18080` | Change the loopback port from 8080 to 18080 |
+| `OCTOCONV_UI_IMAGE=octoconv-ui:local` | Use a prebuilt local image instead of the pinned GHCR release |
+
+To use a local checkout of the private UI, build it first with
+`docker build -t octoconv-ui:local /path/to/octoconv-ui` and set the
+image override above. Only use a trusted image as it handles API keys.
+The remote worker overlay keeps the UI on loopback.
+
+On a disposable installation run `bash smoke.sh --ui` to check the page,
+the proxy's health endpoint, rejection of requests without a client key
+and a ZIP job through the proxy. This uses the same temporary client and
+cleanup as the [API check](#client-access).
+
+To disable the UI, run `docker compose stop ui` before removing `ui`
+from the profile list. The API and workers can keep running.
+
 ## Choose more workers
 
 Set `COMPOSE_PROFILES` in `deploy/standalone/.env` to persist the selection.
-Compose and the offline issuer consume the same list. Use the variable for
-both, since a CLI-only `--profile` flag does not configure the issuer.
+Keep `ui` in that list if the workspace is enabled. Compose and the offline
+issuer consume the same list. A CLI-only `--profile` flag does not configure
+the issuer.
 
 ```dotenv
 COMPOSE_PROFILES=image,cad
@@ -88,7 +154,7 @@ workers set `COMPOSE_PROFILES=document,imagepdf` and rebuild. The Document
 worker requires Linux Landlock ABI 3 or newer. Keep the two temporary
 filesystems private to each Document container. The startup check must
 successfully render a sample and verify denied access outside the job.
-The optional web UI and webhook delivery run separately.
+Webhook delivery remains a separate service.
 
 ImagePDF requires the approved `octoconv.convert.imagepdf` manifest.
 Standalone runs admission and scheduling in the same Core container, so
@@ -96,8 +162,7 @@ Standalone runs admission and scheduling in the same Core container, so
 before a rollback to stop new work while keeping the worker profile
 enabled for existing jobs. See [ImagePDF rollout](../../docs/OPERATIONS.md#imagepdf-rollout).
 
-Core
-lists PNG to PDF under `operations.convert.image` while the role is enabled.
+Core lists PNG to PDF under `operations.convert.image` while the role is enabled.
 Submit one PNG with `operation=convert` and `target=pdf`. The client quota
 and attempt timeout use the image class. Assignments are exclusive to
 ImagePDF. Disabling the role removes this pair from discovery and new jobs.
@@ -152,8 +217,9 @@ printed **client UUID** in `deploy/standalone/.env`. Keep the API key private.
 OPERATOR_CLIENT_IDS=<client-uuid>
 ```
 
-Run `docker compose up -d --no-deps core` after changing the list. With a UI
-build that supports worker monitoring, enter the client's API key under
+Run `docker compose up -d --no-deps core` after changing the list. If the
+workspace is running, run `docker compose restart ui` so the proxy resolves
+the new Core address. In the workspace, enter the client's API key under
 **Настройки** and open **Воркеры**. An empty list grants no operator access.
 Multiple UUIDs are comma-separated. This grants access to all operator
 routes, including system presets, usage and workflows. Remove the UUID and
