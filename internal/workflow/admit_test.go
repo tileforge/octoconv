@@ -101,7 +101,7 @@ func TestAdmitRejectsRequiredParameter(t *testing.T) {
 	}
 }
 
-func TestAdmitRejectsImagePDF(t *testing.T) {
+func TestAdmitRejectsInvalidImagePDF(t *testing.T) {
 	pool := testPool(t)
 	store := NewStore(pool)
 	cap := insertCapability(t, pool, capabilitySpec{id: imagepdfCapability})

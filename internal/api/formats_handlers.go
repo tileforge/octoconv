@@ -52,6 +52,16 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 		operations[operation] = engines2
 	}
 
+	// Keep the static registry unchanged. Both views of the optional pair
+	// are derived from a single live catalog lookup.
+	if _, enabled, err := s.imagePDF(r.Context()); err == nil && enabled {
+		for _, byEngine := range []map[string]engineFormats{engines, operations[convert.OperationConvert]} {
+			f := byEngine[convert.EngineImage]
+			f.Pairs = append(f.Pairs, [2]string{"png", "pdf"})
+			byEngine[convert.EngineImage] = f
+		}
+	}
+
 	// operations is a second, purely additive key in the SAME map literal
 	// passed to writeJSON. Key order in this literal has no effect on the
 	// wire: json.Encoder sorts map[string]any keys lexicographically, and

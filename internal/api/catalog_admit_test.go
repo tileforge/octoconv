@@ -528,28 +528,60 @@ func TestCatalogMissRefusesCAD(t *testing.T) {
 	assertNoUploadOrEnqueue(t, repo, store, q)
 }
 
-func TestImagepdfCatalogDoesNotCreateJob(t *testing.T) {
-	repo := &fakeRepo{}
-	store := &fakeStorage{}
-	q := &fakeQueue{}
-	srv, _ := newTestServer(repo, store, q)
-	catalog := &fakeCatalog{
-		found: true,
-		match: workerproto.Match{
-			CapabilityID:      "octoconv.convert.imagepdf",
-			CapabilityVersion: 1,
-			ClientOperation:   convert.OperationConvert,
-			ParameterSchema:   []byte(`{}`),
-		},
+func TestImagePDFAdmissionAndDiscovery(t *testing.T) {
+	for _, tc := range []struct {
+		name, id      string
+		version       int
+		enabled, want bool
+	}{
+		{"approved", "octoconv.convert.imagepdf", 1, true, true},
+		{"disabled", "octoconv.convert.imagepdf", 1, false, false},
+		{"other capability", "octoconv.convert.other", 1, true, false},
+		{"other version", "octoconv.convert.imagepdf", 2, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, store, q := &fakeRepo{}, &fakeStorage{}, &fakeQueue{}
+			srv, _ := newTestServer(repo, store, q)
+			catalog := &fakeCatalog{found: tc.enabled, match: workerproto.Match{CapabilityID: tc.id, CapabilityVersion: tc.version, ClientOperation: "convert", ParameterSchema: []byte(`{}`)}}
+			srv.SetCapabilityCatalog(catalog)
+			formats := httptest.NewRecorder()
+			srv.Routes().ServeHTTP(formats, authed(httptest.NewRequest(http.MethodGet, "/v1/formats", nil)))
+			if formats.Code != 200 {
+				t.Fatal(formats.Code)
+			}
+			var listing struct {
+				Engines    map[string]engineFormats
+				Operations map[string]map[string]engineFormats
+			}
+			if err := json.Unmarshal(formats.Body.Bytes(), &listing); err != nil {
+				t.Fatal(err)
+			}
+			for _, image := range []engineFormats{listing.Engines["image"], listing.Operations["convert"]["image"]} {
+				count := 0
+				for _, pair := range image.Pairs {
+					if pair == [2]string{"png", "pdf"} {
+						count++
+					}
+				}
+				if (count == 1) != tc.want || count > 1 {
+					t.Errorf("advertised %d PNG to PDF pairs", count)
+				}
+			}
+			rec := postCreate(t, srv, "in.png", "pdf")
+			if !tc.want {
+				assertClientError(t, rec, 422, errcode.UnsupportedConversion)
+				assertNoUploadOrEnqueue(t, repo, store, q)
+				return
+			}
+			if rec.Code != 202 || repo.created == nil {
+				t.Fatalf("status %d %s", rec.Code, rec.Body.String())
+			}
+			job := repo.created
+			if job.Engine != "image" || job.CapabilityID != tc.id || job.CapabilityVersion != 1 || job.DispatchOwner != "protocol" || job.ProtocolAttemptBudget <= 0 || q.enqueueCalls != 0 {
+				t.Fatalf("invalid pin %+v", job)
+			}
+		})
 	}
-	srv.SetCapabilityCatalog(catalog)
-
-	rec := postCreate(t, srv, "in.png", "pdf")
-	assertClientError(t, rec, http.StatusUnprocessableEntity, errcode.UnsupportedConversion)
-	if catalog.calls != 0 {
-		t.Fatalf("Lookup calls = %d, want 0", catalog.calls)
-	}
-	assertNoUploadOrEnqueue(t, repo, store, q)
 }
 
 func TestNoLegacyCatalogRowDoesNotCreateJob(t *testing.T) {

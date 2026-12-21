@@ -46,7 +46,7 @@ The HTTPS relay has its own server certificate and a read-only mount for a
 Unix socket. It has no CA key, invitation store or database credentials.
 
 `REMOTE_WORKERS` is a comma-separated allowlist of individual capabilities.
-Choose `archive`, `image`, `cad-render`, `cad-convert`, `caddraw-render`,
+Choose `archive`, `image`, `imagepdf`, `document`, `cad-render`, `cad-convert`, `caddraw-render`,
 `caddraw-convert`, `audio`, `av`, `html`, `ocr`, `pandoc`, `probe` or `tectonic`.
 The alias `cad` selects only `cad-render`. A role enabled only here needs no local
 worker image. `COMPOSE_PROFILES` independently selects local worker families.

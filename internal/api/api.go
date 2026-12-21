@@ -277,8 +277,7 @@ func (s *Server) SetCancelPublisher(p CancelPublisher) {
 	s.cancelPublisher = p
 }
 
-// CapabilityCatalog is the approved capability lookup consulted after the
-// conversion registry has already chosen an engine.
+// CapabilityCatalog resolves active approvals, including protocol-only pairs.
 type CapabilityCatalog interface {
 	Lookup(ctx context.Context, operation, source, target string) (workerproto.Match, bool, error)
 }

@@ -1,0 +1,50 @@
+package api
+
+import (
+	"context"
+	"errors"
+
+	"github.com/tileforge/octoconv/internal/convert"
+	"github.com/tileforge/octoconv/internal/workerproto"
+)
+
+// ImagePDF is a protocol-only capability. It shares image limits but must
+// never be routed to libvips or advertised without an active approval.
+func (s *Server) imagePDF(ctx context.Context) (workerproto.Match, bool, error) {
+	if s.catalog == nil {
+		return workerproto.Match{}, false, nil
+	}
+	m, found, err := s.catalog.Lookup(ctx, convert.OperationConvert, "png", "pdf")
+	return m, found && m.CapabilityID == workerproto.ImagePDFCapability && m.CapabilityVersion == 1 &&
+		m.ClientOperation == convert.OperationConvert && m.LegacyEngine == "" && m.LegacyOperation == "", err
+}
+
+// A known static pair may be returned without a pin. Each engine's
+// admission policy decides whether it requires a protocol owner.
+func (s *Server) resolveJobPair(ctx context.Context, op, source, target string) (string, workerproto.Match, bool, error) {
+	if workerproto.ImagePDFPair(op, source, target) {
+		m, ok, err := s.imagePDF(ctx)
+		return convert.EngineImage, m, ok, err
+	}
+	engine, ok := convert.Default.EngineForOp(op, source, target)
+	if !ok || s.catalog == nil {
+		return engine, workerproto.Match{}, ok, nil
+	}
+	m, found, err := s.catalog.Lookup(ctx, op, source, target)
+	if err != nil {
+		return "", workerproto.Match{}, false, err
+	}
+	if !found {
+		return engine, workerproto.Match{}, true, nil
+	}
+	if m.LegacyEngine == "" || m.CapabilityID == workerproto.ImagePDFCapability {
+		return "", workerproto.Match{}, false, nil
+	}
+	if m.LegacyEngine != engine {
+		return "", workerproto.Match{}, false, errors.New("catalog engine mismatch")
+	}
+	if m.LegacyOperation != op {
+		return engine, workerproto.Match{}, true, nil
+	}
+	return engine, m, true, nil
+}

@@ -1929,18 +1929,22 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 		WHERE owner_key = $1 AND released_at IS NULL`, sess.WorkerID.String()).Scan(&held); err != nil {
 		return claimDecision{}, fmt.Errorf("count slots: %w", err)
 	}
-	if held >= maxSlots || capabilityID == "octoconv.convert.imagepdf" {
+	if held >= maxSlots {
 		return claimDecision{wire: emptyPull(cancelIDs), emptyNow: true}, nil
 	}
 	if skipped == nil {
 		skipped = []uuid.UUID{}
 	}
 	engine := ""
-	filterCap := false
-	if legacyEngine != nil && *legacyEngine != "" {
+	if capabilityID == ImagePDFCapability {
+		if capabilityVersion != 1 || legacyEngine != nil || sess.ManifestSHA != digest {
+			return claimDecision{wire: emptyPull(cancelIDs), emptyNow: true}, nil
+		}
+		engine = convert.EngineImage
+	} else if legacyEngine != nil {
 		engine = *legacyEngine
-		filterCap = true
 	}
+	filterCap := engine != ""
 	budgets, fallbackSeconds := h.attemptBudgetArgs()
 	var jobID uuid.UUID
 	var storedStep *uuid.UUID
@@ -2006,8 +2010,8 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 	if err != nil {
 		return claimDecision{}, fmt.Errorf("claim job: %w", err)
 	}
-	if clientID != nil && legacyEngine != nil && *legacyEngine != "" {
-		skip, err := h.clientAtCap(ctx, tx, *clientID, *legacyEngine, jobID)
+	if clientID != nil && filterCap {
+		skip, err := h.clientAtCap(ctx, tx, *clientID, engine, jobID)
 		if err != nil {
 			return claimDecision{}, err
 		}
@@ -2115,6 +2119,16 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 	earlyEx, earlyExtracting, err := parseExtraction(earlyOpts)
 	if err != nil {
 		return claimDecision{}, err
+	}
+	if capabilityID == ImagePDFCapability {
+		raw := earlyOpts
+		if earlyExtracting && earlyEx.Phase == "convert" {
+			raw = pairParameters(earlyEx)
+		}
+		params, err := assignmentParameters(raw)
+		if earlyEngine != convert.EngineImage || inputFormat != "png" || outputFormat != "pdf" || err != nil || len(params) != 0 {
+			return claimDecision{skipID: jobID}, nil
+		}
 	}
 	var unpackNames []string
 	if snapshotID == nil && earlyExtracting && earlyEx.Phase == "unpack" && earlyEngine == convert.EngineArchive {

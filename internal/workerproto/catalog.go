@@ -42,6 +42,15 @@ type Repo struct {
 	pool *pgxpool.Pool
 }
 
+// ImagePDFCapability identifies the native PNG-to-PDF worker. It has no
+// legacy mapping and must not extend other format pairs.
+const ImagePDFCapability = "octoconv.convert.imagepdf"
+
+// ImagePDFPair reports the only supported source and target for this capability.
+func ImagePDFPair(op, source, target string) bool {
+	return op == convert.OperationConvert && source == "png" && target == "pdf"
+}
+
 // Match is one approved operation, source format, and target format.
 type Match struct {
 	WorkerID          uuid.UUID
@@ -436,6 +445,14 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 			}
 		}
 		parsed.formats = append(parsed.formats, storedFormat{source: source, target: target})
+	}
+	if parsed.id == ImagePDFCapability {
+		if parsed.version != 1 || parsed.hasLegacy || len(parsed.formats) != 1 ||
+			!ImagePDFPair(parsed.clientOperation, parsed.formats[0].source, parsed.formats[0].target) ||
+			len(inputs) != 1 || inputs[0].min != 1 || inputs[0].max != 1 ||
+			len(outputs) != 1 || outputs[0].role != "primary" || outputs[0].min != 1 || outputs[0].max != 1 {
+			return parsedManifest{}, errors.New("approve manifest: invalid ImagePDF capability")
+		}
 	}
 	parsed.ports = append(inputs, outputs...)
 	return parsed, nil

@@ -10,6 +10,7 @@ CAD file as a PNG preview and adds its measurements as a second output with role
 | Class | Converts | Engine |
 |---|---|---|
 | `image` | `png` `jpg` `webp` `heic` `tiff`, any-to-any | [libvips][libvips] |
+| `image` | `png` → `pdf` when ImagePDF is approved and enabled | [ImagePDF](https://github.com/tileforge/octoconv-worker-imagepdf) |
 | `document` | `docx` `xlsx` `pptx` `odt` `ods` `odp` → `pdf`; `docx`↔`odt`, `xlsx`↔`ods`, `pptx`↔`odp` | LibreOffice headless |
 | `html` | `html` → `pdf` | headless Chromium |
 | `audio` | `mp3` `wav` `m4a` `ogg` and video containers → `txt` `srt` `vtt` `json` | whisper.cpp |

@@ -1678,8 +1678,52 @@ func sessionPullRows(t *testing.T, pool *pgxpool.Pool, sessionID uuid.UUID) (int
 	return dedup, holds
 }
 
-func TestPullDoesNotClaimLegacyOrImagepdf(t *testing.T) {
+func TestImagePDFSharesImageConcurrencyLimit(t *testing.T) {
 	ln := startWorkerListener(t)
+	t.Cleanup(func() { resetWorkerState(t, ln.pool) })
+	image := ln.hello(t, readPositiveFixture(t, "manifest-image.json"))
+	pdf := ln.hello(t, readPositiveFixture(t, "manifest-imagepdf.json"))
+	clientID := insertClient(t, ln.pool)
+	setMaxConcurrent(t, ln.pool, clientID, 1)
+	first := insertPullJob(t, ln.pool, pullJob{clientID: &clientID})
+	second := insertPullJob(t, ln.pool, pullJob{clientID: &clientID, capability: ImagePDFCapability})
+	if _, err := ln.pool.Exec(t.Context(), `UPDATE jobs SET target_format='pdf',options='{}' WHERE id=$1`, second); err != nil {
+		t.Fatal(err)
+	}
+	assertOneAssignment(t, ln.pool, []uuid.UUID{first, second}, pullTogether([]liveSession{image, pdf}, 1))
+}
+
+func TestImagePDFClaim(t *testing.T) {
+	ln := startWorkerListener(t)
+	t.Cleanup(func() { resetWorkerState(t, ln.pool) })
+	image := ln.hello(t, readPositiveFixture(t, "manifest-image.json"))
+	pdf := ln.hello(t, readPositiveFixture(t, "manifest-imagepdf.json"))
+	id := insertPullJob(t, ln.pool, pullJob{capability: "octoconv.convert.imagepdf"})
+	if _, err := ln.pool.Exec(t.Context(), `UPDATE jobs SET target_format='pdf',options='{}' WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	status, body := pullOnce(t, image, 1)
+	if status != 200 {
+		t.Fatal(status)
+	}
+	assertEmptyPull(t, body)
+	status, body = pullOnce(t, pdf, 1)
+	if status != 200 {
+		t.Fatal(status)
+	}
+	var wire pullWire
+	if err := json.Unmarshal(body, &wire); err != nil || len(wire.Assignments) != 1 {
+		t.Fatalf("pull failed: %v assignments %d", err, len(wire.Assignments))
+	}
+	a := wire.Assignments[0]
+	if a.JobID != id.String() || len(a.Inputs) != 1 || len(a.Outputs) != 1 || a.Inputs[0].Format != "png" || a.Outputs[0].Format != "pdf" || a.CapabilityID != "octoconv.convert.imagepdf" || a.CapabilityVersion != 1 {
+		t.Fatal("incorrect imagepdf assignment")
+	}
+}
+
+func TestPullDoesNotClaimLegacyOrMismatchedImagepdf(t *testing.T) {
+	ln := startWorkerListener(t)
+	t.Cleanup(func() { resetWorkerState(t, ln.pool) })
 	image := ln.hello(t, readPositiveFixture(t, "manifest-image.json"))
 	imagepdf := ln.hello(t, readPositiveFixture(t, "manifest-imagepdf.json"))
 	legacyID := insertPullJob(t, ln.pool, pullJob{owner: "legacy"})

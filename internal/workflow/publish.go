@@ -17,9 +17,10 @@ import (
 
 	"github.com/tileforge/octoconv/internal/convert"
 	"github.com/tileforge/octoconv/internal/jobs"
+	"github.com/tileforge/octoconv/internal/workerproto"
 )
 
-const imagepdfCapability = "octoconv.convert.imagepdf"
+const imagepdfCapability = workerproto.ImagePDFCapability
 
 // ErrRejected means the chain is not admissible. Nothing was stored.
 var ErrRejected = errors.New("workflow rejected")
@@ -245,9 +246,6 @@ func resolveChain(ctx context.Context, q rowQuery, steps []Step, budgets map[str
 }
 
 func resolveStep(ctx context.Context, q rowQuery, step Step, budgets map[string]time.Duration) (storedStep, error) {
-	if step.CapabilityID == imagepdfCapability {
-		return storedStep{}, ErrRejected
-	}
 	if step.CapabilityVersion < 1 || len(step.Parameters) != 0 {
 		return storedStep{}, ErrRejected
 	}
@@ -257,16 +255,24 @@ func resolveStep(ctx context.Context, q rowQuery, step Step, budgets map[string]
 		return storedStep{}, ErrRejected
 	}
 	var engine *string
+	var operation string
 	var schema []byte
 	err := q.QueryRow(ctx, `
-		SELECT legacy_engine, parameter_schema
+		SELECT legacy_engine, parameter_schema, c.client_operation
 		FROM worker_capabilities c JOIN worker_identities i USING (worker_id)
-		WHERE c.id = $1 AND c.version = $2 AND i.revoked_at IS NULL AND i.dispatch_enabled`, step.CapabilityID, step.CapabilityVersion).Scan(&engine, &schema)
+		WHERE c.id = $1 AND c.version = $2 AND i.revoked_at IS NULL AND i.dispatch_enabled`, step.CapabilityID, step.CapabilityVersion).Scan(&engine, &schema, &operation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return storedStep{}, ErrRejected
 	}
 	if err != nil {
 		return storedStep{}, fmt.Errorf("read capability: %w", err)
+	}
+	if step.CapabilityID == imagepdfCapability {
+		if engine != nil || step.CapabilityVersion != 1 || !workerproto.ImagePDFPair(operation, source, target) {
+			return storedStep{}, ErrRejected
+		}
+		image := convert.EngineImage
+		engine = &image
 	}
 	if engine == nil || *engine == "" {
 		return storedStep{}, ErrRejected
