@@ -71,6 +71,46 @@ class ReleaseTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     publish.publish("core", Path("/unused"))
 
+    def test_publisher_authorizes_only_a_successful_release_from_main(self):
+        tag = "v2.12.0"
+        revision = "a" * 40
+        source = {
+            "event": "release", "conclusion": "success", "head_sha": revision,
+            "head_repository": {"full_name": images.REPO}, "head_branch": tag,
+            "path": ".github/workflows/images.yml", "display_title": tag,
+        }
+        release = {"draft": False, "prerelease": False, "tag_name": tag}
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "event.json"
+            with patch.dict(os.environ, GITHUB_EVENT_NAME="workflow_run",
+                            GITHUB_REPOSITORY=images.REPO, GITHUB_REF="refs/heads/main",
+                            GITHUB_EVENT_PATH=str(path)):
+                for override in [
+                    {"event": "pull_request"}, {"event": "workflow_dispatch"},
+                    {"head_repository": {"full_name": "other/repo"}},
+                    {"conclusion": "failure"}, {"head_branch": "v0.1.0"},
+                    {"path": "other.yml"}, {"head_sha": "HEAD"}, {"display_title": "v3.0"},
+                ]:
+                    path.write_text(json.dumps({"workflow_run": {**source, **override}}))
+                    with self.assertRaises(ValueError):
+                        publish.source_run()
+                path.write_text(json.dumps({"workflow_run": source}))
+                with patch.object(publish, "output", side_effect=[json.dumps(release), revision]), \
+                        patch.object(publish, "run") as git:
+                    self.assertIn("core", publish.authorize())
+                    git.assert_called_once_with("git", "merge-base", "--is-ancestor", revision, "HEAD")
+                with patch.object(publish, "output", side_effect=[json.dumps(release), "b" * 40]):
+                    with self.assertRaises(ValueError):
+                        publish.authorize()
+                for flag in ["draft", "prerelease"]:
+                    with patch.object(publish, "output", return_value=json.dumps({**release, flag: True})):
+                        with self.assertRaises(ValueError):
+                            publish.authorize()
+                with patch.object(publish, "output", side_effect=[json.dumps(release), revision]), \
+                        patch.object(publish, "run", side_effect=subprocess.CalledProcessError(1, "git")):
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        publish.authorize()
+
     def test_release_names(self):
         for tag in ["v2.12", "v2.12.0", "v0.1.0", "v99.8.765"]:
             with patch.dict(os.environ, GITHUB_REPOSITORY=images.REPO, GITHUB_EVENT_NAME="release",
@@ -105,12 +145,21 @@ class ReleaseTests(unittest.TestCase):
         target = repo + ":v2.12.0"
         payloads[repo + "@" + digest] = index
 
-        def inspect(ref, **_):
+        created = False
+        concurrent = None
+
+        def inspect(ref, *, remote=False, **_):
+            if ref == target and created:
+                return concurrent if remote else index
             return payloads.get(ref)
 
         def create(*cmd):
+            nonlocal created
             if cmd[2] == "create":
+                created = True
+            if cmd[2] == "push":
                 payloads[target] = index
+                created = False
 
         with patch.object(publish, "run", side_effect=create) as commands, \
                 patch.object(publish, "manifest", side_effect=inspect), \
@@ -129,6 +178,12 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 publish.promote(repo, "v2.12.0", refs, {**ids, "arm64": "different"})
             commands.assert_not_called()
+            # Another writer claims the tag while the local index is built.
+            del payloads[target]
+            concurrent = {"manifests": []}
+            with self.assertRaises(ValueError):
+                publish.promote(repo, "v2.12.0", refs, ids)
+            commands.assert_called_once_with("docker", "manifest", "create", target, *refs)
 
 
 if __name__ == "__main__":

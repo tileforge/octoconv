@@ -46,6 +46,23 @@ PostgreSQL, Redis and MinIO retain their upstream images. Existing Standalone
 installations keep building from the pinned sources. Publishing a release
 does not change running containers, credentials, approvals or package visibility.
 
+## Publisher access
+
+The [publisher](../.github/workflows/publish-images.yml) runs from the
+default branch. A read-only job verifies the originating release workflow,
+repository, revision, tag and published release before any job can download
+archives or write packages. Both images come from that exact workflow run.
+
+Restrict [package write access](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
+to this publisher. Check inherited permissions, other repositories, tokens
+and users with write access. Protect `main`, workflow changes and release
+tags with repository rules. These settings are managed outside this workflow.
+
+Publication jobs serialize writes for each image and version and recheck
+the remote tag immediately before pushing. The registry check and push are
+separate operations. An independent writer can still race the final push.
+Use the digest in the job summary for installations.
+
 ## Publish a version
 
 1. Merge the reviewed worker pins and matching manifests into `main`.
@@ -56,7 +73,8 @@ does not change running containers, credentials, approvals or package visibility
 3. Check all jobs before using the version. Each build runs on the target
    architecture and checks the Linux platform, revision, non-root user and
    required programs. Only a stable release exports the tested images to
-   short-lived artifacts. Publication starts after every build passes.
+   short-lived artifacts. The default-branch workflow starts publication
+   only after the release build succeeds.
 4. Use the full version and digest printed in each publication job summary.
    Authenticate to GHCR with read access for private packages. The workflow
    uses its repository token and needs no personal registry token.

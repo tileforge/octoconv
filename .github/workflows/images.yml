@@ -1,10 +1,12 @@
 name: Core and worker images
+run-name: ${{ github.event_name == 'release' && !github.event.release.prerelease && github.event.release.tag_name || 'Verify container images' }}
 
 on:
   pull_request:
     branches: [main]
     paths:
       - .github/workflows/images.yml
+      - .github/workflows/publish-images.yml
       - scripts/release_images.py
       - scripts/publish_images.py
       - scripts/test_release_images.py
@@ -77,42 +79,3 @@ jobs:
           retention-days: 2
           if-no-files-found: error
           overwrite: true
-
-  publish:
-    needs: [plan, build]
-    if: >-
-      github.event_name == 'release' && !github.event.release.prerelease &&
-      github.repository == 'tileforge/octoconv'
-    permissions:
-      contents: read
-      packages: write
-    strategy:
-      fail-fast: false
-      max-parallel: 4
-      matrix:
-        image: ${{ fromJSON(needs.plan.outputs.images) }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: image-${{ matrix.image }}-amd64
-          path: ${{ runner.temp }}/verified
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: image-${{ matrix.image }}-arm64
-          path: ${{ runner.temp }}/verified
-      - name: Publish the verified image pair
-        env:
-          GH_TOKEN: ${{ github.token }}
-          IMAGE: ${{ matrix.image }}
-        run: |
-          export DOCKER_CONFIG
-          DOCKER_CONFIG=$(mktemp -d)
-          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          unset GH_TOKEN
-          python3 -B scripts/publish_images.py "$IMAGE" "$RUNNER_TEMP/verified"
