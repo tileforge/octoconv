@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Install or update a local OctoConv Standalone deployment."""
+
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+ORIGIN = "https://github.com/tileforge/octoconv.git"
+ROOT = Path(__file__).resolve().parent
+DEPLOY = ROOT / "deploy/standalone"
+PERSISTENT = ("pgdata", "objects", "authority", "db-secret", "object-secret", "api-secret",
+              "tls-core", "tls-storage", "tls-archive")
+
+
+class InstallError(Exception):
+    pass
+
+
+def output(*args, cwd=ROOT):
+    return subprocess.check_output(args, cwd=cwd, text=True).strip()
+
+
+def compose(*args):
+    subprocess.run(["docker", "compose", *args], cwd=DEPLOY, check=True)
+
+
+def read_compose(*args):
+    return output("docker", "compose", *args, cwd=DEPLOY)
+
+
+def settings(profiles):
+    """Let Compose parse its own .env and file overlays. Never source the file."""
+    allowed = set(read_compose("config", "--profiles").splitlines()) | {"archive"}
+    env = DEPLOY / ".env"
+    requested = []
+    if profiles is not None:
+        requested = profiles.split(",")
+        if not requested or any(p not in allowed for p in requested):
+            raise InstallError("Choose comma-separated profiles from " + ", ".join(sorted(allowed)))
+        if "COMPOSE_PROFILES" in os.environ and os.environ["COMPOSE_PROFILES"] != profiles:
+            raise InstallError("Unset COMPOSE_PROFILES before using --profiles.")
+        if not env.exists():
+            with open(env, "x", opener=lambda path, flags: os.open(path, flags, 0o600)) as file:
+                file.write(f"COMPOSE_PROFILES={profiles}\n")
+    model = json.loads(read_compose("config", "--format", "json"))
+    services = model["services"]
+    if not {"bootstrap", "configure", "core", "archive", "storage", "postgres", "renew"} <= services.keys():
+        raise InstallError("Expected the Standalone Compose project. Check COMPOSE_FILE.")
+    enabled = services["core"]["environment"]["WORKER_PROFILES"]
+    names = {p.strip() for p in enabled.split(",") if p.strip()}
+    if not names <= allowed:
+        raise InstallError("Unknown profiles in COMPOSE_PROFILES: " + ", ".join(sorted(names - allowed)))
+    if profiles is not None and names != set(requested):
+        raise InstallError("Existing profiles differ. Edit deploy/standalone/.env explicitly.")
+    return model
+
+
+def check_project(model, *, updating):
+    """Avoid adopting a different checkout or silently bootstrapping empty volumes."""
+    project = model["name"]
+    owners = output("docker", "ps", "-a", "--filter", f"label=com.docker.compose.project={project}",
+                    "--format", '{{.Label "com.docker.compose.project.working_dir"}}')
+    if any(Path(directory).resolve() != DEPLOY for directory in owners.splitlines()):
+        raise InstallError(f"Compose project {project} belongs to another installation.")
+    required = {model["volumes"][key]["name"] for key in PERSISTENT}
+    existing = set(output("docker", "volume", "ls", "--format", "{{.Name}}").splitlines())
+    if (updating or required & existing) and not required <= existing:
+        raise InstallError("Missing Standalone volumes. Check the Docker context and project name "
+                           "or restore the complete backup before updating.")
+
+
+def workers():
+    return json.loads(read_compose("exec", "-T", "core", "octoconv", "worker", "list", "--json"))
+
+
+def check_idle():
+    if read_compose("ps", "--status", "running", "-q", "core"):
+        if any(row["active_attempts"] > 0 for row in workers()):
+            raise InstallError("Workers still have active attempts. Wait for them to finish and retry.")
+
+
+def update_checkout():
+    if output("git", "branch", "--show-current") != "main":
+        raise InstallError("Update requires a dedicated main checkout.")
+    if output("git", "status", "--porcelain", "--untracked-files=no"):
+        raise InstallError("Tracked files have local changes. Update stopped.")
+    subprocess.run(["git", "fetch", "--no-tags", "origin", "refs/heads/main"], cwd=ROOT, check=True)
+    target = output("git", "rev-parse", "--verify", "FETCH_HEAD^{commit}")
+    if output("git", "ls-tree", target, "--", "deploy/standalone/.env"):
+        raise InstallError("The incoming revision tracks the local settings file.")
+    if subprocess.run(["git", "merge-base", "--is-ancestor", "HEAD", target], cwd=ROOT).returncode:
+        raise InstallError("Local main cannot fast-forward to origin/main. No changes applied.")
+    subprocess.run(["git", "merge", "--ff-only", "--no-overwrite-ignore", target], cwd=ROOT, check=True)
+
+
+def wait_workers(services, timeout):
+    required = {name for name, service in services.items()
+                if service.get("entrypoint", [])[:3] == ["/bin/sh", "/launcher", "worker"]}
+    deadline = time.monotonic() + timeout
+    while True:
+        ready = {row["role"] for row in workers()
+                 if row["ready_sessions"] and row["dispatch"] in ("enabled", "disabled")}
+        pending = required - ready
+        if not pending:
+            return
+        if time.monotonic() >= deadline:
+            raise InstallError("No ready session for " + ", ".join(sorted(pending)) +
+                               ". Check the worker logs in deploy/standalone.")
+        time.sleep(2)
+
+
+def deploy(args):
+    compose("version")
+    model = settings(args.profiles)
+    updating = args.command == "update"
+    check_project(model, updating=updating)
+    if updating:
+        check_idle()
+        update_checkout()
+        updated = settings(None)
+        if updated["name"] != model["name"]:
+            raise InstallError("Compose project name changed. Review the update before applying it.")
+        check_project(updated, updating=True)
+        model = updated
+
+    # Finish downloads and compilation before Compose can replace a running service.
+    compose("pull", "--policy", "missing", "--ignore-buildable")
+    compose("build")
+    check_idle()
+    compose("up", "-d", "--wait", "--wait-timeout", str(args.timeout), "--no-build", "--pull", "never")
+    wait_workers(model["services"], args.timeout)
+    print("API  http://" + read_compose("port", "core", "8090"))
+    if "ui" in model["services"]:
+        print("UI   http://" + read_compose("port", "ui", "8080"))
+    print("Create a client from deploy/standalone with")
+    print("  docker compose exec -T core /bin/sh /launcher clients create demo")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=["install", "update", "status"])
+    parser.add_argument("--profiles", help="initial comma-separated selection, e.g. ui,image,cad")
+    parser.add_argument("--timeout", type=int, default=240, help="seconds per readiness check")
+    args = parser.parse_args()
+    if args.timeout <= 0 or (args.profiles is not None and args.command != "install"):
+        parser.error("Use a positive timeout and specify --profiles only on install.")
+    if __file__ == "<stdin>":
+        if args.command != "install":
+            parser.error("Run update and status from the installed checkout.")
+        subprocess.run(["git", "clone", "--branch", "main", "--depth=1", ORIGIN, "octoconv"], check=True)
+        os.execv(sys.executable, [sys.executable, "-I", "octoconv/octoconv", *sys.argv[1:]])
+    if not (DEPLOY / "compose.yaml").is_file():
+        raise InstallError("Run this command from the OctoConv checkout.")
+    if args.command == "status":
+        compose("ps", "-a")
+        compose("exec", "-T", "core", "octoconv", "worker", "list")
+        return
+
+    lock_path = ROOT / output("git", "rev-parse", "--git-path", "octoconv-deploy.lock")
+    with lock_path.open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise InstallError("Another install or update is already running.") from exc
+        deploy(args)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (InstallError, OSError, subprocess.CalledProcessError, ValueError, KeyError) as error:
+        sys.exit(f"OctoConv: {error}")

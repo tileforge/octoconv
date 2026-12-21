@@ -47,13 +47,19 @@ security boundaries, recovery and deployment requirements.
 
 ## Setup
 
-For a self-hosted installation, use Docker Compose on a Linux host or VM with
-Landlock. From the repository root, start the API, storage and ZIP worker.
+Use a Linux host or VM with Git, Python 3, Docker and the Compose plugin.
+Optional engines require Landlock. From an empty parent directory, use
+the following command if you trust the installer on [main](octoconv).
 
 ```bash
-cd deploy/standalone
-docker compose up -d
+curl -fsSL https://raw.githubusercontent.com/tileforge/octoconv/main/octoconv | python3 -I - install
 ```
+
+This creates a dedicated `octoconv` checkout. To review the source first,
+clone the repository yourself and run `./octoconv install` from its root.
+Use `./octoconv status` to check workers and `./octoconv update` to
+fast-forward that checkout and apply updates. See the
+[update procedure](deploy/standalone/README.md#update) before upgrading.
 
 The first run builds pinned workers and provisions local TLS certificates,
 worker identities and approved manifests. The API is available on
@@ -66,10 +72,11 @@ See [Container images](docs/CONTAINER-IMAGES.md) for the release process and ima
 
 ## Quick start
 
-Run the archive check from the same directory. It creates a temporary client
+From the repository root, run the archive check. It creates a temporary client
 key, uploads two files, verifies the downloaded ZIP and revokes the key.
 
 ```bash
+cd deploy/standalone
 bash smoke.sh
 ```
 
