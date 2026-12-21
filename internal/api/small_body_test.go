@@ -423,15 +423,16 @@ func TestEveryBodyReadOutsideASlotIsASmallBody(t *testing.T) {
 		"(*Server).handleInspect":   namedStructField(t, p.pkg.Scope(), "Server", "inspectIntakeSem"),
 	}
 	roles := map[string]string{
-		"(*Server).handleCreateJob": "slot",
-		"(*Server).handleInspect":   "slot",
-		"parseIntakeForm":           "slot helper",
-		"(*Server).newIntakeReader": "slot helper",
-		"decodePresetRequest":       "small body",
-		"(*Server).handleRepeat":    "small body",
-		"(*Server).handleArchive":   "small body",
-		"smallBodyReader":           "small body constructor",
-		"(*Server).armBodyWindow":   "window",
+		"(*Server).handleCreateJob":             "slot",
+		"(*Server).handleInspect":               "slot",
+		"parseIntakeForm":                       "slot helper",
+		"(*Server).newIntakeReader":             "slot helper",
+		"decodePresetRequest":                   "small body",
+		"(*Server).handleRepeat":                "small body",
+		"(*Server).handleArchive":               "small body",
+		"(*Server).handleSystemWorkflowPublish": "small body",
+		"smallBodyReader":                       "small body constructor",
+		"(*Server).armBodyWindow":               "window",
 	}
 	parseIntakeFormObj := p.pkg.Scope().Lookup("parseIntakeForm")
 	newIntakeReaderObj := pointerMethod(t, p.pkg, "Server", "newIntakeReader")
@@ -560,7 +561,7 @@ func TestEveryBodyReadOutsideASlotIsASmallBody(t *testing.T) {
 			}
 		}
 	}
-	for _, readerName := range []string{"decodePresetRequest", "(*Server).handleArchive", "(*Server).handleRepeat"} {
+	for _, readerName := range []string{"decodePresetRequest", "(*Server).handleArchive", "(*Server).handleRepeat", "(*Server).handleSystemWorkflowPublish"} {
 		decode := byFunc[readerName]
 		if len(decode) > 0 {
 			first := decode[0]
@@ -596,7 +597,7 @@ func TestEveryBodyReadOutsideASlotIsASmallBody(t *testing.T) {
 								t.Fatalf("%s: the AST gives %v, the type checker %v", k.Name, v, typed)
 							}
 							limit, ok = n, true
-							t.Logf("BODYREAD | %s | decodePresetRequest | smallBodyReader cap %s = %d | small body (smallBodyMaxBytes %d)", p.where(call.Pos()), k.Name, n, smallBodyMaxBytes)
+							t.Logf("BODYREAD | %s | %s | smallBodyReader cap %s = %d | small body (smallBodyMaxBytes %d)", p.where(call.Pos()), readerName, k.Name, n, smallBodyMaxBytes)
 						}
 					}
 				}
@@ -604,7 +605,7 @@ func TestEveryBodyReadOutsideASlotIsASmallBody(t *testing.T) {
 			if !ok {
 				t.Errorf("%s: the first body access of %s is not r.Body = smallBodyReader(w, r.Body, K) with K a package constant", p.where(first.pos), readerName)
 			} else if limit > smallBodyMaxBytes {
-				t.Errorf("decodePresetRequest caps its body at %d bytes, above smallBodyMaxBytes %d: the short window does not cover it", limit, smallBodyMaxBytes)
+				t.Errorf("%s caps its body at %d bytes, above smallBodyMaxBytes %d", readerName, limit, smallBodyMaxBytes)
 			}
 		}
 

@@ -3561,7 +3561,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/WorkflowDefinition"
         "400":
-          description: The body is not one JSON object.
+          description: >-
+            Supply a single JSON object of at most 8192 bytes.
+            The JSON body has 1250 ms to arrive in full once the server starts reading it.
+            An oversized, malformed or incomplete body is answered with this 400 (invalid_request, invalid JSON body).
+            The connection closes if the deadline expires.
           content:
             application/json:
               schema:
