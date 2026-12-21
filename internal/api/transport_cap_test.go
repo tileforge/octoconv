@@ -380,6 +380,52 @@ func (e transportCapEntry) need() int64 { return e.limit + e.envelope }
 
 func transportCapNextMiB(n int64) int64 { return (n + 1<<20 - 1) >> 20 << 20 }
 
+// DWG is intentionally bounded by the request caps. The drawing worker
+// limits the intermediate DXF. Exercise both transport gates without
+// allocating a production-sized upload.
+func TestDWGTransportBoundary(t *testing.T) {
+	data := readCADFixture(t, "reject/dwg_ac1027.dwg")
+	for _, pair := range []struct{ operation, target string }{
+		{"convert", "svg"}, {"convert", "pdf"}, {"convert", "png"}, {"render", "png"},
+	} {
+		t.Run(pair.operation+"-"+pair.target, func(t *testing.T) {
+			body, ct := multipartBodyWithOperation(t, "drawing.dwg", pair.target, pair.operation, data)
+			for _, path := range []string{"/v1/jobs", "/v1/inspect"} {
+				for _, over := range []bool{false, true} {
+					limit := int64(body.Len())
+					if over {
+						limit--
+					}
+					cfg := Config{MaxUploadBytes: limit, InspectMaxUploadBytes: limit}
+					if path == "/v1/inspect" {
+						// A larger create limit must never override the inspect limit.
+						cfg.MaxUploadBytes += 1024
+					}
+					repo, store, q := &fakeRepo{}, &fakeStorage{}, &fakeQueue{}
+					srv := NewServer(repo, store, q, defaultFakePresetRepo(), defaultFakePresetAdmin(), &fakeUsageRepo{}, &fakeLimitsRepo{}, newFakeResolver(), healthyDeps(), cfg)
+					admitCADCatalog(srv)
+					req := authed(httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body.Bytes())))
+					req.Header.Set("Content-Type", ct)
+					rec := httptest.NewRecorder()
+					srv.Routes().ServeHTTP(rec, req)
+					want := http.StatusOK
+					if over {
+						want = http.StatusRequestEntityTooLarge
+					} else if path == "/v1/jobs" {
+						want = http.StatusAccepted
+					}
+					if rec.Code != want {
+						t.Fatalf("%s over=%t got %d want %d: %.200s", path, over, rec.Code, want, rec.Body.String())
+					}
+					if over || path == "/v1/inspect" {
+						assertNoUploadOrEnqueue(t, repo, store, q)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestDeployedTransportCapsCoverEveryAdvertisedCeiling(t *testing.T) {
 	exempt := map[string]string{
 		convert.EngineAV: "av's 2 GiB ceiling is kept out of the API pod's pre-detection spill in the chart and out of POST /v1/inspect everywhere (Phase 58 D-06); decision D1 of quick 261018-bmr",
@@ -398,16 +444,23 @@ func TestDeployedTransportCapsCoverEveryAdvertisedCeiling(t *testing.T) {
 			MaxPandocInputBytes:   cfg.values["PANDOC_MAX_INPUT_BYTES"],
 		})
 		cad := 0
+		// Track the exact documented transport-only pairs for each deployment.
+		dwg := map[string]bool{"convert/svg": true, "convert/pdf": true, "convert/png": true, "render/png": true}
 		for operation, engines := range classes {
 			for engine, pairs := range engines {
 				for _, pair := range pairs {
 					limit, _, gated := srv.sizeLimit(engine, pair.From)
-					if !gated {
-						t.Errorf("%s: %s %s %s->%s is advertised with no ceiling, so the transport cap is its only bound", cfg.name, operation, engine, pair.From, pair.To)
-						continue
-					}
 					if env := transportCapEnvelope(t, engine, operation, pair, nameLen); env > maxFormNonFileBytes-multipartPeekBufferBytes {
 						t.Errorf("%s: %s %s %s->%s: the known fields carry %d bytes of non-file data, above the admit line maxFormNonFileBytes - multipartPeekBufferBytes = %d", cfg.name, operation, engine, pair.From, pair.To, env, maxFormNonFileBytes-multipartPeekBufferBytes)
+					}
+					if !gated {
+						key := operation + "/" + pair.To
+						if engine != convert.EngineCAD || pair.From != "dwg" || !dwg[key] {
+							t.Errorf("%s: unexpected transport-only pair %s %s %s->%s", cfg.name, operation, engine, pair.From, pair.To)
+						} else {
+							delete(dwg, key)
+						}
+						continue
 					}
 					e := transportCapEntry{operation, engine, pair, limit, maxFormNonFileBytes}
 					entries[cfg.name] = append(entries[cfg.name], e)
@@ -423,6 +476,14 @@ func TestDeployedTransportCapsCoverEveryAdvertisedCeiling(t *testing.T) {
 					largestNeed = max(largestNeed, e.need())
 				}
 			}
+		}
+		for _, key := range []string{"MAX_UPLOAD_BYTES", "INSPECT_MAX_UPLOAD_BYTES"} {
+			if cfg.values[key] <= maxFormNonFileBytes {
+				t.Errorf("%s: no room for a DWG payload under %s", cfg.name, key)
+			}
+		}
+		if len(dwg) != 0 {
+			t.Errorf("%s: missing transport-only DWG pairs %v", cfg.name, dwg)
 		}
 		if cad < 7 {
 			t.Fatalf("%s: %d cad entries, want at least seven", cfg.name, cad)
