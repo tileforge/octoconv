@@ -24,3 +24,4 @@ deploy/worker-tls/*.key
 /standalone
 /webhook-worker
 # cmd-binaries-end
+/mise.local.toml
