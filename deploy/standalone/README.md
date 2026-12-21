@@ -12,6 +12,39 @@ No Go toolchain or certificate files are needed on the host.
 
 ## Start
 
+The host command uses Python 3.9 or newer, Git and Docker Compose with
+`up --wait` and `pull --policy missing`. Use an account with Docker access
+and a dedicated checkout. To install from an empty parent directory, review
+the [installer](../../octoconv) and run it from a trusted source.
+
+```sh
+installer=$(curl -fsSL https://raw.githubusercontent.com/tileforge/octoconv/main/octoconv) && test -n "$installer" && printf '%s\n' "$installer" | python3 -I - install
+```
+
+This downloads and runs code from `main`, cloning into `./octoconv`. To
+review a specific revision before executing it, clone it yourself. In a
+checkout, run one of these commands from the repository root.
+
+```sh
+./octoconv install
+./octoconv install --profiles image,document
+```
+
+Choose the profiles on the first install. The second example writes
+`COMPOSE_PROFILES=image,document` to a new `deploy/standalone/.env`.
+The same flag works with the download command. Existing settings are
+preserved. To change the selection later, edit that file following
+[Choose more workers](#choose-more-workers). The optional `ui` profile
+requires [registry access or a local UI image](#web-workspace).
+
+The command waits for Core and a fresh heartbeat from a ready session for
+each selected worker role, then reports the local addresses. Use `--timeout 600` for a longer
+readiness window in seconds. `./octoconv status` shows the containers and
+worker sessions. No client or operator key is created automatically.
+
+### Direct Compose commands
+
+If you manage the stack manually, the original Compose commands still work.
 From the repository root, run
 
 ```sh
@@ -26,6 +59,43 @@ private. Only the API and HTTPS object storage have loopback port bindings.
 
 Check `docker compose ps -a`. The `bootstrap` and `configure` jobs should exit
 with status 0. Check `docker compose logs bootstrap configure` if either fails.
+
+## Update
+
+Back up the [installation volumes](#trust-and-lifecycle) together. Use a
+maintenance window, stop submitting new work and let running jobs finish.
+From the dedicated checkout, run
+
+```sh
+./octoconv update
+```
+
+This fetches `origin/main` and only fast-forwards a clean `main` branch.
+Review that remote as a trusted source. Use the same Docker context, project
+name and profile settings as the original installation. Keep custom ports,
+profiles, operator IDs and any remote overlay in `deploy/standalone/.env`.
+Shell environment variables take precedence, as with Compose.
+
+The installer checks for active attempts before fetching and again before
+replacing containers. These checks are snapshots. A queued retry can
+start between the check and the restart. To prevent new assignments
+during maintenance, [pause the affected roles](#pause-for-maintenance)
+and wait for their active counts to reach zero. Resume only the roles
+you paused after the update.
+
+The command records the Compose project and volume names in the checkout's
+Git metadata. It refuses to switch storage, even if a previous attempt
+already advanced Git. Keep this dedicated checkout with the installation.
+A missing remote invitation store also stops the update. Restore the
+matching volumes and configuration before retrying.
+
+Downloads and builds finish before container replacement. A failed build
+leaves running containers in place. The checkout may already have advanced.
+Once a rollout begins, services may restart and database migrations may
+run. There is no automatic database rollback.
+Check `./octoconv status` and the Compose logs, correct the failure and
+rerun the command. Restore the complete backup if needed. No update
+command deletes data volumes or clears an operator pause.
 
 ## Client access
 

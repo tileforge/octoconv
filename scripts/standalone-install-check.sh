@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Run only on a disposable Docker host. Never target a real deployment.
+set -euo pipefail
+umask 022
+root=$(git rev-parse --show-toplevel)
+tmp=$(mktemp -d)
+upstream="$tmp/upstream"
+app="$tmp/octoconv"
+unset COMPOSE_PROFILES COMPOSE_FILE COMPOSE_ENV_FILES OPERATOR_CLIENT_IDS
+suffix=$(openssl rand -hex 8)
+export COMPOSE_PROJECT_NAME="octoconv-test-$suffix"
+export API_PORT=28671 FILES_PORT=28672 STANDALONE_SUBNET_PREFIX=10.231.251
+dc() { (cd "$app/deploy/standalone" && docker compose "$@"); }
+cleanup() {
+    local rc=$?
+    if [[ -f "$app/deploy/standalone/compose.yaml" ]]; then
+        dc down --volumes --timeout 15 || rc=1
+    fi
+    rm -rf "$tmp"
+    exit "$rc"
+}
+trap cleanup EXIT
+
+# The public repository won't contain a PR until it merges. Serve that exact
+# tree as a local Git origin and produce the next revision there as well.
+mkdir "$upstream"
+git -C "$root" archive HEAD | tar -xf - -C "$upstream"
+git -C "$upstream" init --quiet -b main
+git -C "$upstream" config user.email test@example.invalid
+git -C "$upstream" config user.name "Standalone CI"
+git -C "$upstream" add -f .
+git -C "$upstream" commit -qm "test(deploy): prepare installation fixture"
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$upstream.insteadOf"
+export GIT_CONFIG_VALUE_0=https://github.com/tileforge/octoconv.git
+cd "$tmp"
+python3 -I - install --profiles imagepdf < "$upstream/octoconv"
+cd "$app"
+./octoconv status
+umask 077
+env_file=deploy/standalone/.env
+grep -qx 'COMPOSE_PROFILES=imagepdf' "$env_file"
+printf '\n# Local settings must survive an upgrade\n' >> "$env_file"
+cp "$env_file" "$tmp/settings"
+dc exec -T core cat /identity/ca.crt > "$tmp/ca.crt"
+dc exec -T core cat /identity/archive.id > "$tmp/archive.id"
+dc exec -T core /bin/sh /launcher clients create persistence-check > "$tmp/client"
+awk '/^api key / {print "Authorization: ApiKey "$NF}' "$tmp/client" > "$tmp/header"
+test -s "$tmp/header"
+base="http://127.0.0.1:$API_PORT"
+api() { curl --fail --silent --show-error --noproxy '*' --max-time 15 -H "@$tmp/header" "$@"; }
+printf 'persist me' > "$tmp/first.txt"
+printf 'test' > "$tmp/second.txt"
+api -F operation=archive -F target=zip -F "file=@$tmp/first.txt" -F "file=@$tmp/second.txt" \
+    "$base/v1/jobs" > "$tmp/created"
+job=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["job_id"])' < "$tmp/created")
+for _ in {1..60}; do
+    api "$base/v1/jobs/$job" > "$tmp/result"
+    state=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])' < "$tmp/result")
+    [[ "$state" == "done" ]] && break
+    sleep 1
+done
+test "$state" = "done"
+
+# A second install must reuse the first identities and configuration.
+./octoconv install
+dc exec -T core octoconv worker disable archive
+before=$(dc ps -q core)
+printf '\nLABEL io.octoconv.test=updated\n' >> "$upstream/deploy/standalone/Dockerfile"
+git -C "$upstream" commit -qam "test(deploy): change Core image for the upgrade"
+./octoconv update
+test "$(git rev-parse HEAD)" = "$(git -C "$upstream" rev-parse HEAD)"
+test "$before" != "$(dc ps -q core)"
+cmp "$env_file" "$tmp/settings"
+dc exec -T core cat /identity/ca.crt | cmp - "$tmp/ca.crt"
+dc exec -T core cat /identity/archive.id | cmp - "$tmp/archive.id"
+dc exec -T core octoconv worker list --json | python3 -c '
+import json, sys
+workers = {w["role"]: w for w in json.load(sys.stdin)}
+assert workers["imagepdf"]["ready_sessions"] >= 1
+assert workers["archive"]["dispatch"] == "disabled"
+'
+dc exec -T core octoconv worker enable archive
+api "$base/v1/jobs/$job" > "$tmp/result"
+python3 - "$tmp/result" "$FILES_PORT" <<'PY' |
+import json, sys
+result = json.load(open(sys.argv[1]))
+assert result["status"] == "done"
+url = result["download_url"]
+assert url.startswith("https://files.localhost:" + sys.argv[2] + "/")
+print("url = " + json.dumps(url))
+PY
+curl --max-time 15 --noproxy '*' -fsS --resolve "files.localhost:$FILES_PORT:127.0.0.1" \
+    --cacert "$tmp/ca.crt" --config - -o "$tmp/recovered.zip"
+python3 - "$tmp/recovered.zip" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    assert archive.read("first.txt") == b"persist me"
+    assert archive.read("second.txt") == b"test"
+PY
+echo "Verified retained settings, CA, worker UUID, pause, client key, job and both ZIP members"
+(cd deploy/standalone && bash smoke.sh)
