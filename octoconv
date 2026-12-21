@@ -99,8 +99,11 @@ def update_checkout():
 
 
 def wait_workers(services, timeout):
+    # Compose v2 can emit an explicit null for an inherited entrypoint.
     required = {name for name, service in services.items()
-                if service.get("entrypoint", [])[:3] == ["/bin/sh", "/launcher", "worker"]}
+                if (service.get("entrypoint") or [])[:3] == ["/bin/sh", "/launcher", "worker"]}
+    if "archive" not in required:
+        raise InstallError("Cannot identify the Standalone Archive worker in the Compose model.")
     deadline = time.monotonic() + timeout
     while True:
         ready = {row["role"] for row in workers()

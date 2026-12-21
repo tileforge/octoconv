@@ -93,6 +93,16 @@ class Upgrades(unittest.TestCase):
             with self.assertRaises(app.InstallError):
                 app.check_idle()
 
+    def test_inherited_entrypoint_and_required_archive(self):
+        services = model()["services"]
+        services["storage"]["entrypoint"] = None
+        with patch.object(app, "workers", return_value=[]):
+            with self.assertRaisesRegex(app.InstallError, "No ready session for archive"):
+                app.wait_workers(services, 0)
+            services["archive"]["entrypoint"] = None
+            with self.assertRaisesRegex(app.InstallError, "Cannot identify"):
+                app.wait_workers(services, 0)
+
     def test_worker_readiness_preserves_pause(self):
         with patch.object(app, "workers", return_value=[
             {"role": "archive", "ready_sessions": 1, "dispatch": "disabled"},
