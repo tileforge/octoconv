@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Worker protocol tests reset tables. Never reuse the developer's database.
 set -euo pipefail
-unset DATABASE_URL E2E_BASE_URL
+# Keep live-service tests opt-in through direct go test invocations only.
+unset DATABASE_URL E2E_BASE_URL E2E_S3_DIAL_ADDR E2E_WEBHOOK_HOST
+unset REDIS_ADDR S3_ENDPOINT S3_ACCESS_KEY S3_SECRET_KEY API_KEY_SALT WEBHOOK_SIGNING_SECRET
+unset OCTOCONV_MCP_HTTP_LIVE MCP_HTTP_ENDPOINT MCP_HTTP_API_KEY OCTOCONV_RUNNER_LATENCY_LIVE
 
 # The Go test driver invokes this wrapper once per package. A queued job
 # left by a quota test must never be picked up by a protocol test.

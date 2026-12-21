@@ -139,9 +139,9 @@ mise run test
 `build` writes the Go commands to `bin/`. `lint` runs `go vet`. `test`
 runs the installer and image checks, then tests Go packages serially with
 a temporary PostgreSQL 18 container and a fresh database per package.
-This requires Docker and the Compose plugin. The task ignores any application
-`DATABASE_URL` and skips live end-to-end requests. Allow up to 25 minutes per
-Go package.
+This requires Docker and the Compose plugin. The task ignores application
+database settings and disables live Redis, S3, MCP and end-to-end tests
+even if configured in your shell. Allow up to 25 minutes per Go package.
 
 The [Standalone commands](deploy/standalone/README.md) also work through
 mise from a dedicated checkout. They use the same Docker volumes and
