@@ -697,14 +697,18 @@ func TestAdmitRejectsWithdrawnCapability(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, query := range []string{
-		"UPDATE worker_identities SET dispatch_enabled=false WHERE worker_id=$1",
+		"UPDATE worker_identities SET operator_paused=true WHERE worker_id=$1",
+		"UPDATE worker_identities SET operator_paused=false,dispatch_enabled=false WHERE worker_id=$1",
 		"UPDATE worker_identities SET dispatch_enabled=true,revoked_at=now() WHERE worker_id=$1",
 	} {
 		if _, err := pool.Exec(ctx, query, cap.workerID); err != nil {
 			t.Fatal(err)
 		}
-		_, err := store.Admit(ctx, AdmitInput{ClientID: client, Name: name, Version: 1, SourceFormat: "jpg", Deadline: time.Now().Add(10 * time.Minute), Budgets: imageBudget()})
-		if !errors.Is(err, ErrRejected) {
+		in := AdmitInput{ClientID: client, Name: name, Version: 1, SourceFormat: "jpg", Deadline: time.Now().Add(10 * time.Minute), Budgets: imageBudget()}
+		if _, err := store.FirstEngine(ctx, in); !errors.Is(err, ErrRejected) {
+			t.Fatalf("upload after withdrawal: %v", err)
+		}
+		if _, err := store.Admit(ctx, in); !errors.Is(err, ErrRejected) {
 			t.Fatalf("admission after withdrawal: %v", err)
 		}
 	}

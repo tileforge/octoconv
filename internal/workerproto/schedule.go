@@ -1895,15 +1895,21 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 	// that lock first so digest, version and schema refer to one approval.
 	var maxSlots int
 	var digest string
-	var enabled bool
+	var enabled, paused bool
 	if err := tx.QueryRow(ctx, `
-		SELECT max_slots, manifest_sha256, dispatch_enabled AND revoked_at IS NULL FROM worker_identities WHERE worker_id = $1 FOR UPDATE`, sess.WorkerID).Scan(&maxSlots, &digest, &enabled); err != nil {
+		SELECT max_slots, manifest_sha256, dispatch_enabled AND revoked_at IS NULL, operator_paused
+		FROM worker_identities WHERE worker_id = $1 FOR UPDATE`, sess.WorkerID).Scan(&maxSlots, &digest, &enabled, &paused); err != nil {
 		return claimDecision{}, fmt.Errorf("lock identity: %w", err)
 	}
 	if !enabled {
 		wire := emptyPull(cancelIDs)
 		wire.Control.Drain = true
 		return claimDecision{wire: wire, emptyNow: true}, nil
+	}
+	if paused {
+		// Keep the normal long poll. A drain would restart supervised workers
+		// repeatedly, and enabling the role should work on the same connection.
+		return claimDecision{wire: emptyPull(cancelIDs)}, nil
 	}
 	var capabilityID string
 	var capabilityVersion int

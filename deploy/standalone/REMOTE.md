@@ -196,6 +196,13 @@ credentials. Recreate the container once using step 4 to automate this.
 For an expired certificate or a lost pending key, withdraw the old replica
 and join with a new invitation into a fresh directory.
 
+## Monitor and pause a role
+
+On the Core host, run `docker compose exec -T core octoconv worker status cad-render`
+to see sessions of local and remote replicas. [Worker management](README.md#manage-workers)
+covers JSON output, pausing assignments and draining sessions. Pausing
+applies to the whole role and allows certificate renewal to continue.
+
 ## Revoke access
 
 Each instance gets a distinct key and serial number. Instances of one
