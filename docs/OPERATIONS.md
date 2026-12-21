@@ -108,11 +108,14 @@ work, because an admitted job is already consuming the allowance it was admitted
 job leaves that count only on a terminal transition, and a job that never reaches one holds
 part of its client's budget with no time bound — again on every subsequent UTC day.
 
-That is the price of the daily cap being real, not a defect. But stuck jobs normally clear
-through the reconciler's sweeper, and that sweeper runs inside **`cmd/webhook-worker`** under
-a fleet-wide advisory lock. **With every webhook-worker down, stranded jobs stop being
-recovered** — so "clients are running out of quota" can be a symptom of a stopped
-webhook-worker rather than of client traffic.
+For Worker Protocol jobs, check Core and the worker sessions. The API process
+runs the [protocol reconciler](../internal/workerproto/reconcile.go). A paused role
+can leave jobs queued until dispatch resumes or their deadlines expire.
+
+The webhook worker handles missing webhook deliveries and retention. It also
+fails stale legacy jobs that already reached their recovery cap. Older jobs
+below the cap can remain stuck after their conversion queues have been
+retired. Inspect the affected jobs and cancel obsolete work explicitly.
 
 ```bash
 go run ./cmd/manage-clients list-inflight                # everything holding budget
