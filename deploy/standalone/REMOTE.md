@@ -46,7 +46,7 @@ The HTTPS relay has its own server certificate and a read-only mount for a
 Unix socket. It has no CA key, invitation store or database credentials.
 
 `REMOTE_WORKERS` is a comma-separated allowlist of individual capabilities.
-Choose `archive`, `image`, `cad-render`, `cad-convert`, `caddraw-render`,
+Choose `archive`, `image`, `imagepdf`, `document`, `cad-render`, `cad-convert`, `caddraw-render`,
 `caddraw-convert`, `audio`, `av`, `html`, `ocr`, `pandoc`, `probe` or `tectonic`.
 The alias `cad` selects only `cad-render`. A role enabled only here needs no local
 worker image. `COMPOSE_PROFILES` independently selects local worker families.
@@ -122,9 +122,49 @@ for CAD, the correct stack. The private key is a separate file. Keep the
 directory private and mount it read-only. Remove both copies of the spent
 invitation. A normal restart uses these credentials without a new token.
 
-For a different worker, use the prefix and executable from its entrypoint
+For Document, follow the dedicated procedure below. For other workers,
+use the prefix and executable from the entrypoint
 in [compose.yaml](compose.yaml). For example, use `remote ARCHIVE
 /usr/local/bin/archive-worker` for the archive worker.
+
+### Remote Document worker
+
+Use `--type document` in step 2 and `--out "$HOME/document-identity"`
+in step 3. Joining verifies the identity and a zero-slot session. Run the
+sandbox check separately on the Linux host before serving jobs. Use a
+kernel with Landlock ABI 3 or newer.
+
+Run these commands in Bash from the Core repository root as the same
+unprivileged user that joined. Both invocations use a read-only root and
+private temporary filesystems. LibreOffice can unlink files in `/tmp`
+to clean up IPC sockets. Never bind-mount the host's temporary directories.
+
+```bash
+set -euo pipefail
+uid=$(id -u)
+gid=$(id -g)
+test "$uid" -ne 0
+docker build -t octoconv-document-remote \
+  'https://github.com/tileforge/octoconv-worker-document.git#f1e814eefcbafa4add844065f2a184604c9a3d2c'
+isolation=(
+  --user "$uid:$gid" --read-only --cap-drop ALL
+  --security-opt no-new-privileges:true
+  --tmpfs "/tmp:rw,noexec,nosuid,nodev,mode=0700,uid=$uid,gid=$gid"
+  --tmpfs "/var/tmp:rw,noexec,nosuid,nodev,mode=0700,uid=$uid,gid=$gid"
+)
+docker run --rm --network none "${isolation[@]}" \
+  octoconv-document-remote --check-sandbox
+docker run -d --name document --restart unless-stopped --init \
+  "${isolation[@]}" --env-file "$HOME/document-identity/worker.env" \
+  -v "$HOME/document-identity:/identity:ro" \
+  -v "$PWD/deploy/standalone/launch.sh:/launcher:ro" \
+  --entrypoint /bin/sh octoconv-document-remote \
+  /launcher remote DOCUMENT /usr/local/bin/document-worker
+```
+
+The worker repeats its check at every start. If the check fails, keep the
+worker offline and fix the reported engine or kernel prerequisite.
+Use `$HOME/document-identity` for renewal in step 5.
 
 ## 5. Enable automatic renewal on the remote host
 
@@ -155,6 +195,13 @@ Existing workers started without the launcher need a restart to load new
 credentials. Recreate the container once using step 4 to automate this.
 For an expired certificate or a lost pending key, withdraw the old replica
 and join with a new invitation into a fresh directory.
+
+## Monitor and pause a role
+
+On the Core host, run `docker compose exec -T core octoconv worker status cad-render`
+to see sessions of local and remote replicas. [Worker management](README.md#manage-workers)
+covers JSON output, pausing assignments and draining sessions. Pausing
+applies to the whole role and allows certificate renewal to continue.
 
 ## Revoke access
 

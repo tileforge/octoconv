@@ -16,6 +16,24 @@ really pings Postgres, Redis and S3.
 | `GET /v1/formats` | Supported operations and format pairs, from the live registry |
 | `/v1/presets` | Named conversion presets: create, list, show, update, deactivate |
 | `/v1/system/presets`, `/v1/system/usage` | Operator-only; non-operators get `404`, never `403` |
+| `GET /v1/system/workers?include=dispatch` | Operator list of workers, dispatch state and open sessions |
+| `POST /v1/system/workers/{worker_id}/disable` | Pause new assignments for every replica |
+| `POST /v1/system/workers/{worker_id}/enable` | Resume a paused worker |
+| `POST /v1/system/workers/{worker_id}/drain` | Drain sessions that are currently open |
+
+**Worker controls**
+
+For clients in `OPERATOR_CLIENT_IDS`, `GET /v1/formats` advertises
+`X-Octoconv-Workers: dispatch` when the worker catalog is installed. Every
+worker route independently checks operator access. Non-operators receive
+`404`. Omit `include=dispatch` for the original list response.
+
+The `dispatch` field is `enabled`, `disabled` (operator pause), `inactive`
+(profile removed) or `revoked`. An enabled worker can have zero ready
+sessions. A paused worker can still report ready sessions and finish work.
+Pause and resume are idempotent and return `204` without a response body.
+Unknown, inactive and revoked targets return `404`. Draining returns the
+worker and its open sessions with `200` and leaves dispatch unchanged.
 
 **Status semantics**
 
@@ -29,10 +47,10 @@ really pings Postgres, Redis and S3.
   `GET /healthz` with a body), waits at most 500 ms for the rest of a body the route does not
   read: a body that has not arrived by then is dropped and the connection closes after the
   answer; one that arrives in time keeps the connection
-- A JSON request body (`POST` and `PUT` on `/v1/presets` and `/v1/system/presets`) has to
-  arrive in full within 1250 ms of the moment the server starts reading it: a body still
-  incomplete then is answered with `400` and `code: "invalid_request"`, and the connection
-  closes after the answer
+- A JSON request body must arrive in full within 1250 ms of the first read.
+  This includes `POST /v1/system/workflows`, which accepts at most 8192 bytes.
+  Oversized or invalid JSON returns `400` with `invalid_request`. If the deadline
+  expires, the API returns the same error and the connection closes.
 - A job belonging to another client, or one that doesn't exist → `404`; the API never
   confirms the existence of jobs you don't own
 - Over the rate limit → `429` with `Retry-After` and `code: "rate_limited"`

@@ -256,7 +256,8 @@ type Server struct {
 	// caller that leaves Config.EngineTimeouts nil gets the seven-engine
 	// default map (see NewServer), never an empty map that would silently
 	// report every engine's ceiling as 0.
-	engineTimeouts map[string]time.Duration
+	engineTimeouts    map[string]time.Duration
+	imagePDFAdmission bool
 }
 
 // inspectRateLimit is the chi middleware constructor Plan 58-07's POST
@@ -277,8 +278,7 @@ func (s *Server) SetCancelPublisher(p CancelPublisher) {
 	s.cancelPublisher = p
 }
 
-// CapabilityCatalog is the approved capability lookup consulted after the
-// conversion registry has already chosen an engine.
+// CapabilityCatalog resolves active approvals, including protocol-only pairs.
 type CapabilityCatalog interface {
 	Lookup(ctx context.Context, operation, source, target string) (workerproto.Match, bool, error)
 }
@@ -290,10 +290,11 @@ func (s *Server) SetCapabilityCatalog(catalog CapabilityCatalog) {
 	s.catalog = catalog
 }
 
-// WorkerAdmin is the operator read of open sessions and the drain stamp.
+// WorkerAdmin supplies operator-only session monitoring and dispatch controls.
 type WorkerAdmin interface {
 	ListWorkers(ctx context.Context) ([]workerproto.WorkerView, error)
 	DrainWorker(ctx context.Context, workerID uuid.UUID) (workerproto.WorkerView, error)
+	SetWorkerPaused(ctx context.Context, workerID uuid.UUID, paused bool) error
 }
 
 // SetWorkerAdmin installs the catalog behind the operator worker routes.
@@ -449,6 +450,9 @@ type Config struct {
 	// zero-second ceiling (engineTimeoutSeconds' own documented behavior
 	// for a non-positive duration), it is not backfilled from the default.
 	EngineTimeouts map[string]time.Duration
+
+	// ImagePDFAdmission gates new work independently of worker pulls during rolling upgrades.
+	ImagePDFAdmission bool
 }
 
 // NewServer builds an API server. resolver authenticates every /v1 request
@@ -719,5 +723,6 @@ func NewServer(repo Repo, storage Storage, queue Enqueuer, presets PresetRepo, p
 		intakeMinRate:                intakeMinBytesPerSecond,
 		inspectRateRPM:               cfg.InspectRateLimitRPM,
 		engineTimeouts:               cfg.EngineTimeouts,
+		imagePDFAdmission:            cfg.ImagePDFAdmission,
 	}
 }

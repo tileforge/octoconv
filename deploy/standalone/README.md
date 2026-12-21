@@ -87,6 +87,9 @@ The browser calls `/v1` on the UI origin. Its proxy forwards requests
 to `http://core:8090` even when the host API port changes. The UI has
 no worker credentials, database access or signing volumes.
 
+For the **Воркеры** tab, follow [Web access for operators](#web-access-for-operators).
+Use a dedicated operator client. Ordinary keys retain the task and format views.
+
 This profile is for a local workspace. Core counts `/v1` requests from one
 UI proxy together before authentication (60 requests per minute by default).
 A busy tab can cause HTTP 429 in other tabs or clients using that proxy.
@@ -135,6 +138,8 @@ included. The optional profiles use these capabilities.
 | Profile | Operations |
 |---|---|
 | `image` | Image conversion |
+| `imagepdf` | A single PNG image to a one-page PDF |
+| `document` | LibreOffice conversions between Office and OpenDocument formats and PDF export |
 | `cad` | Four independent workers for 3D conversion, 3D previews, drawing conversion and drawing previews |
 | `audio` | Local transcription with the worker's packaged model |
 | `av` | Audio and video conversion |
@@ -144,14 +149,102 @@ included. The optional profiles use these capabilities.
 | `probe` | Content sanitization |
 | `tectonic` | LaTeX to PDF |
 
-Only the capabilities supported by the current core registry are bundled.
-The published Document and ImagePDF clients still send protocol v1. Core
-requires v2. Those clients need an upgrade before enrollment. Webhook
-delivery remains a separate service.
+Document and ImagePDF are independent of the `image` profile. For both
+workers set `COMPOSE_PROFILES=document,imagepdf` and rebuild. The Document
+worker requires Linux Landlock ABI 3 or newer. Keep the two temporary
+filesystems private to each Document container. The startup check must
+successfully render a sample and verify denied access outside the job.
+Webhook delivery remains a separate service.
+
+ImagePDF requires the approved `octoconv.convert.imagepdf` manifest.
+Standalone runs admission and scheduling in the same Core container, so
+`IMAGEPDF_ADMISSION_ENABLED` defaults to `true` here. Set it to `false`
+before a rollback to stop new work while keeping the worker profile
+enabled for existing jobs. See [ImagePDF rollout](../../docs/OPERATIONS.md#imagepdf-rollout).
+
+Core lists PNG to PDF under `operations.convert.image` while the role is enabled.
+Submit one PNG with `operation=convert` and `target=pdf`. The client quota
+and attempt timeout use the image class. Assignments are exclusive to
+ImagePDF. Disabling the role removes this pair from discovery and new jobs.
+
+On a disposable installation with both profiles, run
+`bash smoke-pdf.sh` from `deploy/standalone`. The script needs Bash,
+curl, Python 3 and Poppler's `pdfinfo`. It submits the sample PNG and ODT,
+downloads both signed results with the installation CA, verifies a single
+page in each PDF and revokes the temporary client key. The jobs remain
+in history.
 
 Drain outstanding work before removing a profile. Run `docker compose down`
 with the original profile list, edit `.env` and start again. On startup, configuration stops dispatch to removed profiles, including new
 workflow admissions. It preserves the identity and approval for reactivation.
+
+## Manage workers
+
+Run these commands from `deploy/standalone` on the Core host. Core reads
+its mounted database credential. No additional key or port is needed.
+
+```sh
+docker compose exec -T core octoconv worker list
+docker compose exec -T core octoconv worker status archive
+docker compose exec -T core octoconv worker list --json
+```
+
+Use the exact role shown by `list` (for example `cad-render`) or its UUID.
+One row covers all local and remote replicas of the same role. A dash in
+the role column means the local catalog could not verify the name. Use
+the UUID after checking the identity. `status ROLE --json` returns one
+object with session IDs, last heartbeats and active attempts. `list --json`
+returns an array.
+
+| Dispatch | Meaning |
+|---|---|
+| `enabled` | Core can assign work when a session has capacity. |
+| `disabled` | An operator paused this role. |
+| `inactive` | The deployment has removed the profile. Restore it before using `enable`. |
+| `revoked` | The identity has permanently lost access. |
+
+`READY/OPEN` counts responsive, non-draining sessions among open sessions.
+A paused worker can stay connected and ready. `ACTIVE` counts attempts
+still holding slots.
+
+### Web access for operators
+
+Use a dedicated client for the [web workspace](https://github.com/tileforge/octoconv-ui).
+Create it with the command under [Client access](#client-access) and put the
+printed **client UUID** in `deploy/standalone/.env`. Keep the API key private.
+
+```dotenv
+OPERATOR_CLIENT_IDS=<client-uuid>
+```
+
+Run `docker compose up -d --no-deps core` after changing the list. With a UI
+build that supports worker monitoring, enter the client's API key under
+**Настройки** and open **Воркеры**. An empty list grants no operator access.
+Multiple UUIDs are comma-separated. This grants access to all operator
+routes, including system presets, usage and workflows. Remove the UUID and
+recreate Core to withdraw these privileges.
+
+### Pause for maintenance
+
+```sh
+docker compose exec -T core octoconv worker disable archive
+docker compose exec -T core octoconv worker status archive
+# Wait for ACTIVE to reach zero before stopping any replicas.
+# After maintenance, resume dispatch.
+docker compose exec -T core octoconv worker enable archive
+```
+
+`disable` blocks new protocol assignments and removes the role from
+catalog lookup and workflow admission. Running attempts can finish.
+Queued work keeps its original deadlines and may expire during the pause.
+Replicas can still connect and renew certificates. The pause survives
+restarts and profile changes. Upgrade all Core processes before using
+this feature. Older schedulers ignore the pause stored by migration `0036`.
+
+To retire only the sessions currently connected, run
+`docker compose exec -T core octoconv worker drain archive`. New sessions
+can immediately take work, including those started by Docker's restart
+policy. Use `disable` first if the role must stay idle.
 
 ### Withdraw trust
 
@@ -159,12 +252,13 @@ To withdraw a compromised role, run this command on the Core host, replacing
 `image` with the exact worker service name, for example `cad-render`.
 
 ```sh
-docker compose exec -T core /bin/sh /launcher revoke image
+docker compose exec -T core octoconv worker revoke image --confirm
 docker compose stop image
 ```
 
-This permanently disables **all replicas** of that worker UUID in the database,
-closes active sessions and fences their assignments. Already issued object URLs
+The existing `/bin/sh /launcher revoke image` command remains available
+for scripts. Both commands permanently disable **all replicas** of that worker UUID in the database,
+close active sessions and fence their assignments. Already issued object URLs
 can remain valid until expiry. Neither certificate renewal nor a restart restores
 trust. Only use this for compromise. Replacing a revoked identity requires
 a separate operator-managed migration of the capability to a new UUID.

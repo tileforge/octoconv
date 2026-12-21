@@ -15,6 +15,8 @@ var ErrWorkerNotFound = errors.New("worker not found")
 
 // WorkerView is one worker in the operator list.
 type WorkerView struct {
+	// Dispatch is local operator metadata. Preserve the existing HTTP response.
+	Dispatch          string        `json:"-"`
 	WorkerID          string        `json:"worker_id"`
 	CapabilityID      *string       `json:"capability_id"`
 	CapabilityVersion *int          `json:"capability_version"`
@@ -35,6 +37,12 @@ type rowQuery interface {
 
 const workerAdminSQL = `
 SELECT i.worker_id,
+       CASE
+           WHEN i.revoked_at IS NOT NULL THEN 'revoked'
+           WHEN NOT i.dispatch_enabled THEN 'inactive'
+           WHEN i.operator_paused THEN 'disabled'
+           ELSE 'enabled'
+       END,
        c.id,
        c.version,
        s.id,
@@ -82,6 +90,25 @@ func (r *Repo) touchHeartbeat(ctx context.Context, id uuid.UUID) (bool, error) {
 		return false, fmt.Errorf("touch heartbeat: %w", err)
 	}
 	return draining, nil
+}
+
+// ErrWorkerUnavailable indicates an identity outside the active catalog.
+var ErrWorkerUnavailable = errors.New("worker missing, inactive or revoked")
+
+// SetWorkerPaused controls admission and new assignments across sessions.
+// The update serializes with the identity lock taken while claiming a job.
+// Leave credentials, renewals and attempts already in flight alone.
+func (r *Repo) SetWorkerPaused(ctx context.Context, id uuid.UUID, paused bool) error {
+	tag, err := r.pool.Exec(ctx, `
+		UPDATE worker_identities SET operator_paused = $2
+		WHERE worker_id = $1 AND dispatch_enabled AND revoked_at IS NULL`, id, paused)
+	if err != nil {
+		return fmt.Errorf("change worker pause: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrWorkerUnavailable
+	}
+	return nil
 }
 
 // DrainWorker stamps drain_at on sessions that are already open and returns that worker.
@@ -147,6 +174,7 @@ func collectWorkers(ctx context.Context, q rowQuery, workerID *uuid.UUID) ([]Wor
 	for rows.Next() {
 		var (
 			id       uuid.UUID
+			dispatch string
 			capID    *string
 			capVer   *int
 			session  *uuid.UUID
@@ -154,13 +182,14 @@ func collectWorkers(ctx context.Context, q rowQuery, workerID *uuid.UUID) ([]Wor
 			beat     *time.Time
 			attempts int
 		)
-		if err := rows.Scan(&id, &capID, &capVer, &session, &state, &beat, &attempts); err != nil {
+		if err := rows.Scan(&id, &dispatch, &capID, &capVer, &session, &state, &beat, &attempts); err != nil {
 			return nil, fmt.Errorf("scan worker: %w", err)
 		}
 		view, ok := grouped[id]
 		if !ok {
 			view = &WorkerView{
 				WorkerID:          id.String(),
+				Dispatch:          dispatch,
 				CapabilityID:      capID,
 				CapabilityVersion: capVer,
 				Sessions:          []SessionView{},

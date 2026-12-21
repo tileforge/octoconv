@@ -80,17 +80,8 @@ func main() {
 
 	sweeper := reconciler.NewSweeper(repo, qc, reconciler.Config{
 		QueuedStaleAfter: envDuration("RECONCILER_QUEUED_STALE_AFTER", 90*time.Second),
-		// Raised from the pre-v1.7 5m default to 15m (SC4's env
-		// precondition, 31-RESEARCH.md Pitfall 2 option 1): the global
-		// ActiveStaleAfter threshold must comfortably exceed
-		// AUDIO_ENGINE_TIMEOUT (600s placeholder) or the reconciler would
-		// re-enqueue a still-legitimately-running audio job as "stale" well
-		// before it could finish. The actual double-processing safety
-		// property is held by AudioUniqueTTL + asynq.ErrDuplicateTask
-		// (Plan 01), not by this threshold -- this raise only accepts a
-		// longer image/document/html staleness-detection latency in
-		// exchange, a documented and accepted tradeoff (a .env.example note
-		// lands in Plan 04 alongside the real AUDIO_ENGINE_TIMEOUT value).
+		// Applies to active legacy jobs and to the grace period for
+		// missing webhook deliveries. Core handles protocol leases.
 		ActiveStaleAfter: envDuration("RECONCILER_ACTIVE_STALE_AFTER", 15*time.Minute),
 		SweepInterval:    envDuration("RECONCILER_SWEEP_INTERVAL", 1*time.Minute),
 		MaxRecoveries:    envInt("RECONCILER_MAX_RECOVERIES", 3),

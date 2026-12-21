@@ -86,6 +86,7 @@ func TestUIProfile(t *testing.T) {
 	for _, tc := range []struct{ profiles, port, image string }{
 		{"", "", ""},
 		{"ui", "", ""},
+		{"ui,document,imagepdf", "", ""},
 		{"ui,image,cad,audio", "18080", "octoconv-ui:local"},
 	} {
 		t.Run("profiles="+tc.profiles, func(t *testing.T) {

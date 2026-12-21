@@ -704,8 +704,29 @@ func TestSecondFormatClaimRollsBack(t *testing.T) {
 	}
 }
 
+func TestImagePDFContract(t *testing.T) {
+	raw := string(readPositiveFixture(t, "manifest-imagepdf.json"))
+	for _, tc := range []struct{ name, old, new string }{
+		{"other operation", `"convert"`, `"render"`},
+		{"other version", `"version": 1`, `"version": 2`},
+		{"other pair", `"to": "pdf"`, `"to": "jpg"`},
+		{"multiple outputs", `"max": 1`, `"max": 2`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			changed := strings.ReplaceAll(raw, tc.old, tc.new)
+			if changed == raw {
+				t.Fatal("fixture did not change")
+			}
+			if _, err := parseManifest([]byte(changed)); err == nil {
+				t.Fatal("unexpected ImagePDF approval")
+			}
+		})
+	}
+}
+
 func TestImagepdfApproveHasNoLegacyEngine(t *testing.T) {
 	pool := testPool(t)
+	t.Cleanup(func() { resetWorkerState(t, pool) })
 	resetWorkerState(t, pool)
 	repo := NewRepo(pool)
 	workerID := uuid.New()

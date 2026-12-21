@@ -42,6 +42,8 @@ services:
       - tls-storage:/provision/storage
       - tls-archive:/provision/archive
       - tls-image:/provision/image
+      - tls-document:/provision/document
+      - tls-imagepdf:/provision/imagepdf
       - tls-cad-convert:/provision/cad-convert
       - tls-cad-render:/provision/cad-render
       - tls-caddraw-convert:/provision/caddraw-convert
@@ -73,6 +75,8 @@ services:
       - tls-storage:/provision/storage
       - tls-archive:/provision/archive
       - tls-image:/provision/image
+      - tls-document:/provision/document
+      - tls-imagepdf:/provision/imagepdf
       - tls-cad-convert:/provision/cad-convert
       - tls-cad-render:/provision/cad-render
       - tls-caddraw-convert:/provision/caddraw-convert
@@ -164,6 +168,9 @@ services:
     environment:
       <<: *core-env
       API_ADDR: ":8090"
+      OPERATOR_CLIENT_IDS: "${OPERATOR_CLIENT_IDS:-}"
+      # Core serves both API and worker pulls. The role also needs an active approval.
+      IMAGEPDF_ADMISSION_ENABLED: "${IMAGEPDF_ADMISSION_ENABLED:-true}"
       REDIS_ADDR: redis:6379
     ports:
       - "127.0.0.1:${API_PORT:-8090}:8090"
@@ -207,6 +214,31 @@ services:
     entrypoint: ["/bin/sh", "/launcher", "worker", "ARCHIVE", "/usr/local/bin/archive-worker"]
     volumes:
       - tls-archive:/identity:ro
+
+  document:
+    <<: *worker
+    profiles: [document]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-document.git#f1e814eefcbafa4add844065f2a184604c9a3d2c
+    entrypoint: ["/bin/sh", "/launcher", "worker", "DOCUMENT", "/usr/local/bin/document-worker"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=0700,uid=65534,gid=65534
+      - /var/tmp:rw,noexec,nosuid,nodev,mode=0700,uid=65534,gid=65534
+    volumes:
+      - tls-document:/identity:ro
+
+  imagepdf:
+    <<: *worker
+    profiles: [imagepdf]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-imagepdf.git#ff7e0e5c463b30d6da546c7054b8d4114216c95b
+    entrypoint: ["/bin/sh", "/launcher", "worker", "IMAGEPDF", "python", "-m", "octoconv_worker_imagepdf"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777
+    volumes:
+      - tls-imagepdf:/identity:ro
 
   image:
     <<: *worker
@@ -425,6 +457,8 @@ volumes:
   tls-storage:
   tls-archive:
   tls-image:
+  tls-document:
+  tls-imagepdf:
   tls-cad-convert:
   tls-cad-render:
   tls-caddraw-convert:

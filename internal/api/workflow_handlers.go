@@ -20,16 +20,16 @@ import (
 )
 
 func (s *Server) admitWorkflow(w http.ResponseWriter, r *http.Request, operation, correlationID string) {
-	if operation != operationConv || r.FormValue(formFieldPreset) != "" || r.FormValue(formFieldTarget) != "" {
+	if operation != operationConv || r.Form.Get(formFieldPreset) != "" || r.Form.Get(formFieldTarget) != "" {
 		writeError(w, http.StatusUnprocessableEntity, errcode.InvalidRequest, "workflow cannot be combined with preset or target")
 		return
 	}
-	name, version, ok := parseWorkflowRef(r.FormValue(formFieldWorkflow))
+	name, version, ok := parseWorkflowRef(r.Form.Get(formFieldWorkflow))
 	if !ok {
 		writeError(w, http.StatusUnprocessableEntity, errcode.InvalidRequest, "invalid workflow")
 		return
 	}
-	deadline, err := time.Parse(time.RFC3339, r.FormValue(formFieldDeadline))
+	deadline, err := time.Parse(time.RFC3339, r.Form.Get(formFieldDeadline))
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, errcode.InvalidRequest, "invalid deadline")
 		return
@@ -38,22 +38,29 @@ func (s *Server) admitWorkflow(w http.ResponseWriter, r *http.Request, operation
 		writeError(w, http.StatusInternalServerError, errcode.InternalError, "failed to create job")
 		return
 	}
-	file, header, err := r.FormFile(formFieldFile)
+	// handleCreateJob has already parsed the entire form under its intake slot.
+	if r.MultipartForm == nil || len(r.MultipartForm.File[formFieldFile]) == 0 {
+		writeError(w, http.StatusBadRequest, errcode.MissingFile, "missing file")
+		return
+	}
+	files := r.MultipartForm.File[formFieldFile]
+	if len(files) > 1 {
+		writeError(w, http.StatusUnprocessableEntity, errcode.InvalidRequest, "this conversion accepts a single file")
+		return
+	}
+	header := files[0]
+	file, err := header.Open()
 	if err != nil {
 		writeError(w, http.StatusBadRequest, errcode.MissingFile, "missing file")
 		return
 	}
 	defer file.Close()
-	if r.MultipartForm != nil && len(r.MultipartForm.File[formFieldFile]) > 1 {
-		writeError(w, http.StatusUnprocessableEntity, errcode.InvalidRequest, "this conversion accepts a single file")
-		return
-	}
 	source := convert.NormalizeFormat(strings.TrimPrefix(path.Ext(path.Base(header.Filename)), "."))
 	if source == "" {
 		writeError(w, http.StatusBadRequest, errcode.InvalidRequest, "cannot determine source format from filename")
 		return
 	}
-	callbackURL := r.FormValue(formFieldCallbackURL)
+	callbackURL := r.Form.Get(formFieldCallbackURL)
 	if callbackURL != "" {
 		if err := validateCallbackURL(callbackURL); err != nil {
 			writeError(w, http.StatusBadRequest, errcode.InvalidRequest, "invalid callback_url")
@@ -66,26 +73,29 @@ func (s *Server) admitWorkflow(w http.ResponseWriter, r *http.Request, operation
 	}
 	client, _ := auth.ClientFromContext(r.Context())
 	engine, err := s.workflows.FirstEngine(r.Context(), workflow.AdmitInput{
-		ClientID:     client.ID,
-		Name:         name,
-		Version:      version,
-		SourceFormat: source,
-		Deadline:     deadline,
-		Budgets:      s.engineTimeouts,
+		AllowImagePDF: s.imagePDFAdmission,
+		ClientID:      client.ID,
+		Name:          name,
+		Version:       version,
+		SourceFormat:  source,
+		Deadline:      deadline,
+		Budgets:       s.engineTimeouts,
 	})
-	if err != nil && !errors.Is(err, workflow.ErrRejected) {
+	if errors.Is(err, workflow.ErrRejected) {
+		writeError(w, http.StatusUnprocessableEntity, errcode.InvalidRequest, "invalid workflow")
+		return
+	}
+	if err != nil {
 		writeError(w, http.StatusInternalServerError, errcode.InternalError, "failed to create job")
 		return
 	}
-	if err == nil {
-		if limit, perFormat, gated := s.sizeLimit(engine, source); gated && header.Size > limit {
-			msg := "file exceeds size limit for this conversion type"
-			if perFormat {
-				msg = formatLimitMessage(source, limit)
-			}
-			writeError(w, http.StatusRequestEntityTooLarge, errcode.PayloadTooLarge, msg)
-			return
+	if limit, perFormat, gated := s.sizeLimit(engine, source); gated && header.Size > limit {
+		msg := "file exceeds size limit for this conversion type"
+		if perFormat {
+			msg = formatLimitMessage(source, limit)
 		}
+		writeError(w, http.StatusRequestEntityTooLarge, errcode.PayloadTooLarge, msg)
+		return
 	}
 	jobID := uuid.New()
 	filename := path.Base(header.Filename)
@@ -96,6 +106,7 @@ func (s *Server) admitWorkflow(w http.ResponseWriter, r *http.Request, operation
 		return
 	}
 	jobID, err = s.workflows.Admit(r.Context(), workflow.AdmitInput{
+		AllowImagePDF:   s.imagePDFAdmission,
 		ClientID:        client.ID,
 		Name:            name,
 		Version:         version,
@@ -104,7 +115,7 @@ func (s *Server) admitWorkflow(w http.ResponseWriter, r *http.Request, operation
 		Budgets:         s.engineTimeouts,
 		InputBytes:      header.Size,
 		CallbackURL:     callbackURL,
-		ProgressWebhook: callbackURL != "" && r.FormValue(formFieldProgressWebhook) == "true",
+		ProgressWebhook: callbackURL != "" && r.Form.Get(formFieldProgressWebhook) == "true",
 		CorrelationID:   correlationID,
 		JobID:           jobID,
 		File: &workflow.AdmitFile{

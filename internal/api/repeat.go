@@ -152,7 +152,11 @@ func (s *Server) handleRepeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := convert.NormalizeFormat(request.Target)
-	engine, ok := convert.Default.EngineForOp(request.Operation, source.job.SourceFormat, target)
+	engine, _, ok, err := s.resolveJobPair(ctx, request.Operation, source.job.SourceFormat, target)
+	if err != nil {
+		writeError(w, 500, errcode.InternalError, "failed to check conversion")
+		return
+	}
 	if !ok {
 		writeError(w, 422, errcode.UnsupportedConversion, "unsupported conversion")
 		return

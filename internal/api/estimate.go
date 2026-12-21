@@ -332,6 +332,12 @@ func (s *Server) availableOperations(ctx context.Context, clientID uuid.UUID, de
 			}
 		}
 	}
+	if detected == "png" {
+		if _, ok, err := s.imagePDF(ctx); err == nil && ok {
+			pending = append(pending, pendingOffer{operation: convert.OperationConvert, target: "pdf", engine: convert.EngineImage})
+			engines[convert.EngineImage] = true
+		}
+	}
 	if len(pending) == 0 {
 		return offers
 	}

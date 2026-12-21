@@ -33,6 +33,7 @@ func (s *Server) handleSystemWorkflowPublish(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusInternalServerError, errcode.InternalError, "failed to publish workflow")
 		return
 	}
+	r.Body = smallBodyReader(w, r.Body, smallBodyMaxBytes)
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	var body struct {
@@ -75,11 +76,12 @@ func (s *Server) handleSystemWorkflowPublish(w http.ResponseWriter, r *http.Requ
 		})
 	}
 	stored, err := s.workflows.Publish(r.Context(), workflow.PublishInput{
-		Name:      body.Name,
-		Version:   body.Version,
-		ClientIDs: body.ClientIDs,
-		Steps:     steps,
-		Budgets:   s.engineTimeouts,
+		AllowImagePDF: s.imagePDFAdmission,
+		Name:          body.Name,
+		Version:       body.Version,
+		ClientIDs:     body.ClientIDs,
+		Steps:         steps,
+		Budgets:       s.engineTimeouts,
 	})
 	if errors.Is(err, workflow.ErrRejected) {
 		writeError(w, http.StatusUnprocessableEntity, errcode.InvalidRequest, "invalid workflow")

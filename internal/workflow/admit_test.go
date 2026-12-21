@@ -101,7 +101,7 @@ func TestAdmitRejectsRequiredParameter(t *testing.T) {
 	}
 }
 
-func TestAdmitRejectsImagePDF(t *testing.T) {
+func TestAdmitRejectsInvalidImagePDF(t *testing.T) {
 	pool := testPool(t)
 	store := NewStore(pool)
 	cap := insertCapability(t, pool, capabilitySpec{id: imagepdfCapability})
@@ -117,7 +117,7 @@ func TestAdmitRejectsImagePDF(t *testing.T) {
 		t.Fatalf("insert grant: %v", err)
 	}
 	beforeJobs, beforeSnaps := ownedCounts(t, pool, clientID, name)
-	_, err := store.Admit(context.Background(), AdmitInput{
+	_, err := store.Admit(context.Background(), AdmitInput{AllowImagePDF: true,
 		ClientID: clientID, Name: name, Version: 1, SourceFormat: "jpg",
 		Deadline: time.Now().Add(10 * time.Minute), Budgets: imageBudget(),
 	})
@@ -697,14 +697,18 @@ func TestAdmitRejectsWithdrawnCapability(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, query := range []string{
-		"UPDATE worker_identities SET dispatch_enabled=false WHERE worker_id=$1",
+		"UPDATE worker_identities SET operator_paused=true WHERE worker_id=$1",
+		"UPDATE worker_identities SET operator_paused=false,dispatch_enabled=false WHERE worker_id=$1",
 		"UPDATE worker_identities SET dispatch_enabled=true,revoked_at=now() WHERE worker_id=$1",
 	} {
 		if _, err := pool.Exec(ctx, query, cap.workerID); err != nil {
 			t.Fatal(err)
 		}
-		_, err := store.Admit(ctx, AdmitInput{ClientID: client, Name: name, Version: 1, SourceFormat: "jpg", Deadline: time.Now().Add(10 * time.Minute), Budgets: imageBudget()})
-		if !errors.Is(err, ErrRejected) {
+		in := AdmitInput{ClientID: client, Name: name, Version: 1, SourceFormat: "jpg", Deadline: time.Now().Add(10 * time.Minute), Budgets: imageBudget()}
+		if _, err := store.FirstEngine(ctx, in); !errors.Is(err, ErrRejected) {
+			t.Fatalf("upload after withdrawal: %v", err)
+		}
+		if _, err := store.Admit(ctx, in); !errors.Is(err, ErrRejected) {
 			t.Fatalf("admission after withdrawal: %v", err)
 		}
 	}

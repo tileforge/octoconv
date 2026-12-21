@@ -1895,15 +1895,21 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 	// that lock first so digest, version and schema refer to one approval.
 	var maxSlots int
 	var digest string
-	var enabled bool
+	var enabled, paused bool
 	if err := tx.QueryRow(ctx, `
-		SELECT max_slots, manifest_sha256, dispatch_enabled AND revoked_at IS NULL FROM worker_identities WHERE worker_id = $1 FOR UPDATE`, sess.WorkerID).Scan(&maxSlots, &digest, &enabled); err != nil {
+		SELECT max_slots, manifest_sha256, dispatch_enabled AND revoked_at IS NULL, operator_paused
+		FROM worker_identities WHERE worker_id = $1 FOR UPDATE`, sess.WorkerID).Scan(&maxSlots, &digest, &enabled, &paused); err != nil {
 		return claimDecision{}, fmt.Errorf("lock identity: %w", err)
 	}
 	if !enabled {
 		wire := emptyPull(cancelIDs)
 		wire.Control.Drain = true
 		return claimDecision{wire: wire, emptyNow: true}, nil
+	}
+	if paused {
+		// Keep the normal long poll. A drain would restart supervised workers
+		// repeatedly, and enabling the role should work on the same connection.
+		return claimDecision{wire: emptyPull(cancelIDs)}, nil
 	}
 	var capabilityID string
 	var capabilityVersion int
@@ -1929,18 +1935,22 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 		WHERE owner_key = $1 AND released_at IS NULL`, sess.WorkerID.String()).Scan(&held); err != nil {
 		return claimDecision{}, fmt.Errorf("count slots: %w", err)
 	}
-	if held >= maxSlots || capabilityID == "octoconv.convert.imagepdf" {
+	if held >= maxSlots {
 		return claimDecision{wire: emptyPull(cancelIDs), emptyNow: true}, nil
 	}
 	if skipped == nil {
 		skipped = []uuid.UUID{}
 	}
 	engine := ""
-	filterCap := false
-	if legacyEngine != nil && *legacyEngine != "" {
+	if capabilityID == ImagePDFCapability {
+		if capabilityVersion != 1 || legacyEngine != nil || sess.ManifestSHA != digest {
+			return claimDecision{wire: emptyPull(cancelIDs), emptyNow: true}, nil
+		}
+		engine = convert.EngineImage
+	} else if legacyEngine != nil {
 		engine = *legacyEngine
-		filterCap = true
 	}
+	filterCap := engine != ""
 	budgets, fallbackSeconds := h.attemptBudgetArgs()
 	var jobID uuid.UUID
 	var storedStep *uuid.UUID
@@ -2006,8 +2016,8 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 	if err != nil {
 		return claimDecision{}, fmt.Errorf("claim job: %w", err)
 	}
-	if clientID != nil && legacyEngine != nil && *legacyEngine != "" {
-		skip, err := h.clientAtCap(ctx, tx, *clientID, *legacyEngine, jobID)
+	if clientID != nil && filterCap {
+		skip, err := h.clientAtCap(ctx, tx, *clientID, engine, jobID)
 		if err != nil {
 			return claimDecision{}, err
 		}
@@ -2115,6 +2125,16 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 	earlyEx, earlyExtracting, err := parseExtraction(earlyOpts)
 	if err != nil {
 		return claimDecision{}, err
+	}
+	if capabilityID == ImagePDFCapability {
+		raw := earlyOpts
+		if earlyExtracting && earlyEx.Phase == "convert" {
+			raw = pairParameters(earlyEx)
+		}
+		params, err := assignmentParameters(raw)
+		if earlyEngine != convert.EngineImage || inputFormat != "png" || outputFormat != "pdf" || err != nil || len(params) != 0 {
+			return claimDecision{skipID: jobID}, nil
+		}
 	}
 	var unpackNames []string
 	if snapshotID == nil && earlyExtracting && earlyEx.Phase == "unpack" && earlyEngine == convert.EngineArchive {
@@ -2412,6 +2432,11 @@ const (
 	claimAttemptBudgetSQL = `COALESCE((($3::jsonb) ->> jobs.engine)::bigint, $4::bigint)`
 	FileLinkMaxTTLSeconds = int(convert.CADDefaultEngineTimeout / time.Second)
 )
+
+// ImageBudgetFits keeps a new image attempt within its signed file links.
+func ImageBudgetFits(budget time.Duration) bool {
+	return budget > 0 && budget <= time.Duration(FileLinkMaxTTLSeconds)*time.Second
+}
 
 func fileLinkIntervalSQL() string {
 	return fmt.Sprintf("now() + make_interval(secs => %d)", FileLinkMaxTTLSeconds)

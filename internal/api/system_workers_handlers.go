@@ -21,10 +21,53 @@ func (s *Server) handleSystemWorkers(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, errcode.InternalError, "failed to list workers")
 		return
 	}
-	if workers == nil {
-		workers = []workerproto.WorkerView{}
+	w.Header().Set("Cache-Control", "private, no-store")
+	// The original SystemWorker schema rejects additional properties.
+	if r.URL.Query().Get("include") != "dispatch" {
+		if workers == nil {
+			workers = []workerproto.WorkerView{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"workers": workers})
+		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"workers": workers})
+	type entry struct {
+		workerproto.WorkerView
+		DispatchState string `json:"dispatch"`
+	}
+	list := make([]entry, len(workers))
+	for i, view := range workers {
+		list[i] = entry{WorkerView: view, DispatchState: view.Dispatch}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"workers": list})
+}
+
+func (s *Server) handleSystemWorkerDisable(w http.ResponseWriter, r *http.Request) {
+	s.setWorkerPaused(w, r, true)
+}
+
+func (s *Server) handleSystemWorkerEnable(w http.ResponseWriter, r *http.Request) {
+	s.setWorkerPaused(w, r, false)
+}
+
+func (s *Server) setWorkerPaused(w http.ResponseWriter, r *http.Request, paused bool) {
+	workerID, err := uuid.Parse(chi.URLParam(r, "worker_id"))
+	if err != nil || workerID == uuid.Nil {
+		writeError(w, http.StatusNotFound, errcode.NotFound, "worker not found")
+		return
+	}
+	if s.workers == nil {
+		writeError(w, http.StatusInternalServerError, errcode.InternalError, "worker administration unavailable")
+		return
+	}
+	err = s.workers.SetWorkerPaused(r.Context(), workerID, paused)
+	switch {
+	case errors.Is(err, workerproto.ErrWorkerUnavailable):
+		writeError(w, http.StatusNotFound, errcode.NotFound, "active worker not found")
+	case err != nil:
+		writeError(w, http.StatusInternalServerError, errcode.InternalError, "failed to change worker dispatch")
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 func (s *Server) handleSystemWorkerDrain(w http.ResponseWriter, r *http.Request) {
