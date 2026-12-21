@@ -83,6 +83,7 @@ func TestComposeTopology(t *testing.T) {
 }
 
 func TestUIProfile(t *testing.T) {
+	const operator = "a40118ba-6261-4f97-a65c-25cf38de8ac6"
 	for _, tc := range []struct{ profiles, port, image string }{
 		{"", "", ""},
 		{"ui", "", ""},
@@ -92,7 +93,7 @@ func TestUIProfile(t *testing.T) {
 		t.Run("profiles="+tc.profiles, func(t *testing.T) {
 			cmd := exec.Command("docker", "compose", "-f", "compose.yaml", "config", "--format", "json")
 			cmd.Dir = "../../deploy/standalone"
-			cmd.Env = append(os.Environ(), "COMPOSE_PROFILES="+tc.profiles, "UI_PORT="+tc.port, "OCTOCONV_UI_IMAGE="+tc.image)
+			cmd.Env = append(os.Environ(), "COMPOSE_PROFILES="+tc.profiles, "UI_PORT="+tc.port, "OCTOCONV_UI_IMAGE="+tc.image, "OPERATOR_CLIENT_IDS="+operator)
 			out, err := cmd.Output()
 			if err != nil {
 				t.Fatal(err)
@@ -100,6 +101,9 @@ func TestUIProfile(t *testing.T) {
 			var cfg struct{ Services map[string]composeService }
 			if err = json.Unmarshal(out, &cfg); err != nil {
 				t.Fatal(err)
+			}
+			if cfg.Services["core"].Environment["OPERATOR_CLIENT_IDS"] != operator {
+				t.Fatal("operator access missing from Core")
 			}
 			s, ok := cfg.Services["ui"]
 			if tc.profiles == "" {

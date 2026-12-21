@@ -58,7 +58,7 @@ the local history.
 
 ## Web workspace
 
-The `ui` profile serves the [OctoConv workspace](https://github.com/tileforge/octoconv-ui)
+The `ui` profile serves [OctoConv UI v0.4.0](https://github.com/tileforge/octoconv-ui/releases/tag/v0.4.0)
 at [http://127.0.0.1:8080](http://127.0.0.1:8080). The default installation
 skips the UI and needs no access to its private image.
 
@@ -217,8 +217,9 @@ printed **client UUID** in `deploy/standalone/.env`. Keep the API key private.
 OPERATOR_CLIENT_IDS=<client-uuid>
 ```
 
-Run `docker compose up -d --no-deps core` after changing the list. With a UI
-build that supports worker monitoring, enter the client's API key under
+Run `docker compose up -d --no-deps core` after changing the list. If the
+workspace is running, run `docker compose restart ui` so the proxy resolves
+the new Core address. In the workspace, enter the client's API key under
 **Настройки** and open **Воркеры**. An empty list grants no operator access.
 Multiple UUIDs are comma-separated. This grants access to all operator
 routes, including system presets, usage and workflows. Remove the UUID and

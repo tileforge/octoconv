@@ -188,7 +188,7 @@ services:
 
   ui:
     profiles: [ui]
-    image: "${OCTOCONV_UI_IMAGE:-ghcr.io/tileforge/octoconv-ui:v0.3.0@sha256:9c7a0ac6eebfa8401bddbb5faca4dcdc25d122559b113617b4098877565316a2}"
+    image: "${OCTOCONV_UI_IMAGE:-ghcr.io/tileforge/octoconv-ui:v0.4.0@sha256:4deb1aeb6c24991cd12fe59bf15217c8d4d4582871e4c5f6df1632ea52423a2c}"
     restart: unless-stopped
     depends_on:
       core:
