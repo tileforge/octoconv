@@ -62,6 +62,8 @@ optional engines, certificate renewal, ports and persistent volumes.
 Enable the [web workspace](deploy/standalone/README.md#web-workspace) with
 `COMPOSE_PROFILES=ui` if you have access to the private UI image.
 
+See [Container images](docs/CONTAINER-IMAGES.md) for the release process and image names.
+
 ## Quick start
 
 Run the archive check from the same directory. It creates a temporary client
