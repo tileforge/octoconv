@@ -18,7 +18,7 @@ and a dedicated checkout. To install from an empty parent directory, review
 the [installer](../../octoconv) and run it from a trusted source.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/tileforge/octoconv/main/octoconv | python3 -I - install
+installer=$(curl -fsSL https://raw.githubusercontent.com/tileforge/octoconv/main/octoconv) && test -n "$installer" && printf '%s\n' "$installer" | python3 -I - install
 ```
 
 This downloads and runs code from `main`, cloning into `./octoconv`. To
@@ -37,8 +37,8 @@ preserved. To change the selection later, edit that file following
 [Choose more workers](#choose-more-workers). The optional `ui` profile
 requires [registry access or a local UI image](#web-workspace).
 
-The command waits for Core and a ready session for each selected worker
-role, then reports the local addresses. Use `--timeout 600` for a longer
+The command waits for Core and a fresh heartbeat from a ready session for
+each selected worker role, then reports the local addresses. Use `--timeout 600` for a longer
 readiness window in seconds. `./octoconv status` shows the containers and
 worker sessions. No client or operator key is created automatically.
 
@@ -76,11 +76,23 @@ name and profile settings as the original installation. Keep custom ports,
 profiles, operator IDs and any remote overlay in `deploy/standalone/.env`.
 Shell environment variables take precedence, as with Compose.
 
-The installer checks for active attempts and missing volumes. It downloads
-missing images and builds the pinned sources before applying the Compose
-change. A failed build leaves running containers in place. The checkout
-may already have advanced. Once a rollout begins, services may restart
-and database migrations may run. There is no automatic database rollback.
+The installer checks for active attempts before fetching and again before
+replacing containers. These checks are snapshots. A queued retry can
+start between the check and the restart. To prevent new assignments
+during maintenance, [pause the affected roles](#pause-for-maintenance)
+and wait for their active counts to reach zero. Resume only the roles
+you paused after the update.
+
+The command records the Compose project and volume names in the checkout's
+Git metadata. It refuses to switch storage, even if a previous attempt
+already advanced Git. Keep this dedicated checkout with the installation.
+A missing remote invitation store also stops the update. Restore the
+matching volumes and configuration before retrying.
+
+Downloads and builds finish before container replacement. A failed build
+leaves running containers in place. The checkout may already have advanced.
+Once a rollout begins, services may restart and database migrations may
+run. There is no automatic database rollback.
 Check `./octoconv status` and the Compose logs, correct the failure and
 rerun the command. Restore the complete backup if needed. No update
 command deletes data volumes or clears an operator pause.

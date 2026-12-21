@@ -52,7 +52,7 @@ Optional engines require Landlock. From an empty parent directory, use
 the following command if you trust the installer on [main](octoconv).
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/tileforge/octoconv/main/octoconv | python3 -I - install
+installer=$(curl -fsSL https://raw.githubusercontent.com/tileforge/octoconv/main/octoconv) && test -n "$installer" && printf '%s\n' "$installer" | python3 -I - install
 ```
 
 This creates a dedicated `octoconv` checkout. To review the source first,

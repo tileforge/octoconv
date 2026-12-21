@@ -60,18 +60,42 @@ def settings(profiles):
     return model
 
 
-def check_project(model, *, updating):
+def check_project(model, *, updating, previous=None):
     """Avoid adopting a different checkout or silently bootstrapping empty volumes."""
     project = model["name"]
     owners = output("docker", "ps", "-a", "--filter", f"label=com.docker.compose.project={project}",
                     "--format", '{{.Label "com.docker.compose.project.working_dir"}}')
     if any(Path(directory).resolve() != DEPLOY for directory in owners.splitlines()):
         raise InstallError(f"Compose project {project} belongs to another installation.")
-    required = {model["volumes"][key]["name"] for key in PERSISTENT}
+    # Include optional identities and remote enrollment grants. The two
+    # socket volumes are disposable IPC directories, not persistent stores.
+    names = {key: value["name"] for key, value in model["volumes"].items()
+             if key not in ("issuer-socket", "renewal-socket")}
+    known = previous["volumes"] if previous is not None else {}
+    if previous is not None and previous["project"] != project:
+        raise InstallError("Compose project name changed. Restore the original installation settings.")
+    for key in names.keys() & known.keys():
+        if names[key] != known[key]:
+            raise InstallError(f"Volume name changed for {key}. Restore the original mapping.")
+    required = {names[key] for key in PERSISTENT}
+    if previous is None:
+        # A first update of an existing remote installation has no saved state.
+        required.update(names[key] for key in ("invitations", "tls-enroll") if key in names)
+    else:
+        required.update(names[key] for key in names.keys() & known.keys())
     existing = set(output("docker", "volume", "ls", "--format", "{{.Name}}").splitlines())
-    if (updating or required & existing) and not required <= existing:
-        raise InstallError("Missing Standalone volumes. Check the Docker context and project name "
-                           "or restore the complete backup before updating.")
+    if updating or previous is not None or set(names.values()) & existing:
+        missing = required - existing
+        if missing:
+            raise InstallError("Missing Standalone volumes: " + ", ".join(sorted(missing)) +
+                               ". Check the Docker context or restore the complete backup.")
+    return {"project": project, "volumes": {**known, **names}}
+
+
+def save_target(path, target):
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(target, sort_keys=True) + "\n")
+    temporary.replace(path)
 
 
 def workers():
@@ -105,9 +129,14 @@ def wait_workers(services, timeout):
     if "archive" not in required:
         raise InstallError("Cannot identify the Standalone Archive worker in the Compose model.")
     deadline = time.monotonic() + timeout
+    # A predecessor may stay listed as ready for 30 seconds after exit.
+    initial = {s["session_id"]: s["last_heartbeat_at"] for row in workers() for s in row["sessions"]}
     while True:
         ready = {row["role"] for row in workers()
-                 if row["ready_sessions"] and row["dispatch"] in ("enabled", "disabled")}
+                 if row["dispatch"] in ("enabled", "disabled")
+                 and any(s["state"] == "ready" and s["last_heartbeat_at"]
+                         and s["last_heartbeat_at"] != initial.get(s["session_id"])
+                         for s in row["sessions"])}
         pending = required - ready
         if not pending:
             return
@@ -117,25 +146,29 @@ def wait_workers(services, timeout):
         time.sleep(2)
 
 
-def deploy(args):
+def deploy(args, state_path):
     compose("version")
     model = settings(args.profiles)
     updating = args.command == "update"
-    check_project(model, updating=updating)
+    previous = json.loads(state_path.read_text()) if state_path.exists() else None
+    target = check_project(model, updating=updating, previous=previous)
     if updating:
         check_idle()
+        # Persist the original binding before Git can advance. A retry must
+        # not silently accept the new checkout's project or volume names.
+        if previous is None:
+            save_target(state_path, target)
+            previous = target
         update_checkout()
-        updated = settings(None)
-        if updated["name"] != model["name"]:
-            raise InstallError("Compose project name changed. Review the update before applying it.")
-        check_project(updated, updating=True)
-        model = updated
+        model = settings(None)
+        target = check_project(model, updating=True, previous=previous)
 
     # Finish downloads and compilation before Compose can replace a running service.
     compose("pull", "--policy", "missing", "--ignore-buildable")
     compose("build")
     check_idle()
     compose("up", "-d", "--wait", "--wait-timeout", str(args.timeout), "--no-build", "--pull", "never")
+    save_target(state_path, target)
     wait_workers(model["services"], args.timeout)
     print("API  http://" + read_compose("port", "core", "8090"))
     if "ui" in model["services"]:
@@ -170,7 +203,7 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise InstallError("Another install or update is already running.") from exc
-        deploy(args)
+        deploy(args, lock_path.with_suffix(".json"))
 
 
 if __name__ == "__main__":

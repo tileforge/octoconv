@@ -5,6 +5,7 @@ from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 import json
 import os
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -22,6 +23,22 @@ def model(profiles=""):
     services["archive"] = {"entrypoint": ["/bin/sh", "/launcher", "worker", "ARCHIVE"]}
     return {"name": "local", "services": services,
             "volumes": {v: {"name": f"local_{v}"} for v in app.PERSISTENT}}
+
+
+class Bootstrap(unittest.TestCase):
+    def test_bad_download_never_executes_partial_script(self):
+        for doc in ("README.md", "deploy/standalone/README.md"):
+            line = next(line for line in (command.parent / doc).read_text().splitlines()
+                        if "raw.githubusercontent.com/tileforge/octoconv/main/octoconv" in line)
+            with tempfile.TemporaryDirectory() as work:
+                curl = Path(work) / "curl"
+                for fake in ("exit 22", "echo 'open(\"ran\", \"w\")'; exit 18", "exit 0"):
+                    curl.write_text("#!/bin/sh\n" + fake + "\n")
+                    curl.chmod(0o700)
+                    result = subprocess.run(["sh", "-c", line], cwd=work,
+                                            env={**os.environ, "PATH": work + ":" + os.environ["PATH"]})
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse((Path(work) / "ran").exists())
 
 
 class Settings(unittest.TestCase):
@@ -65,6 +82,43 @@ class Settings(unittest.TestCase):
                 with self.assertRaises(app.InstallError):
                     app.check_project(model(), updating=update)
 
+    def test_missing_existing_remote_grants_stop_update(self):
+        remote = model()
+        remote["volumes"]["invitations"] = {"name": "local_invitations"}
+        volumes = "\n".join("local_" + key for key in app.PERSISTENT)
+        with patch.object(app, "output", side_effect=["", volumes]):
+            with self.assertRaisesRegex(app.InstallError, "local_invitations"):
+                app.check_project(remote, updating=True)
+
+    def test_existing_volume_cannot_be_substituted_even_on_retry(self):
+        state = self.path / "octoconv-deploy.json"
+        current = model()
+        changed = model()
+        changed["volumes"]["objects"]["name"] = "other_existing_objects"
+        volumes = "\n".join(["other_existing_objects"] + ["local_" + k for k in app.PERSISTENT])
+        args = argparse.Namespace(command="update", profiles=None, timeout=1)
+        with patch.object(app, "settings", side_effect=[current, changed, changed]), \
+                patch.object(app, "check_idle"), patch.object(app, "update_checkout") as update, \
+                patch.object(app, "compose") as docker, \
+                patch.object(app, "output", side_effect=["", volumes, "", ""]):
+            for _ in range(2):
+                with self.assertRaisesRegex(app.InstallError, "Volume name changed for objects"):
+                    app.deploy(args, state)
+            update.assert_called_once()
+            self.assertEqual(docker.call_args_list, [call("version")] * 2)
+        self.assertEqual(json.loads(state.read_text())["volumes"]["objects"], "local_objects")
+
+    def test_remember_project_and_allow_new_volumes(self):
+        previous = {"project": "local", "volumes": {k: "local_" + k for k in app.PERSISTENT}}
+        current = model()
+        current["volumes"]["invitations"] = {"name": "local_invitations"}
+        with patch.object(app, "output", side_effect=["", "\n".join(previous["volumes"].values()), ""]):
+            target = app.check_project(current, updating=True, previous=previous)
+            self.assertIn("invitations", target["volumes"])
+            current["name"] = "other"
+            with self.assertRaisesRegex(app.InstallError, "project name changed"):
+                app.check_project(current, updating=True, previous=previous)
+
     def test_do_not_take_over_a_different_checkout(self):
         with patch.object(app, "output", return_value="/other/deploy/standalone"):
             with self.assertRaises(app.InstallError):
@@ -104,21 +158,27 @@ class Upgrades(unittest.TestCase):
                 app.wait_workers(services, 0)
 
     def test_worker_readiness_preserves_pause(self):
-        with patch.object(app, "workers", return_value=[
-            {"role": "archive", "ready_sessions": 1, "dispatch": "disabled"},
-            {"role": "remote", "ready_sessions": 0, "dispatch": "enabled"},
-        ]):
+        def snapshot(beat):
+            return [{"role": "archive", "dispatch": "disabled",
+                     "sessions": [{"session_id": "id", "state": "ready", "last_heartbeat_at": beat}]},
+                    {"role": "remote", "sessions": [], "dispatch": "enabled"}]
+
+        with patch.object(app, "workers", side_effect=[snapshot("old"), snapshot("fresh")]):
             app.wait_workers(model()["services"], 1)
+        with patch.object(app, "workers", return_value=snapshot("old")):
+            with self.assertRaisesRegex(app.InstallError, "archive"):
+                app.wait_workers(model()["services"], 0)
         with patch.object(app, "workers", return_value=[]):
             with self.assertRaisesRegex(app.InstallError, "archive"):
                 app.wait_workers(model()["services"], 0)
 
     def test_failed_build_does_not_replace_containers(self):
-        with patch.object(app, "settings", return_value=model()), patch.object(app, "check_project"), \
+        with tempfile.TemporaryDirectory() as work, \
+                patch.object(app, "settings", return_value=model()), patch.object(app, "check_project", return_value={}), \
                 patch.object(app, "update_checkout"), patch.object(app, "check_idle"), \
                 patch.object(app, "compose", side_effect=[None, None, OSError("build failed")]) as docker:
             with self.assertRaises(OSError):
-                app.deploy(argparse.Namespace(command="update", profiles=None, timeout=1))
+                app.deploy(argparse.Namespace(command="update", profiles=None, timeout=1), Path(work) / "state.json")
             self.assertEqual(docker.call_args_list, [
                 call("version"), call("pull", "--policy", "missing", "--ignore-buildable"), call("build")
             ])
