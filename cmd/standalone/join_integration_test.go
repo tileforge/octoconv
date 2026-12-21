@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -176,6 +177,32 @@ func TestRemoteJoinThroughCore(t *testing.T) {
 	if err = repo.SetDispatch(ctx, id, true); err != nil {
 		t.Fatal(err)
 	}
+	// Pausing dispatch during maintenance must still allow the remote
+	// replicas to rotate their certificates and open new sessions.
+	admin := func(args ...string) []byte {
+		t.Helper()
+		cmd, err := parseAdmin(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if err = cmd.run(ctx, repo, filepath.Join(s.root, "core"), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Bytes()
+	}
+	status := func(want string) {
+		t.Helper()
+		var report workerReport
+		if err := json.Unmarshal(admin("status", id.String(), "--json"), &report); err != nil {
+			t.Fatal(err)
+		}
+		if report.WorkerID != id.String() || report.Role != role.role || report.DispatchState != want {
+			t.Fatalf("want %s, got %+v", want, report)
+		}
+	}
+	admin("disable", role.role)
+	status("disabled")
 	if err = renewIdentity(ctx, first, func(context.Context, string, string) (net.Conn, error) {
 		return nil, errors.New("offline")
 	}); err == nil {
@@ -218,6 +245,9 @@ func TestRemoteJoinThroughCore(t *testing.T) {
 	if err = check(first); err != nil {
 		t.Fatalf("replacement HELLO: %v", err)
 	}
+	status("disabled")
+	admin("enable", id.String())
+	status("enabled")
 	if check(previous) == nil {
 		t.Fatal("retired leaf admitted")
 	}
@@ -253,9 +283,8 @@ func TestRemoteJoinThroughCore(t *testing.T) {
 	if err = check(second); err != nil {
 		t.Fatalf("unrelated replica denied: %v", err)
 	}
-	if err = repo.RevokeWorker(ctx, id); err != nil {
-		t.Fatal(err)
-	}
+	admin("revoke", role.role, "--confirm")
+	status("revoked")
 	if check(second) == nil {
 		t.Fatal("revoked worker admitted")
 	}

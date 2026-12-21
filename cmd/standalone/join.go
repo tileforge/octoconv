@@ -28,7 +28,11 @@ import (
 func fingerprint(der []byte) string { return fmt.Sprintf("%x", sha256.Sum256(der)) }
 
 func workerCommand(ctx context.Context, args []string) error {
-	if len(args) > 0 && args[0] == "renew" {
+	if len(args) == 0 || args[0] == "--help" || args[0] == "help" {
+		_, err := fmt.Fprintln(os.Stdout, workerUsage)
+		return err
+	}
+	if args[0] == "renew" {
 		return renewCommand(ctx, args[1:])
 	}
 	if len(args) >= 2 && args[0] == "token" && args[1] == "create" {
@@ -53,7 +57,7 @@ func workerCommand(ctx context.Context, args []string) error {
 		fmt.Fprintf(os.Stderr, "Role %s, expires %s\nCA fingerprint (SHA-256) %s\n", token.Role, token.Expires.Format(time.RFC3339), fingerprint(token.CA))
 		return json.NewEncoder(os.Stdout).Encode(token)
 	}
-	if len(args) > 0 && args[0] == "join" {
+	if args[0] == "join" {
 		flags := flag.NewFlagSet("worker join", flag.ContinueOnError)
 		core := flags.String("core", "", "https://<worker-host>:8443")
 		file := flags.String("token-file", "", "path to a private invitation file")
@@ -78,7 +82,7 @@ func workerCommand(ctx context.Context, args []string) error {
 		fmt.Printf("Enrolled %s (%s), certificate serial %s. Mount %s at /identity read-only.\n", token.Role, token.ID, serial, *dir)
 		return nil
 	}
-	return errors.New("usage: octoconv worker token create --type ROLE [--ttl 10m] | worker join --core URL --token-file PATH --ca-fingerprint SHA256 [--out DIR] | worker renew [--identity DIR] [--watch]")
+	return workerAdmin(ctx, args, os.Stdout)
 }
 
 func readInvitation(path string) (invitation, error) {

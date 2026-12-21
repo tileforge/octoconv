@@ -113,18 +113,70 @@ Drain outstanding work before removing a profile. Run `docker compose down`
 with the original profile list, edit `.env` and start again. On startup, configuration stops dispatch to removed profiles, including new
 workflow admissions. It preserves the identity and approval for reactivation.
 
+## Manage workers
+
+Run these commands from `deploy/standalone` on the Core host. Core reads
+its mounted database credential. No additional key or port is needed.
+
+```sh
+docker compose exec -T core octoconv worker list
+docker compose exec -T core octoconv worker status archive
+docker compose exec -T core octoconv worker list --json
+```
+
+Use the exact role shown by `list` (for example `cad-render`) or its UUID.
+One row covers all local and remote replicas of the same role. A dash in
+the role column means the local catalog could not verify the name. Use
+the UUID after checking the identity. `status ROLE --json` returns one
+object with session IDs, last heartbeats and active attempts. `list --json`
+returns an array.
+
+| Dispatch | Meaning |
+|---|---|
+| `enabled` | Core can assign work when a session has capacity. |
+| `disabled` | An operator paused this role. |
+| `inactive` | The deployment has removed the profile. Restore it before using `enable`. |
+| `revoked` | The identity has permanently lost access. |
+
+`READY/OPEN` counts responsive, non-draining sessions among open sessions.
+A paused worker can stay connected and ready. `ACTIVE` counts attempts
+still holding slots.
+
+### Pause for maintenance
+
+```sh
+docker compose exec -T core octoconv worker disable archive
+docker compose exec -T core octoconv worker status archive
+# Wait for ACTIVE to reach zero before stopping any replicas.
+# After maintenance, resume dispatch.
+docker compose exec -T core octoconv worker enable archive
+```
+
+`disable` blocks new protocol assignments and removes the role from
+catalog lookup and workflow admission. Running attempts can finish.
+Queued work keeps its original deadlines and may expire during the pause.
+Replicas can still connect and renew certificates. The pause survives
+restarts and profile changes. Upgrade all Core processes before using
+this feature. Older schedulers ignore the pause stored by migration `0036`.
+
+To retire only the sessions currently connected, run
+`docker compose exec -T core octoconv worker drain archive`. New sessions
+can immediately take work, including those started by Docker's restart
+policy. Use `disable` first if the role must stay idle.
+
 ### Withdraw trust
 
 To withdraw a compromised role, run this command on the Core host, replacing
 `image` with the exact worker service name, for example `cad-render`.
 
 ```sh
-docker compose exec -T core /bin/sh /launcher revoke image
+docker compose exec -T core octoconv worker revoke image --confirm
 docker compose stop image
 ```
 
-This permanently disables **all replicas** of that worker UUID in the database,
-closes active sessions and fences their assignments. Already issued object URLs
+The existing `/bin/sh /launcher revoke image` command remains available
+for scripts. Both commands permanently disable **all replicas** of that worker UUID in the database,
+close active sessions and fence their assignments. Already issued object URLs
 can remain valid until expiry. Neither certificate renewal nor a restart restores
 trust. Only use this for compromise. Replacing a revoked identity requires
 a separate operator-managed migration of the capability to a new UUID.
