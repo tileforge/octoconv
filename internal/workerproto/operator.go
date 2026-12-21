@@ -92,6 +92,9 @@ func (r *Repo) touchHeartbeat(ctx context.Context, id uuid.UUID) (bool, error) {
 	return draining, nil
 }
 
+// ErrWorkerUnavailable indicates an identity outside the active catalog.
+var ErrWorkerUnavailable = errors.New("worker missing, inactive or revoked")
+
 // SetWorkerPaused controls admission and new assignments across sessions.
 // The update serializes with the identity lock taken while claiming a job.
 // Leave credentials, renewals and attempts already in flight alone.
@@ -103,7 +106,7 @@ func (r *Repo) SetWorkerPaused(ctx context.Context, id uuid.UUID, paused bool) e
 		return fmt.Errorf("change worker pause: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return errors.New("worker missing, inactive or revoked")
+		return ErrWorkerUnavailable
 	}
 	return nil
 }

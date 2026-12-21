@@ -142,6 +142,23 @@ returns an array.
 A paused worker can stay connected and ready. `ACTIVE` counts attempts
 still holding slots.
 
+### Web access for operators
+
+Use a dedicated client for the [web workspace](https://github.com/tileforge/octoconv-ui).
+Create it with the command under [Client access](#client-access) and put the
+printed **client UUID** in `deploy/standalone/.env`. Keep the API key private.
+
+```dotenv
+OPERATOR_CLIENT_IDS=<client-uuid>
+```
+
+Run `docker compose up -d --no-deps core` after changing the list. With a UI
+build that supports worker monitoring, enter the client's API key under
+**Настройки** and open **Воркеры**. An empty list grants no operator access.
+Multiple UUIDs are comma-separated. This grants access to all operator
+routes, including system presets, usage and workflows. Remove the UUID and
+recreate Core to withdraw these privileges.
+
 ### Pause for maintenance
 
 ```sh

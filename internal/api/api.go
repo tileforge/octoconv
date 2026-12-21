@@ -290,10 +290,11 @@ func (s *Server) SetCapabilityCatalog(catalog CapabilityCatalog) {
 	s.catalog = catalog
 }
 
-// WorkerAdmin is the operator read of open sessions and the drain stamp.
+// WorkerAdmin supplies operator-only session monitoring and dispatch controls.
 type WorkerAdmin interface {
 	ListWorkers(ctx context.Context) ([]workerproto.WorkerView, error)
 	DrainWorker(ctx context.Context, workerID uuid.UUID) (workerproto.WorkerView, error)
+	SetWorkerPaused(ctx context.Context, workerID uuid.UUID, paused bool) error
 }
 
 // SetWorkerAdmin installs the catalog behind the operator worker routes.

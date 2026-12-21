@@ -42,7 +42,16 @@ func ParseOperatorClientIDs(raw string) (map[uuid.UUID]struct{}, error) {
 	return set, nil
 }
 
-// requireOperator gates the /v1/system/presets subtree to callers whose
+func (s *Server) isOperator(r *http.Request) bool {
+	client, ok := auth.ClientFromContext(r.Context())
+	if !ok {
+		return false
+	}
+	_, allowed := s.operators[client.ID]
+	return allowed
+}
+
+// requireOperator gates the /v1/system subtree to callers whose
 // resolved client.ID is a member of s.operators (D-01/T-26-01). It runs
 // AFTER auth.Middleware in the chi middleware chain (routes.go), so the
 // caller is already authenticated -- this is a second, narrower
@@ -53,12 +62,7 @@ func ParseOperatorClientIDs(raw string) (map[uuid.UUID]struct{}, error) {
 // response distinguishable from an ordinary missing-preset 404.
 func (s *Server) requireOperator(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		client, ok := auth.ClientFromContext(r.Context())
-		if !ok {
-			writeError(w, http.StatusNotFound, errcode.UnknownPreset, noSuchPreset)
-			return
-		}
-		if _, isOperator := s.operators[client.ID]; !isOperator {
+		if !s.isOperator(r) {
 			writeError(w, http.StatusNotFound, errcode.UnknownPreset, noSuchPreset)
 			return
 		}

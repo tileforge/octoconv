@@ -131,6 +131,8 @@ func TestSystemWorkersRejectsNonOperator(t *testing.T) {
 	for _, req := range []*http.Request{
 		httptest.NewRequest(http.MethodGet, "/v1/system/workers", nil),
 		httptest.NewRequest(http.MethodPost, "/v1/system/workers/"+uuid.NewString()+"/drain", nil),
+		httptest.NewRequest(http.MethodPost, "/v1/system/workers/"+uuid.NewString()+"/disable", nil),
+		httptest.NewRequest(http.MethodPost, "/v1/system/workers/"+uuid.NewString()+"/enable", nil),
 	} {
 		rec := httptest.NewRecorder()
 		srv.Routes().ServeHTTP(rec, authed(req))
@@ -143,6 +145,84 @@ func TestSystemWorkersRejectsNonOperator(t *testing.T) {
 			t.Fatalf("body %s", rec.Body.String())
 		}
 	}
+}
+
+func TestSystemWorkersDispatch(t *testing.T) {
+	pool := workerAdminPool(t)
+	id, _ := insertListedWorker(t, pool)
+	session := insertListedSession(t, pool, id, "5 seconds", "5 seconds")
+	srv := newWorkerAdminServer(pool)
+	router := srv.Routes()
+	request := func(method, path string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, authed(httptest.NewRequest(method, path, nil)))
+		if rec.Code != want {
+			t.Fatalf("%s %s: %d, want %d", method, path, rec.Code, want)
+		}
+		return rec
+	}
+	formats := func(want string) {
+		t.Helper()
+		rec := request(http.MethodGet, "/v1/formats", http.StatusOK)
+		if got := rec.Header().Get("X-Octoconv-Workers"); got != want || rec.Header().Get("Cache-Control") != "private, no-store" {
+			t.Fatalf("worker discovery %q, want %q", got, want)
+		}
+	}
+	const base = "/v1/system/workers"
+	path := base + "/" + id.String()
+	check := func(want string) {
+		t.Helper()
+		rec := request(http.MethodGet, base+"?include=dispatch", http.StatusOK)
+		var data struct {
+			Workers []struct {
+				workerproto.WorkerView
+				DispatchState string `json:"dispatch"`
+			} `json:"workers"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &data); err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range data.Workers {
+			if w.WorkerID == id.String() {
+				s, ok := listedSession(w.Sessions, session.sessionID)
+				if w.DispatchState != want || !ok || s.State == "draining" {
+					t.Fatalf("want %s with the same live session, got %+v", want, w)
+				}
+				return
+			}
+		}
+		t.Fatal("worker missing")
+	}
+	formats("dispatch")
+	if strings.Contains(request(http.MethodGet, base, http.StatusOK).Body.String(), `"dispatch"`) {
+		t.Fatal("default list changed for existing clients")
+	}
+	check("enabled")
+	for range 2 {
+		request(http.MethodPost, path+"/disable", http.StatusNoContent)
+		check("disabled")
+	}
+	operators := srv.operators
+	srv.operators = nil
+	formats("")
+	request(http.MethodPost, path+"/enable", http.StatusNotFound)
+	srv.operators = operators
+	check("disabled")
+	request(http.MethodPost, path+"/enable", http.StatusNoContent)
+	check("enabled")
+	request(http.MethodPost, base+"/bogus/disable", http.StatusNotFound)
+	request(http.MethodPost, base+"/"+uuid.NewString()+"/enable", http.StatusNotFound)
+	if err := workerproto.NewRepo(pool).SetDispatch(t.Context(), id, false); err != nil {
+		t.Fatal(err)
+	}
+	request(http.MethodPost, path+"/enable", http.StatusNotFound)
+	check("inactive")
+	if _, err := pool.Exec(t.Context(), `UPDATE worker_identities SET dispatch_enabled=true, revoked_at=now() WHERE worker_id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	request(http.MethodPost, path+"/enable", http.StatusNotFound)
+	check("revoked")
 }
 
 func TestSystemWorkersDrain(t *testing.T) {

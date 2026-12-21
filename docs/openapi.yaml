@@ -1130,6 +1130,10 @@ components:
     SystemWorker:
       type: object
       properties:
+        dispatch:
+          type: string
+          enum: [enabled, disabled, inactive, revoked]
+          description: Included only on the list when include=dispatch is requested.
         worker_id:
           type: string
           format: uuid
@@ -2373,6 +2377,12 @@ paths:
       responses:
         "200":
           description: Registry-derived capability map.
+          headers:
+            X-Octoconv-Workers:
+              description: Advertised only to authorized operators on servers with worker controls.
+              schema:
+                type: string
+                enum: [dispatch]
           content:
             application/json:
               schema:
@@ -3383,6 +3393,13 @@ paths:
         than 30 seconds ago. A missed heartbeat does not close the session.
         A non-operator receives 404. The body has no session token and no
         file link.
+      parameters:
+        - name: include
+          in: query
+          description: Add dispatch state to each worker. The default response omits it.
+          schema:
+            type: string
+            enum: [dispatch]
       responses:
         "200":
           description: Workers and their open sessions.
@@ -3407,6 +3424,72 @@ paths:
               example:
                 error: preset not found
                 code: unknown_preset
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/workers/{worker_id}/disable:
+    post:
+      tags: [System]
+      operationId: disableSystemWorker
+      summary: Pause new work across all replicas
+      description: >-
+        Operator-only. Idempotent for active identities.
+        Running attempts can complete and certificates can renew. Queued work keeps its original deadlines.
+      parameters:
+        - name: worker_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: The requested dispatch state is set.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Caller is not an operator or the identity is missing, inactive or revoked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/workers/{worker_id}/enable:
+    post:
+      tags: [System]
+      operationId: enableSystemWorker
+      summary: Resume new work for a paused worker
+      description: >-
+        Operator-only. Idempotent for active identities.
+        Does not restore a removed profile or revoked identity. Sessions already draining remain drained.
+      parameters:
+        - name: worker_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: The requested dispatch state is set.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Caller is not an operator or the identity is missing, inactive or revoked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "431":

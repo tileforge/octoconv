@@ -132,6 +132,8 @@ func (s *Server) Routes() chi.Router {
 			r.Use(s.requireOperator)
 			r.Get("/", s.handleSystemWorkers)
 			r.Post("/{worker_id}/drain", s.handleSystemWorkerDrain)
+			r.Post("/{worker_id}/disable", s.handleSystemWorkerDisable)
+			r.Post("/{worker_id}/enable", s.handleSystemWorkerEnable)
 		})
 		r.Route("/system/workflows", func(r chi.Router) {
 			r.Use(s.requireOperator)

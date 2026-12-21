@@ -16,6 +16,24 @@ really pings Postgres, Redis and S3.
 | `GET /v1/formats` | Supported operations and format pairs, from the live registry |
 | `/v1/presets` | Named conversion presets: create, list, show, update, deactivate |
 | `/v1/system/presets`, `/v1/system/usage` | Operator-only; non-operators get `404`, never `403` |
+| `GET /v1/system/workers?include=dispatch` | Operator list of workers, dispatch state and open sessions |
+| `POST /v1/system/workers/{worker_id}/disable` | Pause new assignments for every replica |
+| `POST /v1/system/workers/{worker_id}/enable` | Resume a paused worker |
+| `POST /v1/system/workers/{worker_id}/drain` | Drain sessions that are currently open |
+
+**Worker controls**
+
+For clients in `OPERATOR_CLIENT_IDS`, `GET /v1/formats` advertises
+`X-Octoconv-Workers: dispatch` when the worker catalog is installed. Every
+worker route independently checks operator access. Non-operators receive
+`404`. Omit `include=dispatch` for the original list response.
+
+The `dispatch` field is `enabled`, `disabled` (operator pause), `inactive`
+(profile removed) or `revoked`. An enabled worker can have zero ready
+sessions. A paused worker can still report ready sessions and finish work.
+Pause and resume are idempotent and return `204` without a response body.
+Unknown, inactive and revoked targets return `404`. Draining returns the
+worker and its open sessions with `200` and leaves dispatch unchanged.
 
 **Status semantics**
 
