@@ -51,18 +51,50 @@ func createSoakTestClient(t *testing.T, pool *pgxpool.Pool) uuid.UUID {
 	return id
 }
 
-// TestSoakRecoversStrandedQueuedJob proves RECON-05 SC3 (D-07): a job
-// genuinely stranded in queued past QueuedStaleAfter is recovered by a live,
-// running Sweeper.Run process within the expected sweep cadence, using REAL
-// elapsed wall-clock time. No SQL backdating of created_at is used — the
-// staleness threshold must be crossed by genuinely waiting.
-//
-// This pairs a REAL jobs.Repo (live Postgres) with the existing in-memory
-// fakeEnqueuer (NOT a real Redis-backed producer): a real asynq.Unique lock
-// on the image queue has a hardcoded 2-minute uniqueTTLSafetyMargin floor
-// (internal/queue/queue.go), which would blow this test's "well under a
-// minute" time budget (06-RESEARCH.md Pitfall 3).
-func TestSoakRecoversStrandedQueuedJob(t *testing.T) {
+// Exercise a real stale row so a missing fixture cannot look like a safe skip.
+// Legacy jobs below the cap must keep their status and recovery history.
+func checkLegacySweep(t *testing.T, repo *jobs.Repo, jobID uuid.UUID, status string, recoveries int) {
+	t.Helper()
+	ctx := t.Context()
+	cfg := Config{QueuedStaleAfter: time.Second, ActiveStaleAfter: time.Second, MaxRecoveries: 2}
+	time.Sleep(time.Second + 300*time.Millisecond)
+	stale, err := repo.FindStale(ctx, cfg.QueuedStaleAfter, cfg.ActiveStaleAfter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, j := range stale {
+		if j.ID == jobID && j.Status == status {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected stale %s job %s", status, jobID)
+	}
+	enq := &fakeEnqueuer{}
+	s := NewSweeper(repo, enq, cfg)
+	for range 2 {
+		s.sweep(ctx)
+	}
+	for _, id := range enq.imageCallIDs() {
+		if id == jobID {
+			t.Fatal("sent a legacy job to a retired image queue")
+		}
+	}
+	j, err := repo.Get(ctx, jobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j.Status != status {
+		t.Fatalf("status = %s, want %s", j.Status, status)
+	}
+	if got, err := repo.RecoveryCount(ctx, jobID); err != nil || got != recoveries {
+		t.Fatalf("recoveries = %d, want %d, err = %v", got, recoveries, err)
+	}
+}
+
+func TestSoakPreservesLegacyQueueBelowCap(t *testing.T) {
 	pool := newSoakTestPool(t)
 	repo := jobs.NewRepo(pool)
 	clientID := createSoakTestClient(t, pool)
@@ -79,44 +111,14 @@ func TestSoakRecoversStrandedQueuedJob(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 
-	enq := &fakeEnqueuer{} // in-memory, no live Redis (reconciler_test.go)
-	cfg := Config{
-		QueuedStaleAfter: 1 * time.Second,
-		ActiveStaleAfter: 1 * time.Second,
-		SweepInterval:    300 * time.Millisecond,
-		MaxRecoveries:    2,
+	if err := repo.RequeueStale(t.Context(), jobID, "stale_queued"); err != nil {
+		t.Fatal(err)
 	}
-	s := NewSweeper(repo, enq, cfg)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go s.Run(ctx)
-
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		j, err := repo.Get(context.Background(), jobID)
-		if err != nil {
-			t.Fatalf("Get: %v", err)
-		}
-		if j.Status == jobs.StatusQueued && len(enq.imageCallIDs()) >= 1 {
-			return // recovered under genuine elapsed wall-clock time
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	t.Fatal("job was not recovered within 10s of real elapsed time")
+	checkLegacySweep(t, repo, jobID, jobs.StatusQueued, 1)
 }
 
-// TestSoakExhaustsAtCap proves RECON-05 SC4 (D-08): a job exceeding
-// MaxRecoveries under real elapsed time is terminally failed, with the
-// failure recorded in job_events. Same real-Repo + fakeEnqueuer pairing as
-// above.
-//
-// Per 06-RESEARCH.md Pitfall 4, RequeueStale never resets created_at, so a
-// job recovered via the active branch trips the queued-branch staleness
-// check on the very next tick — the sequence of recorded recovery `reason`
-// values is not fixed across runs. This test therefore asserts only the
-// final terminal state (status=failed) and that at least one exhaustion
-// job_events row exists, never a specific reason sequence.
+// Jobs that reached the recovery cap before the upgrade must still fail
+// on a real sweeper tick once they cross the staleness threshold.
 func TestSoakExhaustsAtCap(t *testing.T) {
 	pool := newSoakTestPool(t)
 	repo := jobs.NewRepo(pool)
@@ -141,11 +143,22 @@ func TestSoakExhaustsAtCap(t *testing.T) {
 		SweepInterval:    300 * time.Millisecond,
 		MaxRecoveries:    2,
 	}
+	for range cfg.MaxRecoveries {
+		if err := repo.RequeueStale(t.Context(), jobID, "stale_queued"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	s := NewSweeper(repo, enq, cfg)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go s.Run(ctx)
+	ctx, cancel := context.WithCancel(t.Context())
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		s.Run(ctx)
+	}()
+	defer func() {
+		cancel()
+		<-stopped
+	}()
 
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
@@ -164,8 +177,8 @@ func TestSoakExhaustsAtCap(t *testing.T) {
 			).Scan(&count); err != nil {
 				t.Fatalf("query job_events: %v", err)
 			}
-			if count < 1 {
-				t.Fatalf("expected at least one reconciler_exhausted job_events row, got %d", count)
+			if count != 1 {
+				t.Fatalf("expected one reconciler_exhausted job_events row, got %d", count)
 			}
 			return
 		}
@@ -174,43 +187,9 @@ func TestSoakExhaustsAtCap(t *testing.T) {
 	t.Fatal("job did not reach terminal failed state within 15s of real elapsed time")
 }
 
-// TestSoakStaleRecoveryCountsUsageExactlyOnce is the criterion ROADMAP Phase
-// 51 SC2 was tightened to require (D-06): a job dragged through the
-// reconciler's documented stale-recovery race must be counted in
-// client_usage_daily EXACTLY ONCE, not merely "recovery happened". It forces
-// the race for real against live Postgres rather than arguing it from the
-// design:
-//
-//  1. A real job is MarkActive'd (a genuine worker attempt started).
-//  2. The active-staleness threshold is crossed by GENUINELY WAITING (no SQL
-//     backdating of started_at, mirroring TestSoakRecoversStrandedQueuedJob's
-//     discipline) and a direct s.sweep(ctx) call (deterministic, not
-//     tick-timed) recovers the job back to queued via the in-memory
-//     fakeEnqueuer.
-//  3. The ORIGINAL "zombie" worker -- unaware it has been recovered -- then
-//     tries to finish the job it was actually processing: MarkDone against a
-//     job that is now `queued`, not `active`. This MUST be rejected by
-//     transition's allow-list ({active} only for MarkDone) with an "illegal
-//     transition" error -- this is the assertion the whole design rests on.
-//  4. The RECOVERED attempt (a fresh worker picking up the requeued job)
-//     completes normally: MarkActive -> AddOutput -> MarkDone, which must
-//     succeed.
-//  5. client_usage_daily for this client must show EXACTLY ONE row:
-//     job_count = 1 (NOT 2), status = 'done', bytes_in/bytes_out matching the
-//     single input/output actually recorded, wall_seconds > 0.
-//
-// What would break this test: any design where the client_usage_daily write
-// (recordUsage, internal/jobs/usage.go) is a SEPARATE statement issued after
-// the transition transaction commits, rather than inside
-// Repo.transition's apply closure on the same locked row (D-05), would let
-// the zombie worker's MarkDone land as an independent write once the
-// allow-list rejects only the STATUS update but the usage write still runs
-// -- or, worse, if the allow-list check were bypassed entirely for
-// accounting, producing job_count = 2 for one real conversion. The current
-// design closes this because recordUsage runs INSIDE the same guarded
-// transition as the status UPDATE (Task 1/MarkDone doc comment,
-// internal/jobs/repo.go): a rejected transition never reaches apply, so
-// recordUsage never runs for the zombie's attempt at all.
+// A stale legacy attempt stays active until an explicit transition. Recreate
+// a historical requeue, then verify only the successful replacement attempt
+// contributes to the client usage rollup.
 func TestSoakStaleRecoveryCountsUsageExactlyOnce(t *testing.T) {
 	pool := newSoakTestPool(t)
 	repo := jobs.NewRepo(pool)
@@ -234,64 +213,12 @@ func TestSoakStaleRecoveryCountsUsageExactlyOnce(t *testing.T) {
 		t.Fatalf("MarkActive (original attempt): %v", err)
 	}
 
-	enq := &fakeEnqueuer{} // in-memory, no live Redis (reconciler_test.go)
-	cfg := Config{
-		// QueuedStaleAfter deliberately long so the queued state this job
-		// passes through mid-test is NEVER independently swept -- only the
-		// ActiveStaleAfter branch matters here.
-		QueuedStaleAfter: 1 * time.Hour,
-		ActiveStaleAfter: 1 * time.Second,
-		SweepInterval:    1 * time.Hour, // irrelevant: sweep() is called directly, not via Run
-		MaxRecoveries:    3,
-	}
-	s := NewSweeper(repo, enq, cfg)
-
-	// Cross ActiveStaleAfter by genuinely waiting -- no created_at/started_at
-	// backdating (06-RESEARCH.md Pitfall 3 precedent, TestSoakRecoversStrandedQueuedJob).
-	time.Sleep(cfg.ActiveStaleAfter + 300*time.Millisecond)
-
-	// Deterministic recovery: call sweep directly (same package) rather than
-	// racing a ticker.
-	s.sweep(context.Background())
-
-	j, err := repo.Get(context.Background(), jobID)
-	if err != nil {
-		t.Fatalf("Get after sweep: %v", err)
-	}
-	if j.Status != jobs.StatusQueued {
-		t.Fatalf("status after sweep = %q, want %q (recovered)", j.Status, jobs.StatusQueued)
-	}
-	// COUNTED FOR THIS JOB, not for the table.
-	//
-	// The assertion used to be len(imageCalls) == 1. Sweeper.sweep() reaches
-	// every stale job through jobs.Repo.FindStale, which takes no client
-	// scope and sweeps the WHOLE jobs table -- so any in-flight job another
-	// package left behind was swept too and the count included it. `go test
-	// ./...` runs packages in parallel against one database, so this failed
-	// intermittently and depended on which packages happened to overlap:
-	// observed once in phase 61 with one foreign job, once in phase 60 with
-	// two.
-	//
-	// The table-wide sweep is CORRECT -- the reconciler is supposed to
-	// recover every stranded job, not one client's -- so the test's
-	// assumption was the thing that was wrong, not the code under test. What
-	// this test is actually about is exactly-once for the job it created,
-	// and that is now what it says.
-	var own []uuid.UUID
-	for _, id := range enq.imageCallIDs() {
-		if id == jobID {
-			own = append(own, id)
-		}
-	}
-	if len(own) != 1 {
-		t.Fatalf("job %s was enqueued %d times, want exactly 1 (all image enqueues this "+
-			"sweep: %+v -- entries for other jobs are other packages sharing this database "+
-			"and are not this test's business)", jobID, len(own), enq.imageCallIDs())
+	checkLegacySweep(t, repo, jobID, jobs.StatusActive, 0)
+	if err := repo.RequeueStale(t.Context(), jobID, "stale_active"); err != nil {
+		t.Fatal(err)
 	}
 
-	// Step 3: the ORIGINAL zombie worker, unaware it was recovered, tries to
-	// finish the attempt it was actually running. The job is now `queued`,
-	// not `active` -- MarkDone's allow-list ({active} only) MUST reject this.
+	// The original worker cannot complete a requeued job.
 	zombieErr := repo.MarkDone(context.Background(), jobID, 250*time.Millisecond)
 	if zombieErr == nil {
 		t.Fatal("zombie MarkDone succeeded, want an illegal-transition error (queued -> done)")
@@ -300,7 +227,7 @@ func TestSoakStaleRecoveryCountsUsageExactlyOnce(t *testing.T) {
 		t.Fatalf("zombie MarkDone error = %v, want it to contain %q", zombieErr, "illegal transition")
 	}
 
-	// Step 4: the RECOVERED attempt completes normally.
+	// The replacement attempt completes normally.
 	if err := repo.MarkActive(context.Background(), jobID); err != nil {
 		t.Fatalf("MarkActive (recovered attempt): %v", err)
 	}
@@ -314,7 +241,7 @@ func TestSoakStaleRecoveryCountsUsageExactlyOnce(t *testing.T) {
 		t.Fatalf("MarkDone (recovered attempt) = %v, want nil", err)
 	}
 
-	// Step 5: exactly one usage row for this client, not two.
+	// Only the successful attempt contributes to usage.
 	rows, err := pool.Query(context.Background(),
 		`SELECT job_count, bytes_in, bytes_out, wall_seconds, status FROM client_usage_daily WHERE client_id = $1`,
 		clientID,
