@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 )
 
 type fakeCatalog struct {
+	mu        sync.Mutex
 	match     workerproto.Match
 	found     bool
 	err       error
@@ -30,10 +32,12 @@ type fakeCatalog struct {
 }
 
 func (f *fakeCatalog) Lookup(_ context.Context, operation, source, target string) (workerproto.Match, bool, error) {
+	f.mu.Lock()
 	f.calls++
 	f.operation = operation
 	f.source = source
 	f.target = target
+	f.mu.Unlock()
 	if f.allow != nil {
 		match, found := f.allow(operation, source, target)
 		return match, found, nil
