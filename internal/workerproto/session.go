@@ -432,7 +432,7 @@ func insertDenylist(ctx context.Context, tx pgx.Tx, workerID uuid.UUID, serial *
 		return fmt.Errorf("deny replica: %w", err)
 	}
 	if tag.RowsAffected() > 0 {
-		return audit.Record(ctx, tx, audit.Event{Action: "worker.certificate_revoked", TargetID: &workerID})
+		return audit.Record(ctx, tx, audit.Event{Action: "worker.certificate_revoked", TargetID: &workerID, Details: audit.Details{CertificateSerial: serial.String()}})
 	}
 	return nil
 }

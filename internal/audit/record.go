@@ -36,14 +36,15 @@ type Change struct {
 // Details is a closed list. Keep options, credentials, hashes, workflow
 // documents, client-supplied descriptions and input paths out of this type.
 type Details struct {
-	Slot     string     `json:"slot,omitempty"`
-	KeyID    *uuid.UUID `json:"key_id,omitempty"`
-	Engine   string     `json:"engine,omitempty"`
-	Changes  []Change   `json:"changes,omitempty"`
-	Version  int        `json:"version,omitempty"`
-	Sessions int64      `json:"sessions,omitempty"`
-	Clients  int        `json:"clients,omitempty"`
-	Steps    int        `json:"steps,omitempty"`
+	CertificateSerial string     `json:"certificate_serial,omitempty"`
+	Slot              string     `json:"slot,omitempty"`
+	KeyID             *uuid.UUID `json:"key_id,omitempty"`
+	Engine            string     `json:"engine,omitempty"`
+	Changes           []Change   `json:"changes,omitempty"`
+	Version           int        `json:"version,omitempty"`
+	Sessions          int64      `json:"sessions,omitempty"`
+	Clients           int        `json:"clients,omitempty"`
+	Steps             int        `json:"steps,omitempty"`
 }
 
 type Event struct {

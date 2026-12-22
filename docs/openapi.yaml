@@ -96,6 +96,7 @@ components:
   schemas:
     OperatorEvent:
       type: object
+      additionalProperties: false
       required: [id, occurred_at, source, actor_id, actor_name, action, target_id, target_name, details]
       properties:
         id: {type: string, pattern: '^[1-9][0-9]*$'}
@@ -111,7 +112,9 @@ components:
         details:
           type: object
           description: Action-specific public metadata.
+          additionalProperties: false
           properties:
+            certificate_serial: {type: string, description: Public decimal serial used to revoke this replica.}
             slot: {type: string, enum: [primary, secondary, named]}
             key_id: {type: string, format: uuid}
             engine: {type: string}
@@ -123,6 +126,7 @@ components:
               type: array
               items:
                 type: object
+                additionalProperties: false
                 required: [field, before, after]
                 properties:
                   field: {type: string, enum: [max_concurrent, max_daily_bytes, max_daily_jobs, enforcement_mode]}
@@ -3438,6 +3442,7 @@ paths:
             application/json:
               schema:
                 type: object
+                additionalProperties: false
                 required: [events, next_cursor]
                 properties:
                   events:

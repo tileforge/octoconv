@@ -42,7 +42,9 @@ The operator identity is the authenticated client, shared by its keys.
 Local management commands record the source `cli` without a verified user
 identity. A single save can produce one entry per changed engine plus a
 mode change. Caps use decimal strings, with `null` for unlimited.
-Key entries carry a slot and public issuance ID where available.
+Key entries carry a slot and public issuance ID where available. A replica
+certificate revocation identifies the worker and the public decimal serial
+of the certificate supplied to the command. No certificate bytes are stored.
 
 Changes and events commit together. The log covers client creation and
 access, issuing and revoking keys, quotas, worker pause/resume, drain and
