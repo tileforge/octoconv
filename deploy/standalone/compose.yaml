@@ -11,7 +11,10 @@ x-core-env: &core-env
   S3_ACCESS_KEY: octoconv
   S3_USE_SSL: "true"
   S3_BUCKET: octoconv
+x-worker-metrics: &worker-metrics
+  OCTOCONV_WORKER_METRICS: "${OCTOCONV_WORKER_METRICS:-1}"
 x-worker: &worker
+  cgroup: private
   depends_on:
     core: { condition: service_healthy }
   init: true
@@ -209,17 +212,23 @@ services:
 
   archive:
     <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-86879035cc8c"
     build:
-      context: https://github.com/tileforge/octoconv-worker-archive.git#e4046a02bb2aace32c3dd806d73a98b03b28b40e
+      context: https://github.com/tileforge/octoconv-worker-archive.git#86879035cc8c7222fac28ab64a024158e182c1cc
     entrypoint: ["/bin/sh", "/launcher", "worker", "ARCHIVE", "/usr/local/bin/archive-worker"]
     volumes:
       - tls-archive:/identity:ro
 
   document:
     <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-fc34e302d3ba"
     profiles: [document]
     build:
-      context: https://github.com/tileforge/octoconv-worker-document.git#f1e814eefcbafa4add844065f2a184604c9a3d2c
+      context: https://github.com/tileforge/octoconv-worker-document.git#fc34e302d3ba89869976e991fd7088aac1e117db
     entrypoint: ["/bin/sh", "/launcher", "worker", "DOCUMENT", "/usr/local/bin/document-worker"]
     read_only: true
     tmpfs:
@@ -230,9 +239,12 @@ services:
 
   imagepdf:
     <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-a1f46cd4bc2b"
     profiles: [imagepdf]
     build:
-      context: https://github.com/tileforge/octoconv-worker-imagepdf.git#ff7e0e5c463b30d6da546c7054b8d4114216c95b
+      context: https://github.com/tileforge/octoconv-worker-imagepdf.git#a1f46cd4bc2bf6a2de7d0b252ba60859c06e2f80
     entrypoint: ["/bin/sh", "/launcher", "worker", "IMAGEPDF", "python", "-m", "octoconv_worker_imagepdf"]
     read_only: true
     tmpfs:
@@ -242,36 +254,48 @@ services:
 
   image:
     <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-230e92699523"
     profiles: [image]
     build:
-      context: https://github.com/tileforge/octoconv-worker-image.git#d852f01148092c79f28c3055da995f5e147a828c
+      context: https://github.com/tileforge/octoconv-worker-image.git#230e92699523dbaf3ac01d1d9933e58e358e9c37
     entrypoint: ["/bin/sh", "/launcher", "worker", "IMAGE", "/usr/local/bin/image-worker"]
     volumes:
       - tls-image:/identity:ro
 
   cad-convert:
     <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-94ed4841938a"
     profiles: [cad]
     build:
-      context: https://github.com/tileforge/octoconv-worker-cad.git#859da605bb162f1ca69227b128f23c4272085da1
+      context: https://github.com/tileforge/octoconv-worker-cad.git#94ed4841938a07686f81b08d9fa7f90704e034e8
     entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
     volumes:
       - tls-cad-convert:/identity:ro
 
   cad-render:
     <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-94ed4841938a"
     profiles: [cad]
     build:
-      context: https://github.com/tileforge/octoconv-worker-cad.git#859da605bb162f1ca69227b128f23c4272085da1
+      context: https://github.com/tileforge/octoconv-worker-cad.git#94ed4841938a07686f81b08d9fa7f90704e034e8
     entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
     volumes:
       - tls-cad-render:/identity:ro
 
   caddraw-convert:
     <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-94ed4841938a"
     profiles: [cad]
     build:
-      context: https://github.com/tileforge/octoconv-worker-cad.git#859da605bb162f1ca69227b128f23c4272085da1
+      context: https://github.com/tileforge/octoconv-worker-cad.git#94ed4841938a07686f81b08d9fa7f90704e034e8
       dockerfile: Dockerfile.drawing
     entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
     volumes:
@@ -279,9 +303,12 @@ services:
 
   caddraw-render:
     <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-94ed4841938a"
     profiles: [cad]
     build:
-      context: https://github.com/tileforge/octoconv-worker-cad.git#859da605bb162f1ca69227b128f23c4272085da1
+      context: https://github.com/tileforge/octoconv-worker-cad.git#94ed4841938a07686f81b08d9fa7f90704e034e8
       dockerfile: Dockerfile.drawing
     entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
     volumes:
@@ -289,27 +316,36 @@ services:
 
   audio:
     <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-e3984e944b29"
     profiles: [audio]
     build:
-      context: https://github.com/tileforge/octoconv-worker-audio.git#921f6dea9aea445c6b8140a01b5b09ad74b9cb82
+      context: https://github.com/tileforge/octoconv-worker-audio.git#e3984e944b29f105dbb9bd0c11e4e152d4243e8d
     entrypoint: ["/bin/sh", "/launcher", "worker", "AUDIO", "/usr/local/bin/audio-worker"]
     volumes:
       - tls-audio:/identity:ro
 
   av:
     <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-fca18303f027"
     profiles: [av]
     build:
-      context: https://github.com/tileforge/octoconv-worker-av.git#9ec4a545bb344b5f300771718b6caa20fb7b9cba
+      context: https://github.com/tileforge/octoconv-worker-av.git#fca18303f027a4065f5b1b07cf7af6c70639849b
     entrypoint: ["/bin/sh", "/launcher", "worker", "AV", "/usr/local/bin/av-worker"]
     volumes:
       - tls-av:/identity:ro
 
   html:
     <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-18cb49082ea9"
     profiles: [html]
     build:
-      context: https://github.com/tileforge/octoconv-worker-html.git#be34c7ecf8276176ce7e7101154dbe66f6952ee1
+      context: https://github.com/tileforge/octoconv-worker-html.git#18cb49082ea91e18fdca79eab94483354bb3d4ca
       dockerfile_inline: |
         FROM golang:1.27.3-bookworm AS build
         WORKDIR /src
@@ -328,36 +364,48 @@ services:
 
   ocr:
     <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-04e7c7b7eeb6"
     profiles: [ocr]
     build:
-      context: https://github.com/tileforge/octoconv-worker-ocr.git#d55566a879bdde85a7ed753fcacf8ddf00bcfef7
+      context: https://github.com/tileforge/octoconv-worker-ocr.git#04e7c7b7eeb6fe48396d1f47502f987ab3a7ab79
     entrypoint: ["/bin/sh", "/launcher", "worker", "OCR", "/usr/local/bin/ocr-worker"]
     volumes:
       - tls-ocr:/identity:ro
 
   pandoc:
     <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-c8b84b92dd4d"
     profiles: [pandoc]
     build:
-      context: https://github.com/tileforge/octoconv-worker-pandoc.git#fce6e91912bae50a16a32495ccfc0787a90e5dac
+      context: https://github.com/tileforge/octoconv-worker-pandoc.git#c8b84b92dd4dd3e1d6b5de866aae5311449d65fa
     entrypoint: ["/bin/sh", "/launcher", "worker", "PANDOC", "/usr/local/bin/pandoc-worker"]
     volumes:
       - tls-pandoc:/identity:ro
 
   probe:
     <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-e206bc0f434b"
     profiles: [probe]
     build:
-      context: https://github.com/tileforge/octoconv-worker-probe.git#f35abcfdf16cac67f6d7168686f1bbbc1b3a6783
+      context: https://github.com/tileforge/octoconv-worker-probe.git#e206bc0f434bf6995067c8925b1ee34a68538de5
     entrypoint: ["/bin/sh", "/launcher", "worker", "PROBE", "/usr/bin/tini", "--", "/usr/local/bin/probe-worker"]
     volumes:
       - tls-probe:/identity:ro
 
   tectonic:
     <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-ca2e97576020"
     profiles: [tectonic]
     build:
-      context: https://github.com/tileforge/octoconv-worker-tectonic.git#6a5ab5155a30f9010d182d8cb09f552b58035344
+      context: https://github.com/tileforge/octoconv-worker-tectonic.git#ca2e975760200b3e4684ec622f36a28734505ea8
       # The upstream build expects a local 122 MiB TeX bundle. Fetch the
       # same pinned bytes from the public core release in this build only.
       dockerfile_inline: |
