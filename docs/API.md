@@ -100,6 +100,28 @@ budget get `429 quota_exceeded`. When `quota_enforcement_disabled` is true,
 the server counts violations in either mode and accepts the jobs. The
 global override is managed on the server.
 
+### Client usage reports
+
+When `GET /v1/formats` advertises `X-Octoconv-Client-Usage: v1`, operators
+can fetch `GET /v1/system/clients/{client_id}/usage?period=7d`. The available
+windows are `today` (default), `7d` and `30d`. They include the current UTC
+day according to the database clock. The report covers every key of the
+selected client, including keys that have since been revoked.
+
+- `daily` groups successful, failed and canceled jobs by the day they ended
+  and their engine. Missing combinations have zero usage. Input and output
+  sizes are exact decimal byte strings. `wall_seconds` adds elapsed processing
+  times across jobs, including overlapping work. It does not measure CPU time.
+- `live` counts queued and active jobs per engine at `snapshot_at`, regardless
+  of when they entered the queue. Input sizes use the admission amount when
+  recorded and otherwise the sum of input files. These jobs are excluded
+  from the daily totals until they reach a terminal state.
+
+The two lists share one database snapshot. An idle client has two empty
+lists. Unknown clients and non-operator callers receive `404`. Reports
+contain no job identifiers, filenames, download links or credentials.
+Use `GET /v1/system/usage` for the separate quota and remaining-budget view.
+
 **Worker activity**
 
 Use `GET /v1/system/workers?include=dispatch&window=24h` with an operator key.

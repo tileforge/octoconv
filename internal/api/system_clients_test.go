@@ -45,6 +45,7 @@ func setupClientAdmin(t *testing.T) adminFixture {
 	srv.resolver = auth.NewResolver(repo, salt)
 	srv.operators = map[uuid.UUID]struct{}{id: {}}
 	srv.SetClientAdmin(repo, salt)
+	srv.usageRepo = records
 	return adminFixture{srv.Routes(), repo, records, id, raw, salt}
 }
 
