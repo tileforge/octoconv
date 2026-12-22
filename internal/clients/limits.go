@@ -33,7 +33,9 @@ type Limit struct {
 // that column. Callers (cmd/manage-clients) must always pass the complete
 // desired state, not just the field they mean to change.
 func (r *Repo) SetLimit(ctx context.Context, clientID uuid.UUID, l Limit) error {
-	return setLimit(ctx, r.pool, clientID, l)
+	return r.withQuotaWriter(ctx, clientID, func(tx pgx.Tx) error {
+		return setLimit(ctx, tx, clientID, l)
+	})
 }
 
 func setLimit(ctx context.Context, db limitStore, clientID uuid.UUID, l Limit) error {
@@ -57,7 +59,9 @@ func setLimit(ctx context.Context, db limitStore, clientID uuid.UUID, l Limit) e
 // same as an all-NULL row) — it exists as an operator convenience, not
 // because the two states differ.
 func (r *Repo) ClearLimit(ctx context.Context, clientID uuid.UUID, engine string) error {
-	return clearLimit(ctx, r.pool, clientID, engine)
+	return r.withQuotaWriter(ctx, clientID, func(tx pgx.Tx) error {
+		return clearLimit(ctx, tx, clientID, engine)
+	})
 }
 
 func clearLimit(ctx context.Context, db limitStore, clientID uuid.UUID, engine string) error {

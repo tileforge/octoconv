@@ -57,6 +57,18 @@ func sameCap[T comparable](a, b *T) bool {
 	return a == b || (a != nil && b != nil && *a == *b)
 }
 
+// Match withManagedClient's lock order for CLI writers, without applying
+// the HTTP-only operator restriction. Take the parent before touching the
+// unique index even for a brand new engine, before the FK check would run.
+func (r *Repo) withQuotaWriter(ctx context.Context, id uuid.UUID, fn func(pgx.Tx) error) error {
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT id FROM clients WHERE id=$1 FOR UPDATE", id); err != nil {
+			return fmt.Errorf("lock quota owner: %w", err)
+		}
+		return fn(tx)
+	})
+}
+
 // SaveClientLimits atomically applies the known engine rows and client mode.
 // Leave rows for engines outside this API version intact.
 func (r *Repo) SaveClientLimits(ctx context.Context, id uuid.UUID, next QuotaSettings) error {

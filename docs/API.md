@@ -89,6 +89,8 @@ complete `limits` array from GET. Keep every engine and every field. Clear
 a row by setting all three caps to `null`. A single transaction applies all
 changes. A stale revision or protected operator account returns `409`.
 Reload before making further changes. Unknown legacy rows are preserved.
+Upgrade `manage-clients` alongside Core. Both writers take the client lock
+before changing quota rows to serialize concurrent edits.
 
 The default `observe` mode counts violations. In `enforce` mode new jobs over
 budget get `429 quota_exceeded`. When `quota_enforcement_disabled` is true,
