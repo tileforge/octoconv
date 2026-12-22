@@ -255,6 +255,31 @@ Drain outstanding work before removing a profile. Run `docker compose down`
 with the original profile list, edit `.env` and start again. On startup, configuration stops dispatch to removed profiles, including new
 workflow admissions. It preserves the identity and approval for reactivation.
 
+### Automatic conversion previews
+
+With compatible Core and workers, send a JSON string as a separate
+multipart field on a normal conversion. For example, with the `av`
+profile and an API key in `OCTOCONV_API_KEY`, run
+
+```sh
+curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
+  -F file=@movie.mp4 -F target=webm \
+  -F 'preview={"enabled":true,"sizes":[128,512,1280],"format":"webp","animated":true}' \
+  http://127.0.0.1:8090/v1/jobs
+```
+
+This feature starts disabled. The conversion worker generates previews
+from the original file. Each preview is optional and appears in `outputs`
+when available. The primary download remains in `download_url`. It does
+not require the corresponding standalone render profile. For the checkbox
+in the workspace, build [UI with conversion previews](https://github.com/tileforge/octoconv-ui/pull/32)
+and set `OCTOCONV_UI_IMAGE`. The pinned v0.4.0 UI predates this option.
+
+Automatic document previews scan at most eight pages. Pandoc previews
+require Landlock ABI 4 or later to deny TCP connections. ImagePDF limits
+the optional PNG decode to 32 million pixels. See [the HTTP API](../../docs/API.md)
+for supported conversions and preview settings.
+
 ### Enable PNG previews
 
 Each new `-render` profile starts a dedicated container with its own
