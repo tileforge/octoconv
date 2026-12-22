@@ -21,7 +21,7 @@ run = "go build -o ./bin/ ./cmd/..."
 [tasks.lint]
 description = "Run Go vet"
 # Let Go track target and build-flag changes across calls.
-run = "go vet ./..."
+run = ["go vet ./...", "go -C workertelemetry vet ./..."]
 
 # External tools and services can change between runs.
 [tasks.test]
