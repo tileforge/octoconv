@@ -18,6 +18,7 @@ if [[ ${1:-} == --package ]]; then
 fi
 
 go -C workertelemetry test ./...
+go -C workerpreview test ./...
 python3 -B scripts/test_standalone_install.py
 python3 -B scripts/test_release_images.py
 
