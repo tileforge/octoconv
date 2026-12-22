@@ -134,8 +134,8 @@ The default installation runs without the UI.
 ### Build the operator UI locally
 
 For monitoring charts, client administration, limits, usage reports,
-active jobs, the audit log and optional conversion previews, use the
-[pinned UI source](ui-source.yaml).
+active jobs, the audit log, optional remote enrollment and conversion
+previews, use the [pinned UI source](ui-source.yaml).
 In a new dedicated Core checkout run
 
 ```sh
@@ -421,6 +421,16 @@ client for HTTP calls. Local management commands are labeled CLI. Events
 remain in PostgreSQL across restarts. Migration 0040 creates the log with
 no earlier history. Upgrade the management commands along with Core.
 The default released UI v0.4.0 does not have the audit tab.
+
+### Remote worker access
+
+The [optional enrollment controls](REMOTE.md#optional-operator-controls-in-the-web-workspace)
+require the remote overlay, a role allowlist and explicit
+`WORKER_ENROLLMENT_ADMIN=true` on the host. Adding the UI alone does
+not open a remote listener or give operators invitation privileges.
+Operators can use **Воркеры → Удалённые подключения** to create or cancel
+a one-time invitation and revoke an individual remote replica. The
+worker's private key is generated on its own host with `worker join`.
 
 ### Worker metrics
 
