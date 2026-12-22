@@ -29,6 +29,7 @@ import (
 	"github.com/tileforge/octoconv/internal/convert"
 	"github.com/tileforge/octoconv/internal/errcode"
 	"github.com/tileforge/octoconv/internal/jobs"
+	"github.com/tileforge/octoconv/internal/workerproto"
 )
 
 // EstimateSource is a closed, two-value classification of WHERE an engine's
@@ -332,6 +333,16 @@ func (s *Server) availableOperations(ctx context.Context, clientID uuid.UUID, de
 			}
 		}
 	}
+	if engine := workerproto.PreviewEngine(convert.OperationRender, detected, "png"); engine != "" {
+		for _, pair := range s.previewFormats(ctx)[engine].Pairs {
+			if pair[0] != detected {
+				continue
+			}
+			pending = append(pending, pendingOffer{operation: convert.OperationRender, target: "png", engine: engine})
+			engines[engine] = true
+			break
+		}
+	}
 	if detected == "png" {
 		if _, ok, err := s.imagePDF(ctx); err == nil && ok {
 			pending = append(pending, pendingOffer{operation: convert.OperationConvert, target: "pdf", engine: convert.EngineImage})
@@ -370,6 +381,11 @@ func (s *Server) availableOperations(ctx context.Context, clientID uuid.UUID, de
 		if gated {
 			maxBytes = limit
 		}
+		estimateSource := estimateSourceFor(p.engine, secs)
+		if p.operation == convert.OperationRender && p.engine != convert.EngineCAD {
+			// Timing measurements for conversions do not cover the preview path.
+			estimateSource = EstimateSourceUnmeasured
+		}
 		offers = append(offers, operationOffer{
 			Operation:           p.operation,
 			Target:              p.target,
@@ -384,7 +400,7 @@ func (s *Server) availableOperations(ctx context.Context, clientID uuid.UUID, de
 			// the documented run measured, closing PR #9's finding that an
 			// operator-overridden timeout could otherwise masquerade as
 			// measured.
-			EstimateSource: estimateSourceFor(p.engine, secs),
+			EstimateSource: estimateSource,
 			Quota:          quotaByEngine[p.engine],
 		})
 	}

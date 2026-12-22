@@ -267,6 +267,10 @@ components:
         job_id:
           type: string
           format: uuid
+        operation:
+          type: string
+          enum: [render]
+          description: Identifies non-CAD PNG previews, including when convert supports the same pair.
         correlation_id:
           type: string
           maxLength: 128

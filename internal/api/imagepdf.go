@@ -26,6 +26,13 @@ func (s *Server) resolveJobPair(ctx context.Context, op, source, target string) 
 		m, ok, err := s.imagePDF(ctx)
 		return convert.EngineImage, m, ok, err
 	}
+	if engine := workerproto.PreviewEngine(op, source, target); engine != "" {
+		if s.catalog == nil || !s.previewBudgetFits(engine) {
+			return "", workerproto.Match{}, false, nil
+		}
+		m, found, err := s.catalog.Lookup(ctx, op, source, target)
+		return engine, m, found && m.MatchesPreview(engine), err
+	}
 	engine, ok := convert.Default.EngineForOp(op, source, target)
 	if !ok || s.catalog == nil {
 		return engine, workerproto.Match{}, ok, nil

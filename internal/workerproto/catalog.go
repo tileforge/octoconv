@@ -438,7 +438,18 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 			return parsedManifest{}, errors.New("approve manifest: duplicate format")
 		}
 		seen[key] = struct{}{}
-		if parsed.hasLegacy {
+		if parsed.hasLegacy && parsed.legacyOp == convert.OperationRender && parsed.legacyEngine != convert.EngineCAD {
+			match := Match{CapabilityID: parsed.id, CapabilityVersion: parsed.version, ClientOperation: parsed.clientOperation, LegacyEngine: parsed.legacyEngine, LegacyOperation: parsed.legacyOp}
+			engine := PreviewEngine(parsed.clientOperation, source, target)
+			maxInputs := 1
+			if engine == convert.EngineTectonic {
+				maxInputs = 32
+			}
+			if !match.MatchesPreview(engine) || len(inputs) != 1 || inputs[0].min != 1 || inputs[0].max != maxInputs ||
+				len(outputs) != 1 || outputs[0].role != "primary" || outputs[0].min != 1 || outputs[0].max != 1 {
+				return parsedManifest{}, errors.New("approve manifest: invalid preview capability")
+			}
+		} else if parsed.hasLegacy {
 			engine, ok := convert.Default.EngineForOp(parsed.legacyOp, format.From, format.To)
 			if !ok || engine != parsed.legacyEngine {
 				return parsedManifest{}, errors.New("approve manifest: legacy pair")
