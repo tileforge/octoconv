@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/tileforge/octoconv/internal/convert"
@@ -42,4 +43,9 @@ func (s *Server) previewFormats(ctx context.Context) map[string]engineFormats {
 		}
 	}
 	return result
+}
+
+func emptyPreviewOptions(raw string) bool {
+	var obj map[string]json.RawMessage
+	return json.Unmarshal([]byte(raw), &obj) == nil && obj != nil && len(obj) == 0
 }

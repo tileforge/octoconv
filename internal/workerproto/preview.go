@@ -3,6 +3,7 @@ package workerproto
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/tileforge/octoconv/internal/convert"
 )
@@ -69,4 +70,18 @@ func (r *Repo) PreviewFormats(ctx context.Context) (map[string][]convert.Pair, e
 		}
 	}
 	return pairs, rows.Err()
+}
+
+// Reserve these v1 IDs for the corresponding preview operation. A replacement
+// approval must not repurpose the same job pin for a conversion.
+func previewCapability(id string) bool {
+	engine, ok := strings.CutPrefix(id, "octoconv.render.")
+	if !ok {
+		return false
+	}
+	switch engine {
+	case convert.EngineImage, convert.EngineAV, convert.EngineDocument, convert.EngineHTML, convert.EngineOCR, convert.EnginePandoc, convert.EngineTectonic:
+		return true
+	}
+	return false
 }

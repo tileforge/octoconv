@@ -12,7 +12,9 @@ const imagePreview = `{"capabilities":[{"id":"octoconv.render.image","version":1
 "outputs":[{"role":"primary","min":1,"max":1}],"parameter_schema":{},"formats":[{"from":"jpg","to":"png"}]}]}`
 
 func TestPreviewManifest(t *testing.T) {
-	for _, tc := range [][2]string{{"jpg", "pdf"}, {"png", "webp"}, {"primary", "report"}, {"image", "ocr"}, {"octoconv.render.image", "octoconv.convert.image"}, {`"version":1`, `"version":2`}, {`"max":1`, `"max":2`}, {`"client_operation":"render"`, `"client_operation":"convert"`}} {
+	for _, tc := range [][2]string{
+		{`"parameter_schema":{}`, `"parameter_schema":{"type":"object","required":["language"]}`},
+		{"jpg", "pdf"}, {"png", "webp"}, {"primary", "report"}, {"image", "ocr"}, {"octoconv.render.image", "octoconv.convert.image"}, {`"version":1`, `"version":2`}, {`"max":1`, `"max":2`}, {`"client_operation":"render"`, `"client_operation":"convert"`}} {
 		if _, err := parseManifest([]byte(strings.ReplaceAll(imagePreview, tc[0], tc[1]))); err == nil {
 			t.Errorf("accepted %v", tc)
 		}

@@ -896,8 +896,7 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		var normalizedRaw []byte
 		switch {
 		case operation == convert.OperationRender && engine != convert.EngineCAD:
-			var obj map[string]json.RawMessage
-			if err := json.Unmarshal([]byte(rawOpts), &obj); err != nil || obj == nil || len(obj) > 0 {
+			if !emptyPreviewOptions(rawOpts) {
 				writeError(w, http.StatusUnprocessableEntity, errcode.InvalidOptions, "preview jobs do not accept conversion options")
 				return
 			}
@@ -1608,6 +1607,12 @@ func normalizePairOpts(engine, operation, source, target, rawOpts string) (map[s
 	if len(rawOpts) > maxOptsBytes {
 		return nil, &pairOptsRefusal{status: http.StatusUnprocessableEntity, code: errcode.PayloadTooLarge, msg: "opts field too large"}
 	}
+	if operation == convert.OperationRender && engine != convert.EngineCAD {
+		if !emptyPreviewOptions(rawOpts) {
+			return nil, &pairOptsRefusal{status: http.StatusUnprocessableEntity, code: errcode.InvalidOptions, msg: "preview jobs do not accept conversion options"}
+		}
+		return map[string]any{}, nil
+	}
 	var normalizedRaw []byte
 	var err error
 	switch engine {
@@ -1970,7 +1975,8 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 	}
 	// Render and convert may both produce a PNG from the same input.
 	// Preserve the established response for CAD and conversion jobs.
-	if job.Operation == convert.OperationRender && job.Engine != convert.EngineCAD && job.TargetFormat == "png" {
+	_, extracting := job.Opts["archive_extraction"]
+	if !extracting && job.Engine != "" && workerproto.PreviewEngine(job.Operation, job.SourceFormat, job.TargetFormat) == job.Engine {
 		resp["operation"] = job.Operation
 	}
 	// Echoed so the caller can VERIFY its value arrived, rather than assume

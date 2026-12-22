@@ -52,14 +52,34 @@ func TestPreviewDiscovery(t *testing.T) {
 func TestPreviewStatus(t *testing.T) {
 	repo := &fakeRepo{}
 	srv, resolver := newTestServer(repo, &fakeStorage{}, &fakeQueue{})
-	for _, op := range []string{"convert", "render"} {
+	for _, tc := range []struct {
+		op, engine       string
+		extraction, want bool
+	}{
+		{"convert", "image", false, false}, {"render", "image", false, true},
+		{"render", "archive", false, false}, {"render", "image", true, false},
+	} {
+		op := tc.op
 		id := uuid.New()
-		repo.getJob = &jobs.Job{ID: id, ClientID: resolver.client.ID, Operation: op, Engine: "image", TargetFormat: "png", Status: jobs.StatusActive}
+		repo.getJob = &jobs.Job{ID: id, ClientID: resolver.client.ID, Operation: op, Engine: tc.engine, SourceFormat: "png", TargetFormat: "png", Status: jobs.StatusActive}
+		if tc.extraction {
+			repo.getJob.Opts = map[string]any{"archive_extraction": map[string]any{}}
+		}
 		rec := httptest.NewRecorder()
 		srv.Routes().ServeHTTP(rec, authed(httptest.NewRequest("GET", "/v1/jobs/"+id.String(), nil)))
 		var body map[string]any
-		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &body) != nil || (body["operation"] == "render") != (op == "render") {
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &body) != nil || (body["operation"] == "render") != tc.want {
 			t.Fatalf("%s: %s", op, rec.Body.String())
+		}
+	}
+}
+
+func TestPreviewExtractionOptions(t *testing.T) {
+	for _, opts := range []string{"", "{}", " { } ", "null", `{"language":"eng"}`, `[]`} {
+		got, refusal := normalizePairOpts("ocr", "render", "pdf", "png", opts)
+		valid := opts == "" || opts == "{}" || opts == " { } "
+		if valid != (refusal == nil) || len(got) != 0 {
+			t.Fatalf("preview opts %q: %#v %#v", opts, got, refusal)
 		}
 	}
 }
