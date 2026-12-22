@@ -106,7 +106,7 @@ components:
         actor_name: {type: string, description: Operator display name at the time of the change. Empty for CLI.}
         action:
           type: string
-          enum: [client.created, client.disabled, client.enabled, key.issued, key.revoked, limits.changed, limits.mode, worker.paused, worker.resumed, worker.drained, worker.revoked, worker.certificate_revoked, preset.created, preset.updated, preset.deactivated, workflow.published, job.canceled]
+          enum: [client.created, client.disabled, client.enabled, key.issued, key.revoked, limits.changed, limits.mode, worker.paused, worker.resumed, worker.drained, worker.revoked, worker.certificate_revoked, worker.invitation_issued, worker.invitation_canceled, preset.created, preset.updated, preset.deactivated, workflow.published, job.canceled]
         target_id: {type: [string, "null"], format: uuid, description: 'Client ID for client, key and quota actions. Workflows use name and version.'}
         target_name: {type: string}
         details:
@@ -114,6 +114,8 @@ components:
           description: Action-specific public metadata.
           additionalProperties: false
           properties:
+            invitation_id: {type: string, pattern: '^[0-9a-f]{64}$'}
+            ttl_seconds: {type: integer, minimum: 1, maximum: 3600}
             certificate_serial: {type: string, description: Public decimal serial used to revoke this replica.}
             slot: {type: string, enum: [primary, secondary, named]}
             key_id: {type: string, format: uuid}
@@ -1366,6 +1368,45 @@ components:
         uptime_seconds: {type: [integer, "null"], minimum: 0}
         cpu_percent: {type: [number, "null"], minimum: 0}
         memory_bytes: {type: [integer, "null"], minimum: 0}
+
+    WorkerEnrollment:
+      type: object
+      required: [worker_id, role, core, ca_fingerprint, can_invite, invitations, certificates]
+      properties:
+        worker_id: {type: string, format: uuid}
+        role: {type: string}
+        core: {type: string, format: uri}
+        ca_fingerprint: {type: string, pattern: '^[0-9a-f]{64}$'}
+        can_invite: {type: boolean}
+        invitations:
+          type: array
+          items:
+            type: object
+            required: [id, expires]
+            properties:
+              id: {type: string, pattern: '^[0-9a-f]{64}$'}
+              expires: {type: string, format: date-time}
+        certificates:
+          type: array
+          items:
+            type: object
+            required: [serial, expires, revoked, connected]
+            properties:
+              serial: {type: string, pattern: '^[1-9][0-9]{0,39}$'}
+              expires: {type: string, format: date-time}
+              revoked: {type: boolean}
+              connected: {type: boolean}
+    WorkerInvitation:
+      type: object
+      description: One-time join file. Keep private and transfer separately from the verified CA fingerprint.
+      required: [worker_id, role, core, expires, ca_der, secret]
+      properties:
+        worker_id: {type: string, format: uuid}
+        role: {type: string}
+        core: {type: string, format: uri}
+        expires: {type: string, format: date-time}
+        ca_der: {type: string, contentEncoding: base64}
+        secret: {type: string, contentEncoding: base64, format: password}
 
     SystemWorker:
       type: object
@@ -2644,6 +2685,9 @@ paths:
               schema: {type: string, enum: [v1]}
             X-Octoconv-Clients:
               description: Available to operators when client management is configured.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Enrollment:
+              description: Available to operators with remote enrollment administration enabled.
               schema: {type: string, enum: [v1]}
             X-Octoconv-Workers:
               description: Advertised only to authorized operators on servers with worker controls.
@@ -4090,6 +4134,172 @@ paths:
           $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
         "500":
           $ref: "#/components/responses/InternalError"
+
+  /v1/system/workers/{worker_id}/enrollment:
+    get:
+      tags: [System]
+      operationId: getWorkerEnrollment
+      summary: List unexpired remote certificates and unused invitations for one worker
+      description: Operator-only. Requires Standalone enrollment administration. Do not cache responses.
+      parameters:
+        - name: worker_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        "200":
+          description: The list excludes local credentials, ticket secrets and certificate contents.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkerEnrollment"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Caller, role, remote administration or credential unavailable.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Enrollment service unavailable. Refresh the list before retrying.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+
+  /v1/system/workers/{worker_id}/invitations:
+    post:
+      tags: [System]
+      operationId: issueWorkerInvitation
+      summary: Download a private one-time invitation for an allowed role
+      description: Operator-only. Requires Standalone enrollment administration. Do not cache responses.
+      parameters:
+        - name: worker_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ttl_seconds]
+              properties:
+                ttl_seconds: {type: integer, minimum: 1, maximum: 3600}
+      responses:
+        "201":
+          description: Save the JSON response body as a private join-token.json file. It cannot be retrieved again.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkerInvitation"}
+        "400":
+          description: Malformed or oversized request. The JSON body has 1250 ms to arrive in full once the server starts reading it. An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "422":
+          description: Invalid invitation lifetime.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Caller, role, remote administration or credential unavailable.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Enrollment service unavailable. Refresh the list before retrying.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+
+  /v1/system/workers/{worker_id}/invitations/{ref}:
+    delete:
+      tags: [System]
+      operationId: cancelWorkerInvitation
+      summary: Cancel an unused invitation before redemption
+      description: Operator-only. Requires Standalone enrollment administration. Do not cache responses.
+      parameters:
+        - name: worker_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: ref
+          in: path
+          required: true
+          schema: {type: string, pattern: '^[0-9a-f]{64}$'}
+      responses:
+        "204":
+          description: Access withdrawn.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Caller, role, remote administration or credential unavailable.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Enrollment service unavailable. Refresh the list before retrying.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+
+  /v1/system/workers/{worker_id}/certificates/{serial}:
+    delete:
+      tags: [System]
+      operationId: revokeWorkerCertificate
+      summary: Revoke a remote replica and its certificate renewals
+      description: Operator-only. Requires Standalone enrollment administration. Do not cache responses.
+      parameters:
+        - name: worker_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: serial
+          in: path
+          required: true
+          schema: {type: string, pattern: '^[1-9][0-9]{0,39}$'}
+      responses:
+        "204":
+          description: Access withdrawn.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Caller, role, remote administration or credential unavailable.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Enrollment service unavailable. Refresh the list before retrying.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
 
   /v1/system/workers:
     get:

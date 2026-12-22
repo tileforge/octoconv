@@ -138,6 +138,10 @@ func (s *Server) Routes() chi.Router {
 			r.Post("/{worker_id}/drain", s.handleSystemWorkerDrain)
 			r.Post("/{worker_id}/disable", s.handleSystemWorkerDisable)
 			r.Post("/{worker_id}/enable", s.handleSystemWorkerEnable)
+			r.Get("/{worker_id}/enrollment", s.handleWorkerEnrollment)
+			r.Post("/{worker_id}/invitations", s.handleIssueInvitation)
+			r.Delete("/{worker_id}/invitations/{ref}", s.handleCancelInvitation)
+			r.Delete("/{worker_id}/certificates/{serial}", s.handleRevokeCertificate)
 		})
 		r.Route("/system/clients", func(r chi.Router) {
 			r.Use(s.requireOperator)

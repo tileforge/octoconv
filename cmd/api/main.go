@@ -30,6 +30,7 @@ import (
 	"github.com/tileforge/octoconv/internal/clients"
 	"github.com/tileforge/octoconv/internal/convert"
 	"github.com/tileforge/octoconv/internal/db"
+	"github.com/tileforge/octoconv/internal/enrollment"
 	"github.com/tileforge/octoconv/internal/envcfg"
 	"github.com/tileforge/octoconv/internal/jobs"
 	"github.com/tileforge/octoconv/internal/metrics"
@@ -387,6 +388,9 @@ func main() {
 		workerHandler.SetRotationDir(listenerEnv.ManifestDir)
 		if socket := os.Getenv("WORKER_RENEW_SOCKET"); socket != "" {
 			workerHandler.SetRenewalSocket(socket)
+			if os.Getenv("WORKER_ENROLLMENT_ADMIN") == "true" {
+				srv.SetWorkerEnrollment(workerCatalog.EnrollmentAdmin(enrollment.NewControl()))
+			}
 		}
 		workerHandler.SetDocumentUncompressedCeiling(documentUncompressed)
 		workerHandler.SetImagePixelCeiling(imagePixels)

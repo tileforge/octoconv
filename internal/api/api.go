@@ -202,7 +202,8 @@ type Server struct {
 	catalog CapabilityCatalog
 	// workers is nil until SetWorkerAdmin. A nil admin answers the worker
 	// routes with 500 and leaves every other route unchanged.
-	workers WorkerAdmin
+	workers          WorkerAdmin
+	workerEnrollment workerEnrollmentAdmin
 	// workflows is nil until SetWorkflows. A nil store answers the workflow
 	// routes with 500 and leaves a create that omits the field unchanged.
 	workflows Workflows

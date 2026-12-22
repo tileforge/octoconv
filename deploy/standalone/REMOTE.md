@@ -58,6 +58,52 @@ The alias `cad` selects only `cad-render`. A role enabled only here needs no loc
 worker image. `COMPOSE_PROFILES` independently selects local worker families.
 The local archive worker remains enabled.
 
+## Optional operator controls in the web workspace
+
+The default configuration keeps remote access and web enrollment disabled.
+First configure the remote overlay and the individual roles above. To let
+the operators in `OPERATOR_CLIENT_IDS` issue invitations, cancel unused
+ones and revoke certificates, add the following to the Standalone `.env`.
+
+```dotenv
+WORKER_ENROLLMENT_ADMIN=true
+```
+
+Use the [local source build](README.md#build-the-operator-ui-locally)
+with `ui` in `COMPOSE_PROFILES` and
+`COMPOSE_FILE=compose.yaml:remote.yaml:ui-source.yaml`. Run `mise run up`
+from the Core checkout during a maintenance window to update Core, the
+issuer and the workspace together. Keep the workspace on loopback or
+access it over a trusted encrypted connection. Anyone holding an operator
+key can enroll workers that receive files for the permitted roles.
+
+In **Воркеры**, select a role and open **Удалённые подключения**. Choose a
+lifetime and download the one-time JSON file to a private directory. Use
+the instructions in step 3 on the worker host. Confirm the CA fingerprint
+through an independent trusted channel. For example, on the Core host
+in `deploy/standalone` use
+
+```sh
+docker compose exec -T core cat /identity/ca.crt | openssl x509 -outform DER | openssl dgst -sha256
+```
+
+A fresh list shows pending invitations and unexpired remote certificates
+for the selected identity. The connection indicator uses an open session
+with a heartbeat or initial connection within the last 30 seconds. Local
+certificates are excluded. Canceling a pending invitation races with
+joining under the same issuer lock. If the worker joined first, refresh
+the list and revoke its certificate. Revocation applies to that replica's
+renewal chain. Sibling replicas stay authorized. Whole-role revocation
+remains a separate server command.
+
+The extra Unix socket is available only in the private renewal volume
+shared by Core and the network-isolated issuer. The public relay cannot
+issue invitations. Neither the UI nor Core mounts the signing key or
+invitation directory. Set `WORKER_ENROLLMENT_ADMIN=false` and recreate
+Core and the issuer to disable web enrollment. Previously issued
+invitations remain usable until cancellation or expiration, and issued
+certificates keep their normal lifecycle.
+
 ## 2. Issue an invitation on the Core host
 
 Use a private directory outside your source checkout. Keep stdout and

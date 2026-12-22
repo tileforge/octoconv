@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/tileforge/octoconv/internal/enrollment"
 	"github.com/tileforge/octoconv/internal/workerproto"
 )
 
@@ -33,7 +34,7 @@ func (s issuer) renewalHandler() http.Handler {
 	})
 }
 
-func issuerHandler[T any](path string, sign func(context.Context, T) (signedWorker, error)) http.Handler {
+func issuerHandler[T, R any](path string, sign func(context.Context, T) (R, error)) http.Handler {
 	slots := make(chan struct{}, 8)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -121,7 +122,15 @@ func (owner owners) serveIssuer(ctx context.Context, workers []worker) error {
 	defer renewals.Close()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	done := make(chan error, 3)
+	done := make(chan error, 4)
+	if os.Getenv("WORKER_ENROLLMENT_ADMIN") == "true" {
+		admin, err := listenIssuer(enrollment.Socket)
+		if err != nil {
+			return err
+		}
+		defer admin.Close()
+		go func() { done <- runServer(ctx, admin, signer.adminHandler()) }()
+	}
 	go func() { done <- runServer(ctx, renewals, signer.renewalHandler()) }()
 	go func() { done <- owner.runRenewal(ctx, signer.root, workers) }()
 	go func() {
