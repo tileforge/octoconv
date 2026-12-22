@@ -102,10 +102,10 @@ func (r *Repo) SaveClientLimits(ctx context.Context, id uuid.UUID, next QuotaSet
 			if err != nil {
 				return err
 			}
+			if err := recordLimitChange(ctx, tx, id, old, row); err != nil {
+				return err
+			}
 		}
-		if next.Mode != prev.Mode {
-			return setEnforcementMode(ctx, tx, id, next.Mode)
-		}
-		return nil
+		return recordMode(ctx, tx, id, prev.Mode, next.Mode)
 	})
 }

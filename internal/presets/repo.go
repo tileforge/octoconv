@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/tileforge/octoconv/internal/audit"
 )
 
 // Repo is the presets repository backed by a pgx pool.
@@ -111,7 +112,13 @@ func (r *Repo) Create(ctx context.Context, p CreateParams) (uuid.UUID, int, erro
 		if exists {
 			return ErrAlreadyExists
 		}
-		return tx.QueryRow(ctx, `INSERT INTO presets(name,version,scope,client_id,operation,target_format,options,description) SELECT $1,COALESCE(MAX(version),0)+1,$2,$3,$4,$5,$6,$7 FROM presets WHERE scope=$2 AND name=$1 AND (client_id=$3 OR ($3::uuid IS NULL AND client_id IS NULL)) RETURNING id,version`, p.Name, p.Scope, p.ClientID, operation, p.TargetFormat, raw, p.Description).Scan(&id, &version)
+		if err := tx.QueryRow(ctx, `INSERT INTO presets(name,version,scope,client_id,operation,target_format,options,description) SELECT $1,COALESCE(MAX(version),0)+1,$2,$3,$4,$5,$6,$7 FROM presets WHERE scope=$2 AND name=$1 AND (client_id=$3 OR ($3::uuid IS NULL AND client_id IS NULL)) RETURNING id,version`, p.Name, p.Scope, p.ClientID, operation, p.TargetFormat, raw, p.Description).Scan(&id, &version); err != nil {
+			return err
+		}
+		if p.Scope == ScopeSystem {
+			return audit.Record(ctx, tx, audit.Event{Action: "preset.created", TargetID: &id, Name: p.Name, Details: audit.Details{Version: version}})
+		}
+		return nil
 	})
 	if err != nil {
 		var pgErr *pgconn.PgError

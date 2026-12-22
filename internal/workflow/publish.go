@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/tileforge/octoconv/internal/audit"
 	"github.com/tileforge/octoconv/internal/convert"
 	"github.com/tileforge/octoconv/internal/jobs"
 	"github.com/tileforge/octoconv/internal/workerproto"
@@ -154,7 +155,7 @@ func (s *Store) Publish(ctx context.Context, in PublishInput) (Definition, error
 			}
 		}
 		stored = Definition{Name: in.Name, Version: in.Version, ClientIDs: append([]uuid.UUID(nil), in.ClientIDs...), Document: doc}
-		return nil
+		return audit.Record(ctx, tx, audit.Event{Action: "workflow.published", Name: in.Name, Details: audit.Details{Version: in.Version, Clients: len(in.ClientIDs), Steps: len(in.Steps)}})
 	})
 	if err != nil {
 		return Definition{}, err

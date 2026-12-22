@@ -48,10 +48,7 @@ func (r *Repo) ProtectOperators(ctx context.Context, operators map[uuid.UUID]str
 // CreateManaged records credential provenance. Existing and CLI-created
 // primary keys remain eligible for operator access.
 func (r *Repo) CreateManaged(ctx context.Context, name, hash string) (uuid.UUID, error) {
-	var id uuid.UUID
-	err := r.pool.QueryRow(ctx, `INSERT INTO clients(name,api_key_hash,primary_issued_by_api)
-   VALUES($1,$2,true) RETURNING id`, name, hash).Scan(&id)
-	return id, err
+	return r.createClient(ctx, name, hash, true)
 }
 
 func (r *Repo) withManagedClient(ctx context.Context, id uuid.UUID, fn func(pgx.Tx, bool) error) error {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/tileforge/octoconv/internal/audit"
 	"github.com/tileforge/octoconv/internal/auth"
 	"github.com/tileforge/octoconv/internal/errcode"
 	"github.com/tileforge/octoconv/internal/presets"
@@ -66,7 +67,8 @@ func (s *Server) requireOperator(next http.Handler) http.Handler {
 			writeError(w, http.StatusNotFound, errcode.UnknownPreset, noSuchPreset)
 			return
 		}
-		next.ServeHTTP(w, r)
+		client, _ := auth.ClientFromContext(r.Context())
+		next.ServeHTTP(w, r.WithContext(audit.Operator(r.Context(), client.ID, client.Name)))
 	})
 }
 

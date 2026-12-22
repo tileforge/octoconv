@@ -189,6 +189,7 @@ type Server struct {
 	// NewServer (an unset/empty env var yields an empty, non-nil set --
 	// fail-closed, T-26-03).
 	operators     map[uuid.UUID]struct{}
+	auditLog      auditLog
 	clientAdmin   ClientAdmin
 	clientKeySalt []byte
 	// cancelPublisher is the nil-safe CancelPublisher seam (D-09/Plan 03):

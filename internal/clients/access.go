@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/tileforge/octoconv/internal/audit"
 )
 
 var (
@@ -28,7 +29,10 @@ func (r *Repo) IssueKey(ctx context.Context, id uuid.UUID, name, hash string) (u
 		if errors.As(err, &pgErr) && pgErr.ConstraintName == "client_api_keys_active_name" {
 			return ErrKeyName
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Event{Action: "key.issued", TargetID: &id, Details: audit.Details{Slot: "named", KeyID: &keyID}})
 	})
 	return keyID, err
 }
@@ -42,7 +46,11 @@ func (r *Repo) SetEnabled(ctx context.Context, id uuid.UUID, enabled bool) error
 		if err != nil {
 			return fmt.Errorf("change client access: %w", err)
 		}
-		return nil
+		action := "client.disabled"
+		if enabled {
+			action = "client.enabled"
+		}
+		return audit.Record(ctx, tx, audit.Event{Action: action, TargetID: &id})
 	})
 }
 
@@ -50,32 +58,6 @@ func (r *Repo) SetEnabled(ctx context.Context, id uuid.UUID, enabled bool) error
 // revoke a replacement key. Pre-migration CLI keys use the slot name.
 func (r *Repo) RevokeAccessKey(ctx context.Context, id uuid.UUID, ref string) error {
 	return r.withManagedClient(ctx, id, func(tx pgx.Tx, _ bool) error {
-		var tag pgconn.CommandTag
-		var err error
-		if ref == "primary" {
-			tag, err = tx.Exec(ctx, `UPDATE clients SET primary_revoked_at=COALESCE(primary_revoked_at,now())
-   WHERE id=$1 AND api_key_hash IS NOT NULL`, id)
-		} else if ref == "secondary" {
-			tag, err = tx.Exec(ctx, `UPDATE clients SET secondary_revoked_at=COALESCE(secondary_revoked_at,now())
-   WHERE id=$1 AND api_key_hash_secondary IS NOT NULL AND secondary_key_id IS NULL`, id)
-		} else {
-			keyID, parseErr := uuid.Parse(ref)
-			if parseErr != nil || keyID == uuid.Nil {
-				return ErrNotFound
-			}
-			tag, err = tx.Exec(ctx, `UPDATE client_api_keys SET revoked_at=COALESCE(revoked_at,now())
-   WHERE client_id=$1 AND id=$2`, id, keyID)
-			if err == nil && tag.RowsAffected() == 0 {
-				tag, err = tx.Exec(ctx, `UPDATE clients SET secondary_revoked_at=COALESCE(secondary_revoked_at,now())
-    WHERE id=$1 AND secondary_key_id=$2 AND api_key_hash_secondary IS NOT NULL`, id, keyID)
-			}
-		}
-		if err != nil {
-			return fmt.Errorf("revoke client key: %w", err)
-		}
-		if tag.RowsAffected() == 0 {
-			return ErrNotFound
-		}
-		return nil
+		return revokeKey(ctx, tx, id, ref, false)
 	})
 }

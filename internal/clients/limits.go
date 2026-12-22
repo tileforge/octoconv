@@ -33,9 +33,7 @@ type Limit struct {
 // that column. Callers (cmd/manage-clients) must always pass the complete
 // desired state, not just the field they mean to change.
 func (r *Repo) SetLimit(ctx context.Context, clientID uuid.UUID, l Limit) error {
-	return r.withQuotaWriter(ctx, clientID, func(tx pgx.Tx) error {
-		return setLimit(ctx, tx, clientID, l)
-	})
+	return r.writeSingleLimit(ctx, clientID, l, false)
 }
 
 func setLimit(ctx context.Context, db limitStore, clientID uuid.UUID, l Limit) error {
@@ -59,9 +57,7 @@ func setLimit(ctx context.Context, db limitStore, clientID uuid.UUID, l Limit) e
 // same as an all-NULL row) — it exists as an operator convenience, not
 // because the two states differ.
 func (r *Repo) ClearLimit(ctx context.Context, clientID uuid.UUID, engine string) error {
-	return r.withQuotaWriter(ctx, clientID, func(tx pgx.Tx) error {
-		return clearLimit(ctx, tx, clientID, engine)
-	})
+	return r.writeSingleLimit(ctx, clientID, Limit{Engine: engine}, true)
 }
 
 func clearLimit(ctx context.Context, db limitStore, clientID uuid.UUID, engine string) error {
@@ -189,7 +185,20 @@ func listAllLimits(ctx context.Context, db limitStore, clientID *uuid.UUID) ([]L
 // constraint as the backstop, not the primary validator. A clientID that
 // matches no row maps to ErrNotFound.
 func (r *Repo) SetEnforcementMode(ctx context.Context, clientID uuid.UUID, mode string) error {
-	return setEnforcementMode(ctx, r.pool, clientID, mode)
+	if mode != "observe" && mode != "enforce" {
+		return fmt.Errorf("invalid enforcement mode %q: must be \"observe\" or \"enforce\"", mode)
+	}
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		var old string
+		err := tx.QueryRow(ctx, "SELECT enforcement_mode FROM clients WHERE id=$1 FOR UPDATE", clientID).Scan(&old)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("lock client mode: %w", err)
+		}
+		return recordMode(ctx, tx, clientID, old, mode)
+	})
 }
 
 func setEnforcementMode(ctx context.Context, db limitStore, clientID uuid.UUID, mode string) error {
