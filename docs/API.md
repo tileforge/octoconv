@@ -21,6 +21,34 @@ really pings Postgres, Redis and S3.
 | `POST /v1/system/workers/{worker_id}/enable` | Resume a paused worker |
 | `POST /v1/system/workers/{worker_id}/drain` | Drain sessions that are currently open |
 
+## Clients and API keys
+
+An operator listed in `OPERATOR_CLIENT_IDS` sees `X-Octoconv-Clients: v1` on
+`GET /v1/formats`. Core checks operator access on every management request.
+An ordinary client receives `404`. Operator accounts are read-only here.
+Use the server CLI to bootstrap or rotate operator credentials.
+
+| Request under `/v1/system/clients` | Result |
+|---|---|
+| `GET` | Clients with status, IDs, key names and dates. No secrets or digests. |
+| `POST` with `{"name":"Workshop"}` | Creates a separate client and returns its primary key once. |
+| `POST /{client_id}/keys` with `{"name":"ERP"}` | Returns an additional key once. |
+| `DELETE /{client_id}/keys/{key_id}` | Revokes that specific key permanently. Use the ID from the directory. |
+| `PUT /{client_id}/access` with `{"enabled":false}` | Blocks all keys for new requests. Send `true` to restore unrevoked keys. |
+
+All keys of a client share one identity, job history, presets and quotas.
+Create separate clients for independent tenants. The application enforces
+ownership in a shared database and worker pool. Names are display labels.
+Use the client UUID for identification. Named keys must have distinct names
+while active within the same client. Keep `primary` and `secondary` for the CLI.
+
+For rotation, save the `api_key` from the `201` response in a secret store,
+switch the integration, verify access and revoke its old key. If the response
+is lost, check the directory and revoke the unused key before retrying.
+Disabling a client preserves its data and existing work. Already issued
+download links remain valid until expiry. Upgrade all API and HTTP MCP
+replicas before using suspension. Older binaries ignore the disabled flag.
+
 **Worker activity**
 
 Use `GET /v1/system/workers?include=dispatch&window=24h` with an operator key.

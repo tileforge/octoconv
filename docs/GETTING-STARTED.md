@@ -135,6 +135,10 @@ go run ./cmd/manage-clients add-key <client-id>
 go run ./cmd/manage-clients revoke <client-id> <primary|secondary>
 ```
 
+Operators can also [manage clients and named integration keys](API.md#clients-and-api-keys).
+The CLI still manages the original primary and secondary slots. Use a separate
+client for each tenant. A new key for an existing client shares its job history.
+
 ### 5. Convert something
 
 ```bash

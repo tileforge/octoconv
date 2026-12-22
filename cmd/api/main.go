@@ -317,6 +317,7 @@ func main() {
 	})
 
 	workerCatalog := workerproto.NewRepo(pool)
+	srv.SetClientAdmin(clientRepo, salt)
 	srv.SetCapabilityCatalog(workerCatalog)
 	srv.SetWorkerAdmin(workerCatalog)
 	wfStore := workflow.NewStore(pool)

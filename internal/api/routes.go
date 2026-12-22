@@ -135,6 +135,15 @@ func (s *Server) Routes() chi.Router {
 			r.Post("/{worker_id}/disable", s.handleSystemWorkerDisable)
 			r.Post("/{worker_id}/enable", s.handleSystemWorkerEnable)
 		})
+		r.Route("/system/clients", func(r chi.Router) {
+			r.Use(s.requireOperator)
+			r.Use(s.requireClientAdmin)
+			r.Get("/", s.handleSystemClients)
+			r.Post("/", s.handleCreateClient)
+			r.Put("/{client_id}/access", s.handleClientAccess)
+			r.Post("/{client_id}/keys", s.handleIssueClientKey)
+			r.Delete("/{client_id}/keys/{key_id}", s.handleRevokeClientKey)
+		})
 		r.Route("/system/workflows", func(r chi.Router) {
 			r.Use(s.requireOperator)
 			r.Get("/", s.handleSystemWorkflows)

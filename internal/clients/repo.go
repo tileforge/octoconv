@@ -38,15 +38,19 @@ func (r *Repo) Create(ctx context.Context, name string, primaryKeyHash string) (
 }
 
 // GetByKeyHash is the per-request auth lookup: it resolves a client by a
-// salted key digest, matching either active (non-revoked) key slot. This is
+// salted key digest, matching any active key of an enabled client. This is
 // the only comparison of key-derived material, and it always operates on
 // salted SHA-256 digests, never raw keys.
 func (r *Repo) GetByKeyHash(ctx context.Context, keyHash string) (*Client, error) {
 	var c Client
 	err := r.pool.QueryRow(ctx, `
 		SELECT id, name FROM clients
-		WHERE (api_key_hash = $1 AND primary_revoked_at IS NULL)
-		   OR (api_key_hash_secondary = $1 AND secondary_revoked_at IS NULL)`,
+		WHERE disabled_at IS NULL AND (
+            (api_key_hash = $1 AND primary_revoked_at IS NULL)
+            OR (api_key_hash_secondary = $1 AND secondary_revoked_at IS NULL))
+        UNION ALL
+        SELECT c.id,c.name FROM client_api_keys k JOIN clients c ON c.id=k.client_id
+        WHERE k.key_hash=$1 AND k.revoked_at IS NULL AND c.disabled_at IS NULL`,
 		keyHash,
 	).Scan(&c.ID, &c.Name)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -60,7 +64,7 @@ func (r *Repo) GetByKeyHash(ctx context.Context, keyHash string) (*Client, error
 
 // AddSecondaryKey activates a second key slot for zero-downtime rotation
 // (AUTH-05). It fails if the secondary slot is already populated with an
-// active (non-revoked) key, enforcing the two-active-keys-max cap.
+// active (non-revoked) key. Named integration keys are independent.
 func (r *Repo) AddSecondaryKey(ctx context.Context, clientID uuid.UUID, keyHash string) error {
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 		var existingHash *string
@@ -80,7 +84,8 @@ func (r *Repo) AddSecondaryKey(ctx context.Context, clientID uuid.UUID, keyHash 
 		}
 
 		if _, err := tx.Exec(ctx,
-			`UPDATE clients SET api_key_hash_secondary = $2, secondary_revoked_at = NULL WHERE id = $1`,
+			`UPDATE clients SET api_key_hash_secondary = $2, secondary_revoked_at = NULL,
+                 secondary_key_id = gen_random_uuid(), secondary_issued_at = now() WHERE id = $1`,
 			clientID, keyHash,
 		); err != nil {
 			return fmt.Errorf("add secondary key: %w", err)
