@@ -16,7 +16,9 @@ func (s *Server) handleSystemClients(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for i := range list {
-		_, list[i].Operator = s.operators[list[i].ID]
+		if _, configured := s.operators[list[i].ID]; configured {
+			list[i].Operator = true
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"clients": list})
 }
@@ -54,7 +56,7 @@ func (s *Server) issueClientSecret(w http.ResponseWriter, r *http.Request, id uu
 	digest := auth.HashKey(s.clientKeySalt, raw)
 	keyID, keyName := "primary", "primary"
 	if id == uuid.Nil {
-		id, err = s.clientAdmin.Create(r.Context(), name, digest)
+		id, err = s.clientAdmin.CreateManaged(r.Context(), name, digest)
 	} else {
 		var key uuid.UUID
 		key, err = s.clientAdmin.IssueKey(r.Context(), id, name, digest)

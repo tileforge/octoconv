@@ -26,7 +26,17 @@ really pings Postgres, Redis and S3.
 An operator listed in `OPERATOR_CLIENT_IDS` sees `X-Octoconv-Clients: v1` on
 `GET /v1/formats`. Core checks operator access on every management request.
 An ordinary client receives `404`. Operator accounts are read-only here.
-Use the server CLI to bootstrap or rotate operator credentials.
+Use a dedicated client created by the server CLI for operator credentials.
+Before starting a replica, Core reserves its configured operator accounts
+in PostgreSQL. This blocks edits even on replicas with older allowlists.
+Startup rejects promotion of a disabled client or one with an active
+API-issued primary or named key. Enable the account and rotate to CLI keys
+before promotion, or choose a separate CLI client.
+
+Keep the allowlist aligned on every replica. Only the local allowlist grants
+operator rights. Removing an ID from all replicas removes its privileges
+but leaves the account protected against web edits. Reserve that account
+for CLI use. The directory's `operator` flag indicates this protection.
 
 | Request under `/v1/system/clients` | Result |
 |---|---|
@@ -44,10 +54,16 @@ while active within the same client. Keep `primary` and `secondary` for the CLI.
 
 For rotation, save the `api_key` from the `201` response in a secret store,
 switch the integration, verify access and revoke its old key. If the response
-is lost, check the directory and revoke the unused key before retrying.
+is lost, coordinate with other operators to confirm which request succeeded
+and whether anyone uses the key. A matching name alone cannot identify
+the request. Only revoke a confirmed unused credential. If unsure, issue
+a replacement with a distinct name and verify the integration first.
 Disabling a client preserves its data and existing work. Already issued
 download links remain valid until expiry. Upgrade all API and HTTP MCP
 replicas before using suspension. Older binaries ignore the disabled flag.
+Migration 0039 assigns each replacement secondary key a fresh ID in the
+database, including replacements written by older CLI binaries. Use the
+upgraded CLI for routine management. A stale ID cannot revoke a replacement.
 
 **Worker activity**
 

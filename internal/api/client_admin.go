@@ -13,7 +13,7 @@ import (
 
 type ClientAdmin interface {
 	Accounts(context.Context) ([]clients.Account, error)
-	Create(context.Context, string, string) (uuid.UUID, error)
+	CreateManaged(context.Context, string, string) (uuid.UUID, error)
 	IssueKey(context.Context, uuid.UUID, string, string) (uuid.UUID, error)
 	RevokeAccessKey(context.Context, uuid.UUID, string) error
 	SetEnabled(context.Context, uuid.UUID, bool) error
@@ -58,6 +58,8 @@ func clientMutationError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, clients.ErrNotFound):
 		writeError(w, http.StatusNotFound, errcode.NotFound, "client or key not found")
+	case errors.Is(err, clients.ErrOperator):
+		writeError(w, http.StatusConflict, errcode.InvalidRequest, "operator accounts are read-only")
 	case errors.Is(err, clients.ErrDisabled):
 		writeError(w, http.StatusConflict, errcode.InvalidRequest, "client disabled")
 	case errors.Is(err, clients.ErrKeyName):

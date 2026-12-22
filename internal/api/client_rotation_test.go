@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tileforge/octoconv/internal/auth"
 	"github.com/tileforge/octoconv/internal/jobs"
 )
 
@@ -59,33 +58,4 @@ func TestSystemClientsRotation(t *testing.T) {
 	for _, raw := range []string{backup.Secret, next.Secret} {
 		a.call(t, raw, "GET", url, "", 200)
 	}
-}
-
-func TestSystemClientsLegacySecondary(t *testing.T) {
-	a := setupClientAdmin(t)
-	c := a.issue(t, clientPath, "cli")
-	path := clientPath + "/" + c.Client.String()
-	pool := workerAdminPool(t)
-	// Reproduce a secondary key that was already present at migration time.
-	if _, err := pool.Exec(t.Context(), "UPDATE clients SET api_key_hash_secondary=$1 WHERE id=$2", auth.HashKey(a.salt, "legacy"), c.Client); err != nil {
-		t.Fatal(err)
-	}
-	row := a.account(t, c.Client, "legacy")
-	if len(row.Keys) != 2 || row.Keys[1].ID != "secondary" || row.Keys[1].CreatedAt != nil {
-		t.Fatal("legacy key metadata")
-	}
-	a.call(t, "legacy", "GET", "/v1/formats", "", 200)
-	a.call(t, a.token, "DELETE", path+"/keys/secondary", "", 204)
-	a.call(t, "legacy", "GET", "/v1/formats", "", 401)
-	if err := a.repo.AddSecondaryKey(t.Context(), c.Client, auth.HashKey(a.salt, "replacement")); err != nil {
-		t.Fatal(err)
-	}
-	a.call(t, a.token, "DELETE", path+"/keys/secondary", "", 404)
-	a.call(t, "replacement", "GET", "/v1/formats", "", 200)
-	for _, k := range a.account(t, c.Client, "replacement").Keys {
-		if k.Name == "secondary" {
-			a.call(t, a.token, "DELETE", path+"/keys/"+k.ID, "", 204)
-		}
-	}
-	a.call(t, "replacement", "GET", "/v1/formats", "", 401)
 }

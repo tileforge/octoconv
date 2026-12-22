@@ -1,8 +1,24 @@
 -- Retain the two existing CLI slots and their hashes unchanged.
 ALTER TABLE clients
     ADD COLUMN disabled_at timestamptz,
+    ADD COLUMN operator_protected boolean NOT NULL DEFAULT false,
+    ADD COLUMN primary_issued_by_api boolean NOT NULL DEFAULT false,
     ADD COLUMN secondary_key_id uuid,
     ADD COLUMN secondary_issued_at timestamptz;
+
+-- Assign a fresh identity even when a previous CLI writes only the digest.
+-- An existing secondary keeps its legacy reference until it is replaced.
+CREATE FUNCTION identify_secondary_key() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.api_key_hash_secondary IS DISTINCT FROM OLD.api_key_hash_secondary THEN
+        NEW.secondary_key_id := gen_random_uuid();
+        NEW.secondary_issued_at := now();
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER clients_secondary_issuance
+    BEFORE UPDATE OF api_key_hash_secondary ON clients
+    FOR EACH ROW EXECUTE FUNCTION identify_secondary_key();
 
 CREATE TABLE client_api_keys (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

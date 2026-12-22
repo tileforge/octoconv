@@ -29,7 +29,7 @@ type KeyInfo struct {
 // Older secondary keys have no recorded issuance time.
 func (r *Repo) Accounts(ctx context.Context) ([]Account, error) {
 	rows, err := r.pool.Query(ctx, `
-  SELECT c.id,c.name,c.created_at,c.disabled_at,k.id,k.name,k.created_at,k.revoked_at
+  SELECT c.id,c.name,c.created_at,c.disabled_at,c.operator_protected,k.id,k.name,k.created_at,k.revoked_at
   FROM clients c
   LEFT JOIN LATERAL (
     SELECT 'primary'::text AS id, 'primary'::text AS name, c.created_at, c.primary_revoked_at AS revoked_at
@@ -50,7 +50,7 @@ func (r *Repo) Accounts(ctx context.Context) ([]Account, error) {
 		var account Account
 		var key KeyInfo
 		var ref, name *string
-		if err := rows.Scan(&account.ID, &account.Name, &account.CreatedAt, &account.DisabledAt, &ref, &name, &key.CreatedAt, &key.RevokedAt); err != nil {
+		if err := rows.Scan(&account.ID, &account.Name, &account.CreatedAt, &account.DisabledAt, &account.Operator, &ref, &name, &key.CreatedAt, &key.RevokedAt); err != nil {
 			return nil, fmt.Errorf("read client: %w", err)
 		}
 		if len(accounts) == 0 || accounts[len(accounts)-1].ID != account.ID {

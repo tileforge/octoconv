@@ -84,8 +84,7 @@ func (r *Repo) AddSecondaryKey(ctx context.Context, clientID uuid.UUID, keyHash 
 		}
 
 		if _, err := tx.Exec(ctx,
-			`UPDATE clients SET api_key_hash_secondary = $2, secondary_revoked_at = NULL,
-                 secondary_key_id = gen_random_uuid(), secondary_issued_at = now() WHERE id = $1`,
+			`UPDATE clients SET api_key_hash_secondary = $2, secondary_revoked_at = NULL WHERE id = $1`,
 			clientID, keyHash,
 		); err != nil {
 			return fmt.Errorf("add secondary key: %w", err)
