@@ -1970,7 +1970,8 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 	} else if legacyEngine != nil {
 		engine = *legacyEngine
 	}
-	filterCap := engine != ""
+	// Observe mode and the global override must let admitted work run.
+	filterCap := engine != "" && (h.jobsRepo == nil || !h.jobsRepo.QuotaEnforcementDisabled())
 	budgets, fallbackSeconds := h.attemptBudgetArgs()
 	var jobID uuid.UUID
 	var storedStep *uuid.UUID
@@ -2015,7 +2016,9 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 		  AND (
 		      NOT $6 OR NOT EXISTS (
 		          SELECT 1 FROM client_limits cl
+		          JOIN clients c ON c.id = cl.client_id
 		          WHERE cl.client_id = jobs.client_id
+		            AND c.enforcement_mode = 'enforce'
 		            AND cl.engine = $7
 		            AND cl.max_concurrent IS NOT NULL
 		            AND (
@@ -2695,8 +2698,9 @@ func oneJobInput(ctx context.Context, tx pgx.Tx, jobID uuid.UUID) (string, strin
 func (h *Handler) clientAtCap(ctx context.Context, tx pgx.Tx, clientID uuid.UUID, engine string, jobID uuid.UUID) (bool, error) {
 	var maxConcurrent *int
 	err := tx.QueryRow(ctx, `
-		SELECT max_concurrent FROM client_limits
-		WHERE client_id = $1 AND engine = $2`, clientID, engine).Scan(&maxConcurrent)
+		SELECT cl.max_concurrent FROM client_limits cl
+		JOIN clients c ON c.id = cl.client_id
+		WHERE cl.client_id = $1 AND cl.engine = $2 AND c.enforcement_mode = 'enforce'`, clientID, engine).Scan(&maxConcurrent)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && maxConcurrent == nil) {
 		return false, nil
 	}

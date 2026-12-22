@@ -1217,7 +1217,7 @@ func TestPullSkipsClientAtMaxConcurrent(t *testing.T) {
 	live := openHello(t)
 	capped := insertClient(t, live.pool)
 	other := insertClient(t, live.pool)
-	setMaxConcurrent(t, live.pool, capped, 1)
+	setEnforcedMaxConcurrent(t, live.pool, capped, 1)
 	insertPullJob(t, live.pool, pullJob{clientID: &capped, status: "active", owner: "legacy"})
 	older := insertPullJob(t, live.pool, pullJob{clientID: &capped, createdAt: time.Now().Add(-time.Minute)})
 	newer := insertPullJob(t, live.pool, pullJob{clientID: &other})
@@ -1239,7 +1239,7 @@ func TestPullPassesJobsWhoseClientsAreAtCap(t *testing.T) {
 	deletePullFixtures(t, live.pool)
 	capped := insertClient(t, live.pool)
 	other := insertClient(t, live.pool)
-	setMaxConcurrent(t, live.pool, capped, 0)
+	setEnforcedMaxConcurrent(t, live.pool, capped, 0)
 	for i := 0; i < 33; i++ {
 		insertPullJob(t, live.pool, pullJob{clientID: &capped, createdAt: time.Now().Add(-time.Hour)})
 	}
@@ -1525,7 +1525,7 @@ func waitForJobLock(t *testing.T, pool *pgxpool.Pool) {
 func TestPullDrainsQueuedPairUnderClientCap(t *testing.T) {
 	live := openHello(t)
 	clientID := insertClient(t, live.pool)
-	setMaxConcurrent(t, live.pool, clientID, 1)
+	setEnforcedMaxConcurrent(t, live.pool, clientID, 1)
 	older := insertPullJob(t, live.pool, pullJob{clientID: &clientID, createdAt: time.Now().Add(-time.Minute)})
 	younger := insertPullJob(t, live.pool, pullJob{clientID: &clientID})
 	status, resp := pullOnce(t, live, 1)
@@ -1571,7 +1571,7 @@ func TestPullTwoWorkersShareClientCap(t *testing.T) {
 	first := ln.hello(t, imageLegacyManifest(t, "octoconv.convert.image", "png", "jpg"))
 	second := ln.hello(t, imageLegacyManifest(t, "octoconv.convert.imageb", "jpg", "png"))
 	clientID := insertClient(t, ln.pool)
-	setMaxConcurrent(t, ln.pool, clientID, 1)
+	setEnforcedMaxConcurrent(t, ln.pool, clientID, 1)
 	older := insertPullJob(t, ln.pool, pullJob{
 		clientID:   &clientID,
 		capability: "octoconv.convert.image",
@@ -1684,7 +1684,7 @@ func TestImagePDFSharesImageConcurrencyLimit(t *testing.T) {
 	image := ln.hello(t, readPositiveFixture(t, "manifest-image.json"))
 	pdf := ln.hello(t, readPositiveFixture(t, "manifest-imagepdf.json"))
 	clientID := insertClient(t, ln.pool)
-	setMaxConcurrent(t, ln.pool, clientID, 1)
+	setEnforcedMaxConcurrent(t, ln.pool, clientID, 1)
 	first := insertPullJob(t, ln.pool, pullJob{clientID: &clientID})
 	second := insertPullJob(t, ln.pool, pullJob{clientID: &clientID, capability: ImagePDFCapability})
 	if _, err := ln.pool.Exec(t.Context(), `UPDATE jobs SET target_format='pdf',options='{}' WHERE id=$1`, second); err != nil {
@@ -2851,6 +2851,14 @@ func insertClient(t *testing.T, pool *pgxpool.Pool) uuid.UUID {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM clients WHERE id = $1`, id)
 	})
 	return id
+}
+
+func setEnforcedMaxConcurrent(t *testing.T, pool *pgxpool.Pool, clientID uuid.UUID, n int) {
+	t.Helper()
+	if _, err := pool.Exec(t.Context(), `UPDATE clients SET enforcement_mode='enforce' WHERE id=$1`, clientID); err != nil {
+		t.Fatal(err)
+	}
+	setMaxConcurrent(t, pool, clientID, n)
 }
 
 func setMaxConcurrent(t *testing.T, pool *pgxpool.Pool, clientID uuid.UUID, n int) {

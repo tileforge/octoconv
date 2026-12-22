@@ -82,7 +82,10 @@ Send daily caps as unsigned decimal strings up to `9223372036854775807` to
 preserve precision. Every cap accepts JSON `null` for unlimited. Zero is an
 explicit cap. Zero concurrency blocks new jobs on that engine in enforce mode.
 Daily checks include work still in flight, plus completed, failed and canceled
-jobs recorded today. Existing tasks continue after a limit is reduced.
+jobs recorded today. Running tasks continue after a limit is reduced. In enforce mode the
+worker scheduler also checks concurrency before assigning queued tasks.
+Lowering concurrency to zero pauses those assignments until the cap is
+raised, cleared or disabled. Queued work keeps its original deadlines.
 
 Send `PUT` to the same URL with only `revision`, `enforcement_mode` and the
 complete `limits` array from GET. Keep every engine and every field. Clear
