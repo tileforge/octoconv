@@ -68,10 +68,10 @@ jobs:
           persist-credentials: false
       - name: Build and verify native image
         run: python3 -B scripts/release_images.py build "$IMAGE" "$ARCH"
-      - name: Render a real PNG through Standalone
+      - name: Check conversion and render previews through Standalone
         if: >-
           github.event_name == 'pull_request' && matrix.arch == 'amd64' &&
-          contains(fromJSON('["worker-image","worker-document","worker-html","worker-av","worker-ocr","worker-pandoc","worker-tectonic"]'), matrix.image)
+          contains(fromJSON('["worker-cad","worker-caddraw","worker-imagepdf","worker-image","worker-document","worker-html","worker-av","worker-ocr","worker-pandoc","worker-tectonic"]'), matrix.image)
         run: bash scripts/preview-check.sh "$IMAGE" "$ARCH"
       - name: Export tested image for the release job
         if: github.event_name == 'release'

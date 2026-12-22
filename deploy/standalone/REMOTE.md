@@ -113,7 +113,7 @@ Build the chosen worker image using the source revision and Dockerfile in
 
 ```sh
 docker build -t octoconv-cad-remote \
-  'https://github.com/tileforge/octoconv-worker-cad.git#94ed4841938a07686f81b08d9fa7f90704e034e8'
+  'https://github.com/tileforge/octoconv-worker-cad.git#df7a64fa929b0887717d0eb5a078490ab7f5dcae'
 docker run -d --name cad-render --restart unless-stopped --init \
   --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges:true \
   --env-file "$HOME/cad-identity/worker.env" \
@@ -156,7 +156,7 @@ uid=$(id -u)
 gid=$(id -g)
 test "$uid" -ne 0
 docker build -t octoconv-document-remote \
-  'https://github.com/tileforge/octoconv-worker-document.git#fc34e302d3ba89869976e991fd7088aac1e117db'
+  'https://github.com/tileforge/octoconv-worker-document.git#022f07a8c4339c4613a3e3994c177dbd2a3707b1'
 isolation=(
   --user "$uid:$gid" --read-only --cap-drop ALL
   --security-opt no-new-privileges:true

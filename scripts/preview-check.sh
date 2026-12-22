@@ -2,37 +2,49 @@
 # Use a disposable runner and the exact native image built by this PR.
 set -euo pipefail
 umask 077
+family=${1#worker-}
+conversion=$family
+profile=$family
+render="$family-render"
 case "$1" in
-    worker-image) source_file=internal/e2e/testdata/text_sample.png ;;
-    worker-document) source_file=internal/e2e/testdata/sample.docx ;;
-    worker-html) source_file=internal/e2e/testdata/sample.html ;;
-    worker-ocr) source_file=internal/convert/testdata/ocr/born_digital.pdf ;;
-    worker-pandoc) source_file=internal/e2e/testdata/sample.md ;;
-    worker-tectonic) source_file=internal/convert/testdata/tectonic/corpus/single-s.tex ;;
-    worker-av) source_file="" ;;
+    worker-image) source_file=internal/e2e/testdata/text_sample.png; target=jpg ;;
+    worker-imagepdf) source_file=internal/e2e/testdata/text_sample.png; target=pdf; render="" ;;
+    worker-document) source_file=internal/e2e/testdata/sample.docx; target=pdf ;;
+    worker-html) source_file=internal/e2e/testdata/sample.html; target=pdf ;;
+    worker-ocr) source_file=internal/convert/testdata/ocr/born_digital.pdf; target=txt ;;
+    worker-pandoc) source_file=internal/e2e/testdata/sample.md; target=html ;;
+    worker-tectonic) source_file=internal/convert/testdata/tectonic/corpus/single-s.tex; target=pdf ;;
+    worker-av) source_file=""; target=webm ;;
+    worker-cad) source_file=internal/convert/testdata/cad/public/2020_corner_bracket-Corner.step
+        conversion=cad-convert; render=""; target=stl ;;
+    worker-caddraw) source_file=internal/convert/testdata/cad/public/hatches_1.dxf
+        conversion=caddraw-convert; profile=cad; render=""; target=svg ;;
     *) echo "Unexpected renderer" >&2; exit 2 ;;
 esac
 [[ "$2" == amd64 || "$2" == arm64 ]]
 tag="octoconv-build/$1:$2"
-role="${1#worker-}-render"
+roles=("$conversion")
+if [[ -n "$render" ]]; then roles+=("$render"); profile="$profile,$render"; fi
 tmp=$(mktemp -d)
-export COMPOSE_PROFILES=$role API_PORT=28671 FILES_PORT=28672 STANDALONE_SUBNET_PREFIX=10.231.251
+export COMPOSE_PROFILES=$profile API_PORT=28671 FILES_PORT=28672 STANDALONE_SUBNET_PREFIX=10.231.251
 project="octoconv-preview-$(openssl rand -hex 8)"
 dc() { docker compose --env-file /dev/null -p "$project" -f deploy/standalone/compose.yaml -f "$tmp/check.yaml" "$@"; }
 cleanup() {
     local rc=$?
-    if (( rc != 0 )); then dc logs --tail 30 "$role" || true; fi
+    if (( rc != 0 )); then dc logs --tail 30 "${roles[@]}" || true; fi
     dc down --volumes --timeout 15 || rc=1
     rm -rf "$tmp"
     exit "$rc"
 }
-cat > "$tmp/check.yaml" <<EOF
-services:
+echo "services:" > "$tmp/check.yaml"
+for role in "${roles[@]}"; do
+    cat >> "$tmp/check.yaml" <<EOF
   $role:
     build: !reset null
     image: $tag
     pull_policy: never
 EOF
+done
 trap cleanup EXIT
 if [[ "$1" == worker-av ]]; then
     source_file="$tmp/sample.mp4"
@@ -40,28 +52,32 @@ if [[ "$1" == worker-av ]]; then
       -loglevel error -f lavfi -i testsrc2=size=320x240:rate=5 -t 2 -c:v mpeg4 \
       -movflags frag_keyframe+empty_moov -f mp4 pipe:1 > "$source_file"
 fi
-dc up -d --wait --build "$role"
+dc up -d --wait --build "${roles[@]}"
 dc exec -T core cat /identity/ca.crt > "$tmp/ca.crt"
 dc exec -T core /bin/sh /launcher clients create preview-check > "$tmp/client"
 awk '/^api key / {print "Authorization: ApiKey "$NF}' "$tmp/client" > "$tmp/header"
 test -s "$tmp/header"
 api() { curl --fail --silent --show-error --noproxy '*' --max-time 20 -H "@$tmp/header" "$@"; }
 base="http://127.0.0.1:$API_PORT/v1"
-api "$base/formats" | jq -e --arg engine "${1#worker-}" '.operations.render[$engine].pairs | length > 0'
-job=$(api -F operation=render -F target=png -F "file=@$source_file" "$base/jobs" | jq -er .job_id)
-for _ in {1..90}; do
-    api "$base/jobs/$job" > "$tmp/result"
-    case "$(jq -er .status "$tmp/result")" in
-        done) break ;;
-        failed|canceled) jq '{status,error_code}' "$tmp/result"; exit 1 ;;
-    esac
-    sleep 2
-done
-jq -e '.operation=="render" and .status=="done"' "$tmp/result"
-url=$(jq -er .download_url "$tmp/result")
-[[ "$url" == "https://files.localhost:$FILES_PORT/"* ]]
-curl --noproxy '*' --max-time 30 --fail --silent --show-error --cacert "$tmp/ca.crt" \
-  --resolve "files.localhost:$FILES_PORT:127.0.0.1" "$url" -o "$tmp/output.png"
+wait_job() {
+    local job=$1
+    for _ in {1..90}; do
+        api "$base/jobs/$job" > "$tmp/result"
+        case "$(jq -er .status "$tmp/result")" in
+            done) return ;;
+            failed|canceled) jq '{status,error_code}' "$tmp/result"; exit 1 ;;
+        esac
+        sleep 2
+    done
+    return 1
+}
+download_png() {
+    local url=$1
+    [[ "$url" == "https://files.localhost:$FILES_PORT/"* ]]
+    curl --noproxy '*' --max-time 30 --fail --silent --show-error --cacert "$tmp/ca.crt" \
+      --resolve "files.localhost:$FILES_PORT:127.0.0.1" "$url" -o "$tmp/output.png"
+}
+
 cat > "$tmp/check.go" <<'GO'
 package main
 import ("fmt"; "image/png"; "os")
@@ -81,4 +97,29 @@ func main() {
     panic("blank preview")
 }
 GO
-GOTOOLCHAIN=local GO111MODULE=off go run "$tmp/check.go" < "$tmp/output.png"
+GOTOOLCHAIN=local GO111MODULE=off go build -o "$tmp/check" "$tmp/check.go"
+check_png() { "$tmp/check" < "$tmp/output.png"; }
+
+if [[ -n "$render" ]]; then
+    api "$base/formats" | jq -e --arg engine "$family" '.operations.render[$engine].pairs | length > 0'
+    job=$(api -F operation=render -F target=png -F "file=@$source_file" "$base/jobs" | jq -er .job_id)
+    wait_job "$job"
+    jq -e '.operation=="render" and .status=="done"' "$tmp/result"
+    download_png "$(jq -er .download_url "$tmp/result")"
+    check_png
+fi
+
+motion=false
+if [[ "$family" == av ]]; then motion=true; fi
+settings=$(jq -cn --argjson motion "$motion" '{enabled:true,format:"png",sizes:[128,1280],animated:$motion}')
+job=$(api -F "preview=$settings" -F "target=$target" -F "file=@$source_file" "$base/jobs" | jq -er .job_id)
+wait_job "$job"
+jq -e --arg target "$target" --argjson motion "$motion" '
+    . as $job |
+    any(.outputs[]; .role=="primary" and .url==$job.download_url and .format==$target) and
+    any(.outputs[]; .role=="thumbnail" and .width==128 and .height==128 and .format=="png") and
+    (any(.outputs[]; .animated==true and .format=="webp" and .width==320)==$motion)
+' "$tmp/result"
+download_png "$(jq -er '.outputs[] | select(.role=="preview" and .animated==false and .width==1280) | .url' "$tmp/result")"
+check_png
+echo "Verified automatic previews for $family"
