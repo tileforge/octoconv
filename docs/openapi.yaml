@@ -94,6 +94,43 @@ components:
         type: string
 
   schemas:
+    ClientActiveJobs:
+      type: object
+      required: [client_id, snapshot_at, engines, jobs, next_cursor]
+      properties:
+        client_id: {type: string, format: uuid}
+        snapshot_at: {type: string, format: date-time}
+        engines:
+          type: array
+          description: Counts for this client's entire queue before filters or pagination.
+          items:
+            type: object
+            required: [engine, queued, active]
+            properties:
+              engine: {type: string}
+              queued: {type: integer, format: int64, minimum: 0}
+              active: {type: integer, format: int64, minimum: 0}
+        next_cursor: {type: [string, "null"], description: Opaque position for this client and filter set.}
+        jobs:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            required: [job_id, status, operation, engine, source_format, target_format, created_at, started_at, progress_pct, stage, stage_index, stage_count, bytes_in]
+            properties:
+              job_id: {type: string, format: uuid}
+              status: {type: string, enum: [queued, active]}
+              operation: {type: string}
+              engine: {type: string}
+              source_format: {type: [string, "null"]}
+              target_format: {type: [string, "null"]}
+              created_at: {type: string, format: date-time}
+              started_at: {type: [string, "null"], format: date-time, description: First start across attempts.}
+              progress_pct: {type: [integer, "null"], minimum: 0, maximum: 100}
+              stage: {type: [string, "null"]}
+              stage_index: {type: [integer, "null"], minimum: 1}
+              stage_count: {type: [integer, "null"], minimum: 1}
+              bytes_in: {$ref: "#/components/schemas/UsageBytes"}
     ClientUsageReport:
       type: object
       required: [client_id, period, snapshot_at, day_from, day_to, daily, live]
@@ -2555,6 +2592,9 @@ paths:
         "200":
           description: Registry-derived capability map.
           headers:
+            X-Octoconv-Client-Jobs:
+              description: Available to operators on servers with per-client active job listings.
+              schema: {type: string, enum: [v1]}
             X-Octoconv-Client-Usage:
               description: Available to operators on servers with per-client reports.
               schema: {type: string, enum: [v1]}
@@ -3700,6 +3740,56 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/clients/{client_id}/active-jobs:
+    get:
+      tags: [System]
+      operationId: listSystemClientActiveJobs
+      summary: View one client's queued and running jobs
+      description: Operator-only. Read-only metadata, oldest first by creation time and job ID. Each request reads a fresh snapshot.
+      parameters:
+        - name: client_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: status
+          in: query
+          schema: {type: string, enum: [active, queued]}
+        - name: engine
+          in: query
+          schema: {type: string}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+        - name: cursor
+          in: query
+          schema: {type: string}
+      responses:
+        "200":
+          description: Current job page and per-engine counters. Empty arrays for idle clients.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ClientActiveJobs"}
+        "400":
+          description: Invalid cursor or mismatched client or filters.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          description: Invalid, repeated or unknown query parameter.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "431":

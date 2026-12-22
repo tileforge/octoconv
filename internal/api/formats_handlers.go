@@ -25,6 +25,9 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 	if s.clientAdmin != nil && s.isOperator(r) {
 		w.Header().Set("X-Octoconv-Clients", "v1")
 		w.Header().Set("X-Octoconv-Client-Limits", "v1")
+		if _, ok := s.repo.(activeJobReader); ok {
+			w.Header().Set("X-Octoconv-Client-Jobs", "v1")
+		}
 		if _, ok := s.usageRepo.(clientUsageReader); ok {
 			w.Header().Set("X-Octoconv-Client-Usage", "v1")
 		}

@@ -141,6 +141,7 @@ func (s *Server) Routes() chi.Router {
 			r.Get("/", s.handleSystemClients)
 			r.Post("/", s.handleCreateClient)
 			r.Put("/{client_id}/access", s.handleClientAccess)
+			r.Get("/{client_id}/active-jobs", s.handleClientActiveJobs)
 			r.Get("/{client_id}/usage", s.handleClientUsage)
 			r.Get("/{client_id}/limits", s.handleClientLimits)
 			r.Put("/{client_id}/limits", s.handleSaveClientLimits)

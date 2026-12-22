@@ -122,6 +122,29 @@ lists. Unknown clients and non-operator callers receive `404`. Reports
 contain no job identifiers, filenames, download links or credentials.
 Use `GET /v1/system/usage` for the separate quota and remaining-budget view.
 
+### Active jobs by client
+
+When `GET /v1/formats` advertises `X-Octoconv-Client-Jobs: v1`, operators
+can use `GET /v1/system/clients/{client_id}/active-jobs`. The list includes
+queued and active jobs across that client's keys, including outstanding
+work for disabled accounts. Uploads in progress and terminal jobs are excluded.
+
+- Filter with `status=queued` or `status=active` and an optional `engine`.
+  Each engine's counts cover the entire client before applying filters.
+- Pages default to 20 rows, with `limit` between 1 and 100. Jobs are ordered
+  by creation time and ID, oldest first. Pass `next_cursor` as `cursor` with
+  the same client and filters. A null cursor means the end of the list.
+- Each request sees a new database snapshot. Jobs can disappear between
+  pages as work finishes. Restart at the first page to refresh the whole list.
+- `bytes_in` is the admitted byte count or the sum of input sizes. Progress
+  and stage are optional. Calculate age from `created_at` and `snapshot_at`.
+  The first start time can predate the current attempt.
+
+The endpoint is read-only. Responses omit filenames, storage paths, options,
+callbacks, credentials and download links. Reading a job ID grants no
+additional rights to fetch results or cancel that client's work.
+Non-operators and unknown clients receive `404`.
+
 **Worker activity**
 
 Use `GET /v1/system/workers?include=dispatch&window=24h` with an operator key.
