@@ -14,6 +14,7 @@ import (
 
 type composeService struct {
 	Image       string
+	Cgroup      string
 	Environment map[string]string
 	NetworkMode string `json:"network_mode"`
 	Networks    map[string]any
@@ -34,6 +35,7 @@ type composeService struct {
 func TestComposeTopology(t *testing.T) {
 	command := exec.Command("docker", "compose", "--profile", "*", "config", "--format", "json")
 	command.Dir = "../../deploy/standalone"
+	command.Env = append(os.Environ(), "OCTOCONV_WORKER_METRICS=")
 	out, err := command.Output()
 	if err != nil {
 		t.Fatal(err)
@@ -47,6 +49,11 @@ func TestComposeTopology(t *testing.T) {
 		pin := regexp.MustCompile("^https://github[.]com/tileforge/octoconv-worker-" + w.family + "[.]git#[0-9a-f]{40}$")
 		if !pin.MatchString(s.Build.Context) {
 			t.Errorf("%s: unpinned build context %q", w.role, s.Build.Context)
+		} else if _, revision, _ := strings.Cut(s.Build.Context, "#"); s.Environment["OCTOCONV_WORKER_VERSION"] != "git-"+revision[:12] {
+			t.Errorf("%s: worker version does not match the pinned build", w.role)
+		}
+		if s.Cgroup != "private" || s.Environment["OCTOCONV_WORKER_METRICS"] != "1" {
+			t.Errorf("%s: expected container metrics in a private cgroup namespace", w.role)
 		}
 		if w.role != "archive" && !slices.Equal(s.Profiles, []string{w.family}) {
 			t.Errorf("%s: invalid profile %v", w.role, s.Profiles)
@@ -78,6 +85,25 @@ func TestComposeTopology(t *testing.T) {
 			if (name != "core" && name != "storage" && name != "ui") || p.HostIP != "127.0.0.1" {
 				t.Errorf("%s: unexpected port binding", name)
 			}
+		}
+	}
+}
+
+func TestDisableWorkerMetrics(t *testing.T) {
+	cmd := exec.Command("docker", "compose", "--profile", "*", "config", "--format", "json")
+	cmd.Dir = "../../deploy/standalone"
+	cmd.Env = append(os.Environ(), "OCTOCONV_WORKER_METRICS=0")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct{ Services map[string]composeService }
+	if err := json.Unmarshal(out, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range catalog {
+		if cfg.Services[w.role].Environment["OCTOCONV_WORKER_METRICS"] != "0" {
+			t.Errorf("%s: worker metrics opt-out ignored", w.role)
 		}
 	}
 }

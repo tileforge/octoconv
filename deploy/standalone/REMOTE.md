@@ -107,7 +107,7 @@ Build the chosen worker image using the source revision and Dockerfile in
 
 ```sh
 docker build -t octoconv-cad-remote \
-  'https://github.com/tileforge/octoconv-worker-cad.git#859da605bb162f1ca69227b128f23c4272085da1'
+  'https://github.com/tileforge/octoconv-worker-cad.git#94ed4841938a07686f81b08d9fa7f90704e034e8'
 docker run -d --name cad-render --restart unless-stopped --init \
   --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges:true \
   --env-file "$HOME/cad-identity/worker.env" \
@@ -121,6 +121,11 @@ The environment file contains paths, the worker UUID, the Core URL and,
 for CAD, the correct stack. The private key is a separate file. Keep the
 directory private and mount it read-only. Remove both copies of the spent
 invitation. A normal restart uses these credentials without a new token.
+
+Remote workers omit resource metrics by default. To opt in on a dedicated
+container with cgroup v2, add `--cgroupns=private -e OCTOCONV_WORKER_METRICS=1`
+to `docker run`. Set `-e OCTOCONV_WORKER_VERSION=git-<short-sha>` to identify
+the image build. See [worker metrics](README.md#worker-metrics) for details.
 
 For Document, follow the dedicated procedure below. For other workers,
 use the prefix and executable from the entrypoint
@@ -145,7 +150,7 @@ uid=$(id -u)
 gid=$(id -g)
 test "$uid" -ne 0
 docker build -t octoconv-document-remote \
-  'https://github.com/tileforge/octoconv-worker-document.git#f1e814eefcbafa4add844065f2a184604c9a3d2c'
+  'https://github.com/tileforge/octoconv-worker-document.git#fc34e302d3ba89869976e991fd7088aac1e117db'
 isolation=(
   --user "$uid:$gid" --read-only --cap-drop ALL
   --security-opt no-new-privileges:true

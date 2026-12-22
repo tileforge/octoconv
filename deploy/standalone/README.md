@@ -295,6 +295,32 @@ Multiple UUIDs are comma-separated. This grants access to all operator
 routes, including system presets, usage and workflows. Remove the UUID and
 recreate Core to withdraw these privileges.
 
+### Worker metrics
+
+Operators can request slots, queue depth, outcomes and mean duration with
+`GET /v1/system/workers?include=dispatch&window=24h`. Choose `1h`, `24h`
+or `7d`. Free slots reflect the capacity of ready sessions within the role's
+limit. For example, a role with a limit of four and one single-slot session
+can accept one job when idle. Paused roles have no free slots.
+
+Resource history starts when Core receives measurements. The
+pinned UI v0.4.0 supports dispatch controls. To view charts before the next
+UI release, build [octoconv-ui](https://github.com/tileforge/octoconv-ui)
+from source and select it with `OCTOCONV_UI_IMAGE`.
+
+Local workers include process uptime and the configured source revision
+(`git-` and the first 12 commit digits) in their heartbeats. Rebuild the
+workers when updating the checkout to keep the image and revision in sync.
+With private cgroup v2 namespaces they also report container memory usage
+and CPU usage, including child processes. 100% CPU means one logical CPU.
+Unavailable counters are omitted.
+
+To disable resource reporting for all local workers, set
+`OCTOCONV_WORKER_METRICS=0` in `deploy/standalone/.env` and recreate the
+workers with `docker compose up -d` after draining active jobs. This also
+omits version and uptime. Core still tracks slots, queues and job outcomes.
+[Remote workers](REMOTE.md) opt in separately.
+
 ### Pause for maintenance
 
 ```sh
@@ -382,7 +408,9 @@ Never copy credentials from another installation.
 ## Maintaining the catalog
 
 For a worker update, review the pinned source commit and the corresponding
-manifest together. Copy the exact worker manifest bytes, including whitespace.
+manifest together. For each affected role, set `OCTOCONV_WORKER_VERSION`
+to `git-` followed by the first 12 digits of the source commit. Copy the
+exact worker manifest bytes, including whitespace.
 Changing an approved manifest requires a coordinated catalog migration and
 worker rollout. Keep the existing operator-managed deployment for custom PKI
 and externally managed manifests.
