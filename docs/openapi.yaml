@@ -94,6 +94,29 @@ components:
         type: string
 
   schemas:
+    EngineLimit:
+      type: object
+      additionalProperties: false
+      required: [engine, max_concurrent, max_daily_jobs, max_daily_bytes]
+      properties:
+        engine: {type: string, description: Exact engine name returned by GET.}
+        max_concurrent: {type: [integer, "null"], minimum: 0, maximum: 2147483647}
+        max_daily_jobs: {$ref: "#/components/schemas/DailyCap"}
+        max_daily_bytes: {$ref: "#/components/schemas/DailyCap"}
+    DailyCap:
+      type: [string, "null"]
+      pattern: '^(0|[1-9][0-9]{0,18})$'
+      description: Decimal integer up to 9223372036854775807. Null means unlimited.
+    ClientLimits:
+      type: object
+      required: [revision, enforcement_mode, limits]
+      properties:
+        revision: {type: string, pattern: '^[0-9a-f]{64}$', description: Opaque snapshot from GET.}
+        enforcement_mode: {type: string, enum: [observe, enforce]}
+        limits:
+          type: array
+          description: One entry for each engine returned by GET. Include null values to clear caps.
+          items: {$ref: "#/components/schemas/EngineLimit"}
     SystemClient:
       type: object
       required: [id, name, created_at, disabled_at, operator, keys]
@@ -2491,6 +2514,9 @@ paths:
         "200":
           description: Registry-derived capability map.
           headers:
+            X-Octoconv-Client-Limits:
+              description: Available to operators on servers with quota management.
+              schema: {type: string, enum: [v1]}
             X-Octoconv-Clients:
               description: Available to operators when client management is configured.
               schema: {type: string, enum: [v1]}
@@ -3630,6 +3656,87 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/clients/{client_id}/limits:
+    get:
+      tags: [System]
+      operationId: getSystemClientLimits
+      summary: Read the enforcement mode and per-engine quotas for a client
+      description: Operator-only. The server-wide override disables rejections without clearing configured limits.
+      parameters:
+        - name: client_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        "200":
+          description: Current configuration. Null means unlimited and zero is explicit.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ClientLimits"
+                  - type: object
+                    required: [client_id, quota_enforcement_disabled]
+                    properties:
+                      client_id: {type: string, format: uuid}
+                      quota_enforcement_disabled: {type: boolean}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    put:
+      tags: [System]
+      operationId: putSystemClientLimits
+      summary: Atomically replace all known engine limits and the client enforcement mode
+      description: Operator-only. Send only revision, enforcement_mode and limits. Read-only operator accounts cannot be changed.
+      parameters:
+        - name: client_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/ClientLimits"
+              unevaluatedProperties: false
+      responses:
+        "204":
+          description: Saved. Fetch again before editing.
+        "400":
+          description: Malformed or oversized request. The JSON body has 1250 ms to arrive in full once the server starts reading it. An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "422":
+          description: Invalid limits, mode or engine set.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Protected client or stale revision.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "431":

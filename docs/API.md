@@ -65,6 +65,36 @@ Migration 0039 assigns each replacement secondary key a fresh ID in the
 database, including replacements written by older CLI binaries. Use the
 upgraded CLI for routine management. A stale ID cannot revoke a replacement.
 
+### Client limits
+
+Operators can edit quotas when `GET /v1/formats` includes
+`X-Octoconv-Client-Limits: v1`. Use `GET /v1/system/clients/{client_id}/limits`
+to load one client. Each engine has a separate budget shared by all of that
+client's keys. The mode applies to every engine for that client.
+
+| Field | Meaning |
+|---|---|
+| `max_concurrent` | Queued plus running jobs, integer from 0 to 2147483647 |
+| `max_daily_jobs` | Jobs per UTC day, decimal string |
+| `max_daily_bytes` | Input bytes per UTC day, decimal string |
+
+Send daily caps as unsigned decimal strings up to `9223372036854775807` to
+preserve precision. Every cap accepts JSON `null` for unlimited. Zero is an
+explicit cap. Zero concurrency blocks new jobs on that engine in enforce mode.
+Daily checks include work still in flight, plus completed, failed and canceled
+jobs recorded today. Existing tasks continue after a limit is reduced.
+
+Send `PUT` to the same URL with only `revision`, `enforcement_mode` and the
+complete `limits` array from GET. Keep every engine and every field. Clear
+a row by setting all three caps to `null`. A single transaction applies all
+changes. A stale revision or protected operator account returns `409`.
+Reload before making further changes. Unknown legacy rows are preserved.
+
+The default `observe` mode counts violations. In `enforce` mode new jobs over
+budget get `429 quota_exceeded`. When `quota_enforcement_disabled` is true,
+the server counts violations in either mode and accepts the jobs. The
+global override is managed on the server.
+
 **Worker activity**
 
 Use `GET /v1/system/workers?include=dispatch&window=24h` with an operator key.

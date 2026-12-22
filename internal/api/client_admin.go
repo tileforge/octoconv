@@ -12,6 +12,8 @@ import (
 )
 
 type ClientAdmin interface {
+	ClientLimits(context.Context, uuid.UUID) (clients.QuotaSettings, error)
+	SaveClientLimits(context.Context, uuid.UUID, clients.QuotaSettings) error
 	Accounts(context.Context) ([]clients.Account, error)
 	CreateManaged(context.Context, string, string) (uuid.UUID, error)
 	IssueKey(context.Context, uuid.UUID, string, string) (uuid.UUID, error)
@@ -58,6 +60,8 @@ func clientMutationError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, clients.ErrNotFound):
 		writeError(w, http.StatusNotFound, errcode.NotFound, "client or key not found")
+	case errors.Is(err, clients.ErrLimitsChanged):
+		writeError(w, http.StatusConflict, errcode.InvalidRequest, "limits changed, reload before saving")
 	case errors.Is(err, clients.ErrOperator):
 		writeError(w, http.StatusConflict, errcode.InvalidRequest, "operator accounts are read-only")
 	case errors.Is(err, clients.ErrDisabled):
