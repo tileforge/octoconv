@@ -6,7 +6,7 @@ root=$(git rev-parse --show-toplevel)
 tmp=$(mktemp -d)
 upstream="$tmp/upstream"
 app="$tmp/octoconv"
-unset COMPOSE_PROFILES COMPOSE_FILE COMPOSE_ENV_FILES OPERATOR_CLIENT_IDS
+unset COMPOSE_PROFILES COMPOSE_FILE COMPOSE_ENV_FILES OPERATOR_CLIENT_IDS OCTOCONV_UI_IMAGE
 suffix=$(openssl rand -hex 8)
 export COMPOSE_PROJECT_NAME="octoconv-test-$suffix"
 export API_PORT=28671 FILES_PORT=28672 STANDALONE_SUBNET_PREFIX=10.231.251
@@ -20,6 +20,23 @@ cleanup() {
     exit "$rc"
 }
 trap cleanup EXIT
+
+# Validate the actual source overlay without needing private Git access
+# on public pull requests. The installer tests exercise the archive build.
+(
+    cd "$root/deploy/standalone"
+    docker compose --env-file /dev/null -f compose.yaml -f ui-source.yaml --profile ui config --format json |
+        python3 -c '
+import json, re, sys
+ui = json.load(sys.stdin)["services"]["ui"]
+assert ui["labels"]["io.octoconv.ui-source"] == "true"
+assert not ui["labels"].get("io.octoconv.ui-image-override")
+assert re.fullmatch(r"localhost/octoconv-ui:git-[0-9a-f]{40}", ui["image"])
+assert ui["pull_policy"] == "never" and "build" not in ui
+assert set(ui["networks"]) == {"public"} and not ui.get("volumes")
+assert ui["ports"][0]["host_ip"] == "127.0.0.1"
+'
+)
 
 # The public repository won't contain a PR until it merges. Serve that exact
 # tree as a local Git origin and produce the next revision there as well.

@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch, call
@@ -23,6 +24,99 @@ def model(profiles=""):
     services["archive"] = {"entrypoint": ["/bin/sh", "/launcher", "worker", "ARCHIVE"]}
     return {"name": "local", "services": services,
             "volumes": {v: {"name": f"local_{v}"} for v in app.PERSISTENT}}
+
+
+def source_model(revision="1" * 40, profiles="ui"):
+    data = model(profiles)
+    data["services"]["ui"] = {
+        "labels": {"io.octoconv.ui-source": "true"},
+        "image": "localhost/octoconv-ui:git-" + revision,
+        "pull_policy": "never",
+    }
+    return data
+
+
+class SourceBuild(unittest.TestCase):
+    def test_existing_images_and_no_ui_do_not_build(self):
+        for ui in [{}, {"image": "ghcr.io/tileforge/octoconv-ui:v0.4.0"}, {"image": "my-local-ui"}]:
+            with patch.object(app.subprocess, "run") as run:
+                app.build_ui({"ui": ui})
+                run.assert_not_called()
+
+    def test_reject_conflicting_image_unpinned_ref_and_wrong_policy(self):
+        for changes in [{"image": "localhost/octoconv-ui:git-main"}, {"image": "example.invalid/custom"},
+                        {"pull_policy": "always"}, {"build": {"context": "unexpected"}}]:
+            services = source_model()["services"]
+            services["ui"].update(changes)
+            with self.assertRaises(app.InstallError):
+                app.source_revision(services)
+        services = source_model()["services"]
+        services["ui"]["labels"]["io.octoconv.ui-image-override"] = "set"
+        with self.assertRaises(app.InstallError):
+            app.source_revision(services)
+
+    def test_build_uses_only_tracked_content_at_the_pin(self):
+        real_run = subprocess.run
+        contexts = []
+
+        def capture(cmd, **kwargs):
+            if cmd[:2] != ["docker", "build"]:
+                if cmd[0] == "git":
+                    env = kwargs.get("env", os.environ)
+                    self.assertNotIn("GIT_DIR", env)
+                    self.assertNotIn("GIT_WORK_TREE", env)
+                    self.assertNotIn("GIT_OBJECT_DIRECTORY", env)
+                    self.assertEqual(env["GIT_ASKPASS"], "preserved-helper")
+                return real_run(cmd, **kwargs)
+            Path(cmd[cmd.index("--iidfile") + 1]).write_text("sha256:" + "2" * 64)
+            self.assertIn("localhost/octoconv-ui:git-" + revision, cmd)
+            self.assertIn("org.opencontainers.image.revision=" + revision, cmd)
+            self.assertEqual(cmd[-1], "-")
+            with tarfile.open(fileobj=kwargs["stdin"]) as archive:
+                self.assertEqual(archive.getnames(), ["Dockerfile"])
+                contexts.append(archive.extractfile("Dockerfile").read())
+
+        with tempfile.TemporaryDirectory() as work:
+            repo = Path(work)
+            git = ["git", "-C", work, "-c", "user.name=Test", "-c", "user.email=test@example.invalid"]
+            app.output(*git, "init", "-q")
+            (repo / "Dockerfile").write_text("FROM scratch")
+            app.output(*git, "add", "Dockerfile")
+            app.output(*git, "commit", "-q", "--no-gpg-sign", "-m", "test(ui): pin fixture")
+            revision = app.output(*git, "rev-parse", "HEAD")
+            (repo / "Dockerfile").write_text("changed")
+            (repo / ".env").write_text("local-only")
+            with patch.object(app, "UI_ORIGIN", repo.as_uri()), patch.object(app.subprocess, "run", side_effect=capture):
+                for value in (work, ""):
+                    conflict = {"GIT_DIR": str(repo / "wrong"), "GIT_WORK_TREE": str(repo / "wrong-work"),
+                                "GIT_OBJECT_DIRECTORY": str(repo / "wrong-objects"), "GIT_ASKPASS": "preserved-helper"}
+                    with patch.dict(os.environ, {"OCTOCONV_UI_REPO": value, **conflict}):
+                        result = app.build_ui(source_model(revision)["services"])
+                        self.assertEqual(result["id"], "sha256:" + "2" * 64)
+            self.assertEqual(contexts, [b"FROM scratch"] * 2)
+
+
+    def test_only_reuse_previous_build_with_matching_image_id_and_pin(self):
+        services = source_model()["services"]
+        cached = {"image": services["ui"]["image"], "id": "sha256:" + "1" * 64}
+        with patch.object(app, "local_ui_matches", return_value=True), patch.object(app, "compile_ui") as build:
+            self.assertEqual(app.build_ui(services, cached), cached)
+            build.assert_not_called()
+            app.build_ui(source_model("2" * 40)["services"], cached)
+            build.assert_called_once()
+        with patch.object(app, "local_ui_matches", return_value=False), patch.object(app, "compile_ui") as build:
+            app.build_ui(services, cached)
+            build.assert_called_once()
+
+    def test_retagged_image_stops_rollout(self):
+        with tempfile.TemporaryDirectory() as work, patch.object(app, "settings", return_value=source_model()), \
+                patch.object(app, "check_project", return_value={}), patch.object(app, "check_idle"), \
+                patch.object(app, "build_ui", return_value={"image": "test", "id": "expected"}), \
+                patch.object(app, "local_ui_matches", return_value=False), patch.object(app, "compose") as docker:
+            args = argparse.Namespace(command="install", profiles=None, timeout=1, ui_source=True)
+            with self.assertRaises(app.InstallError):
+                app.deploy(args, Path(work) / "state.json")
+            self.assertFalse(any(c.args[0] == "up" for c in docker.call_args_list))
 
 
 class Bootstrap(unittest.TestCase):
@@ -61,6 +155,37 @@ class Settings(unittest.TestCase):
             self.assertEqual(self.env.stat().st_mode & 0o077, 0)
             app.settings("ui,cad")
 
+    def test_source_install_adds_ui_and_remembers_overlay(self):
+        config = json.dumps(source_model(profiles="ui,cad"))
+        with patch.object(app, "read_compose", side_effect=["ui\ncad", config] * 2):
+            app.settings("cad", ui_source=True)
+            self.assertEqual(self.env.read_text(), "COMPOSE_PROFILES=ui,cad\nCOMPOSE_FILE=compose.yaml:ui-source.yaml\n")
+            self.assertEqual(self.env.stat().st_mode & 0o077, 0)
+            self.assertIsNotNone(app.source_revision(app.settings(None)["services"]))
+
+    def test_source_install_keeps_inherited_profiles_in_sync(self):
+        os.environ["COMPOSE_PROFILES"] = "image"
+        config = json.dumps(source_model(profiles="ui,image"))
+        with patch.object(app, "read_compose", side_effect=["ui\nimage", config]):
+            app.settings(None, ui_source=True)
+        self.assertEqual(os.environ["COMPOSE_PROFILES"], "ui,image")
+        self.assertIn("COMPOSE_PROFILES=ui,image\n", self.env.read_text())
+
+    def test_source_install_preserves_existing_configuration(self):
+        original = "COMPOSE_PROFILES=ui\nOCTOCONV_UI_IMAGE=my-local-ui\n"
+        self.env.write_text(original)
+        with patch.object(app, "read_compose", side_effect=["ui", json.dumps(model("ui"))]):
+            with self.assertRaises(app.InstallError):
+                app.settings(None, ui_source=True)
+        self.assertEqual(self.env.read_text(), original)
+
+    def test_source_install_rejects_conflicting_shell_settings(self):
+        for name in ("COMPOSE_FILE", "OCTOCONV_UI_IMAGE"):
+            with patch.dict(os.environ, {name: "custom"}), patch.object(app, "read_compose", return_value="ui"):
+                with self.assertRaises(app.InstallError):
+                    app.settings(None, ui_source=True)
+                self.assertFalse(self.env.exists())
+
     def test_never_replace_local_settings(self):
         original = "COMPOSE_PROFILES=cad\nAPI_PORT=23456\n"
         self.env.write_text(original)
@@ -96,7 +221,7 @@ class Settings(unittest.TestCase):
         changed = model()
         changed["volumes"]["objects"]["name"] = "other_existing_objects"
         volumes = "\n".join(["other_existing_objects"] + ["local_" + k for k in app.PERSISTENT])
-        args = argparse.Namespace(command="update", profiles=None, timeout=1)
+        args = argparse.Namespace(command="update", profiles=None, timeout=1, ui_source=False)
         with patch.object(app, "settings", side_effect=[current, changed, changed]), \
                 patch.object(app, "check_idle"), patch.object(app, "update_checkout") as update, \
                 patch.object(app, "compose") as docker, \
@@ -178,7 +303,7 @@ class Upgrades(unittest.TestCase):
                 patch.object(app, "update_checkout"), patch.object(app, "check_idle"), \
                 patch.object(app, "compose", side_effect=[None, None, OSError("build failed")]) as docker:
             with self.assertRaises(OSError):
-                app.deploy(argparse.Namespace(command="update", profiles=None, timeout=1), Path(work) / "state.json")
+                app.deploy(argparse.Namespace(command="update", profiles=None, timeout=1, ui_source=False), Path(work) / "state.json")
             self.assertEqual(docker.call_args_list, [
                 call("version"), call("pull", "--policy", "missing", "--ignore-buildable"), call("build")
             ])

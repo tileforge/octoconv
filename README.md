@@ -65,8 +65,10 @@ The first run builds pinned workers and provisions local TLS certificates,
 worker identities and approved manifests. The API is available on
 `http://127.0.0.1:8090`. [Standalone](deploy/standalone/README.md) covers
 optional engines, certificate renewal, ports and persistent volumes.
-Enable the [web workspace](deploy/standalone/README.md#web-workspace) with
-`COMPOSE_PROFILES=ui` if you have access to the private UI image.
+Run `mise run up:ui` in a fresh checkout to build the
+[web workspace](deploy/standalone/README.md#web-workspace) at the pinned
+source revision. This requires read access to the private UI repository.
+The plain `ui` profile still uses the released registry image.
 
 See [Container images](docs/CONTAINER-IMAGES.md) for the release process and image names.
 
@@ -150,6 +152,8 @@ mise from a dedicated checkout. They use the same Docker volumes and
 | Command | Action |
 |---|---|
 | `mise run up` | Start Standalone. On a first install, use `mise run up -- --profiles ui,image` to select profiles. |
+| `mise run up:ui` | Build and start the pinned UI locally. Add engines with `mise run up:ui -- --profiles image,av,cad` on first install. |
+| `mise run smoke:ui` | Check the UI and a ZIP conversion on a disposable installation |
 | `mise run status` | List containers and worker sessions |
 | `mise run update` | Fast-forward the dedicated `main` checkout and update the installation |
 
