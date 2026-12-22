@@ -403,7 +403,8 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 	if err != nil {
 		return parsedManifest{}, err
 	}
-	if _, err := resolveParameterSchema(cap.ParameterSchema); err != nil {
+	schema, err := resolveParameterSchema(cap.ParameterSchema)
+	if err != nil {
 		return parsedManifest{}, fmt.Errorf("approve parameter schema: %w", err)
 	}
 	if len(cap.Formats) == 0 {
@@ -426,6 +427,18 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 		parsed.legacyOp = cap.Legacy.Operation
 		parsed.legacyEngine = cap.Legacy.Engine
 	}
+	preview := previewCapability(parsed.id)
+	if preview {
+		match := Match{CapabilityID: parsed.id, CapabilityVersion: parsed.version, ClientOperation: parsed.clientOperation, LegacyEngine: parsed.legacyEngine, LegacyOperation: parsed.legacyOp}
+		maxInputs := 1
+		if parsed.legacyEngine == convert.EngineTectonic {
+			maxInputs = 32
+		}
+		if !match.MatchesPreview(parsed.legacyEngine) || len(inputs) != 1 || inputs[0].min != 1 || inputs[0].max != maxInputs ||
+			len(outputs) != 1 || outputs[0].role != "primary" || outputs[0].min != 1 || outputs[0].max != 1 || schema.Validate(map[string]any{}) != nil {
+			return parsedManifest{}, errors.New("approve manifest: invalid preview capability")
+		}
+	}
 	seen := make(map[string]struct{}, len(cap.Formats))
 	for _, format := range cap.Formats {
 		source := convert.NormalizeFormat(format.From)
@@ -438,7 +451,11 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 			return parsedManifest{}, errors.New("approve manifest: duplicate format")
 		}
 		seen[key] = struct{}{}
-		if parsed.hasLegacy {
+		if preview {
+			if PreviewEngine(parsed.clientOperation, source, target) != parsed.legacyEngine {
+				return parsedManifest{}, errors.New("approve manifest: invalid preview capability")
+			}
+		} else if parsed.hasLegacy {
 			engine, ok := convert.Default.EngineForOp(parsed.legacyOp, format.From, format.To)
 			if !ok || engine != parsed.legacyEngine {
 				return parsedManifest{}, errors.New("approve manifest: legacy pair")

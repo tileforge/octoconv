@@ -894,8 +894,14 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var normalizedRaw []byte
-		switch engine {
-		case convert.EngineAudio:
+		switch {
+		case operation == convert.OperationRender && engine != convert.EngineCAD:
+			if !emptyPreviewOptions(rawOpts) {
+				writeError(w, http.StatusUnprocessableEntity, errcode.InvalidOptions, "preview jobs do not accept conversion options")
+				return
+			}
+			normalizedRaw = []byte("{}")
+		case engine == convert.EngineAudio:
 			audioOpts, err := convert.ParseAudioOpts([]byte(rawOpts))
 			if err != nil {
 				log.Printf("content validation rejected: client_id=%s filename=%q reason=invalid_opts", client.ID, filename)
@@ -915,7 +921,7 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusInternalServerError, errcode.InternalError, "failed to normalize opts")
 				return
 			}
-		case convert.EngineAV:
+		case engine == convert.EngineAV:
 			// AVE-03/AVT-01 (Phase 35): ParseAVOpts and ValidateAVApplicability
 			// already exist and were ASVS-audited in Phase 34 (avopts.go:99,
 			// :145) -- this branch is registration of that existing closed-
@@ -952,7 +958,7 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusInternalServerError, errcode.InternalError, "failed to normalize opts")
 				return
 			}
-		case convert.EngineHTML:
+		case engine == convert.EngineHTML:
 			htmlOpts, err := convert.ParseHTMLOpts([]byte(rawOpts))
 			if err != nil {
 				log.Printf("content validation rejected: client_id=%s filename=%q reason=invalid_opts", client.ID, filename)
@@ -972,7 +978,7 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusInternalServerError, errcode.InternalError, "failed to normalize opts")
 				return
 			}
-		case convert.EngineOCR:
+		case engine == convert.EngineOCR:
 			// OCR opts (closed language allowlist eng/rus, ocropts.go) are
 			// dispatched here rather than falling through to ParseDocOpts in
 			// the default branch, which would reject the `language` field as
@@ -997,7 +1003,7 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusInternalServerError, errcode.InternalError, "failed to normalize opts")
 				return
 			}
-		case convert.EnginePandoc:
+		case engine == convert.EnginePandoc:
 			// Pandoc opts (closed standalone/toc/number_sections/wrap/
 			// section_divs allowlist, pandocopts.go) are dispatched here
 			// rather than falling through to ParseDocOpts in the default
@@ -1023,7 +1029,7 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusInternalServerError, errcode.InternalError, "failed to normalize opts")
 				return
 			}
-		case convert.EngineCAD:
+		case engine == convert.EngineCAD:
 			cadOpts, err := convert.ParseCADOpts([]byte(rawOpts))
 			if err != nil {
 				log.Printf("content validation rejected: client_id=%s filename=%q reason=invalid_opts", client.ID, filename)
@@ -1601,6 +1607,12 @@ func normalizePairOpts(engine, operation, source, target, rawOpts string) (map[s
 	if len(rawOpts) > maxOptsBytes {
 		return nil, &pairOptsRefusal{status: http.StatusUnprocessableEntity, code: errcode.PayloadTooLarge, msg: "opts field too large"}
 	}
+	if operation == convert.OperationRender && engine != convert.EngineCAD {
+		if !emptyPreviewOptions(rawOpts) {
+			return nil, &pairOptsRefusal{status: http.StatusUnprocessableEntity, code: errcode.InvalidOptions, msg: "preview jobs do not accept conversion options"}
+		}
+		return map[string]any{}, nil
+	}
 	var normalizedRaw []byte
 	var err error
 	switch engine {
@@ -1960,6 +1972,12 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 	resp := map[string]any{
 		"job_id": job.ID,
 		"status": job.Status,
+	}
+	// Render and convert may both produce a PNG from the same input.
+	// Preserve the established response for CAD and conversion jobs.
+	_, extracting := job.Opts["archive_extraction"]
+	if !extracting && job.Engine != "" && workerproto.PreviewEngine(job.Operation, job.SourceFormat, job.TargetFormat) == job.Engine {
+		resp["operation"] = job.Operation
 	}
 	// Echoed so the caller can VERIFY its value arrived, rather than assume
 	// it. Omitted when absent for the same reason it is omitted from the

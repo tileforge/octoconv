@@ -59,6 +59,22 @@ Pause and resume are idempotent and return `204` without a response body.
 Unknown, inactive and revoked targets return `404`. Draining returns the
 worker and its open sessions with `200` and leaves dispatch unchanged.
 
+**PNG previews**
+
+Read `operations.render` from `GET /v1/formats` to find available pairs.
+Submit a multipart `POST /v1/jobs` with `file`, `operation=render` and
+`target=png`. Omit conversion options. The worker produces a square preview.
+For example, with Image enabled for rendering, a JPG can produce either a
+preview or a full conversion. Omitting `operation` still requests conversion.
+
+Non-CAD render pairs appear only with an enabled, approved renderer and a
+compatible attempt timeout. The list describes configured routes. Check
+worker sessions for live capacity. Pausing an identity removes its pairs.
+The same routes appear in `POST /v1/inspect` for detected file types.
+`GET /v1/jobs/{id}` includes `operation: "render"` for these previews.
+Use the normal `download_url` on success. CAD options and progressive
+previews are unchanged.
+
 **Status semantics**
 
 - Request line and headers together above 64 KiB, or more than 500 header values → `431` with a plain-text body, answered

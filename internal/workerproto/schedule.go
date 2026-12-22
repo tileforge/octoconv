@@ -1924,7 +1924,9 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 	if err != nil {
 		return claimDecision{}, fmt.Errorf("read capability: %w", err)
 	}
-	if capabilityID == "octoconv.render.cad" && sess.ManifestSHA != digest && (sess.ManifestSHA != "" || capabilityVersion >= 3) {
+	preview := previewCapability(capabilityID)
+	cadDigest := capabilityID == "octoconv.render.cad" && (sess.ManifestSHA != "" || capabilityVersion >= 3)
+	if (preview || cadDigest) && sess.ManifestSHA != digest {
 		wire := emptyPull(cancelIDs)
 		wire.Control.Drain = true
 		return claimDecision{wire: wire, emptyNow: true}, nil
@@ -2100,6 +2102,23 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 			return claimDecision{}, err
 		}
 		if !inputOK {
+			return claimDecision{skipID: jobID}, nil
+		}
+	}
+	// The identity lock also protects the current format grants. Recheck
+	// the actual input, including a workflow result or extracted member,
+	// before reserving a slot or issuing any signed file links.
+	if preview {
+		var granted bool
+		err = tx.QueryRow(ctx, `SELECT EXISTS(
+			SELECT 1 FROM worker_capability_formats
+			WHERE capability_id=$1 AND capability_version=$2
+			  AND client_operation='render' AND source_format=$3 AND target_format=$4
+		)`, capabilityID, capabilityVersion, inputFormat, outputFormat).Scan(&granted)
+		if err != nil {
+			return claimDecision{}, fmt.Errorf("read preview format grant: %w", err)
+		}
+		if !granted || engine == "" || PreviewEngine(convert.OperationRender, inputFormat, outputFormat) != engine {
 			return claimDecision{skipID: jobID}, nil
 		}
 	}

@@ -58,6 +58,10 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 		operations[operation] = engines2
 	}
 
+	for engine, f := range s.previewFormats(r.Context()) {
+		operations[convert.OperationRender][engine] = f
+	}
+
 	// Keep the static registry unchanged. Both views of the optional pair
 	// are derived from a single live catalog lookup.
 	if _, enabled, err := s.imagePDF(r.Context()); err == nil && enabled {
