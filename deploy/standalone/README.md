@@ -35,7 +35,7 @@ Choose the profiles on the first install. The second example writes
 The same flag works with the download command. Existing settings are
 preserved. To change the selection later, edit that file following
 [Choose more workers](#choose-more-workers). The optional `ui` profile
-requires [registry access or a local UI image](#web-workspace).
+requires [UI source, registry access or a local UI image](#web-workspace).
 
 The command waits for Core and a fresh heartbeat from a ready session for
 each selected worker role, then reports the local addresses. Use `--timeout 600` for a longer
@@ -128,9 +128,60 @@ the local history.
 
 ## Web workspace
 
-The `ui` profile serves [OctoConv UI v0.4.0](https://github.com/tileforge/octoconv-ui/releases/tag/v0.4.0)
-at [http://127.0.0.1:8080](http://127.0.0.1:8080). The default installation
-skips the UI and needs no access to its private image.
+The workspace is optional and listens on [http://127.0.0.1:8080](http://127.0.0.1:8080).
+The default installation runs without the UI.
+
+### Build the operator UI locally
+
+For monitoring charts, client administration, limits, usage reports,
+active jobs and optional conversion previews, use the [pinned UI source](ui-source.yaml).
+In a new dedicated Core checkout run
+
+```sh
+mise run up:ui
+```
+
+This starts the UI and the default ZIP worker. To include additional roles,
+choose them on the first install, for example
+`mise run up:ui -- --profiles image,image-render,av,av-render,cad --timeout 600`.
+The equivalent command without mise is
+`./octoconv install --ui-source --profiles image,image-render,av,av-render,cad --timeout 600`.
+Run `mise run status` to check sessions. On a disposable installation,
+`mise run smoke:ui` checks the UI and proxy, creates and revokes a temporary
+key, and verifies both files in a downloaded ZIP.
+
+Git on the host needs read access to the private
+[UI repository](https://github.com/tileforge/octoconv-ui). Docker receives
+a Git archive of the pinned commit. Credentials, uncommitted changes and
+untracked files stay out of the build context. The build creates a local
+image tagged with the commit ID and never pushes it. No UI registry login
+or local Node.js installation is needed.
+
+To use a trusted Git checkout that already contains the pinned commit,
+export `OCTOCONV_UI_REPO=/path/to/octoconv-ui` in the shell before running
+the installer. This is a host setting. Export it again for subsequent builds
+if the host cannot fetch the private repository.
+
+The first run records the profile and overlay in `deploy/standalone/.env`.
+Future `mise run up` and `mise run update` calls rebuild the selected UI.
+Follow the [update precautions](#update) before changing an existing system.
+The installer preserves existing settings. To opt in on an existing checkout,
+add `ui` to your profile list, remove `OCTOCONV_UI_IMAGE` and append
+`ui-source.yaml` to the Compose files. A local ZIP-only example is
+
+```dotenv
+COMPOSE_PROFILES=ui
+COMPOSE_FILE=compose.yaml:ui-source.yaml
+```
+
+For an existing remote overlay keep `compose.yaml:remote.yaml:ui-source.yaml`.
+Run `mise run up:ui` from the repository root. Direct Compose commands can
+use the resulting image once built. To switch back to the registry image,
+remove just the source overlay and run `mise run up`.
+
+### Use a released or prebuilt image
+
+The plain `ui` profile serves [OctoConv UI v0.4.0](https://github.com/tileforge/octoconv-ui/releases/tag/v0.4.0).
 
 Use `docker login ghcr.io` with an account that can read the UI package
 or select a local image as described below.
@@ -272,8 +323,8 @@ This feature starts disabled. The conversion worker generates previews
 from the original file. Each preview is optional and appears in `outputs`
 when available. The primary download remains in `download_url`. It does
 not require the corresponding standalone render profile. For the checkbox
-in the workspace, build [UI with conversion previews](https://github.com/tileforge/octoconv-ui/pull/32)
-and set `OCTOCONV_UI_IMAGE`. The pinned v0.4.0 UI predates this option.
+in the workspace use [the local UI build](#build-the-operator-ui-locally).
+The v0.4.0 UI predates this option.
 
 Automatic document previews scan at most eight pages. Pandoc previews
 require Landlock ABI 4 or later to deny TCP connections. ImagePDF limits
@@ -343,7 +394,10 @@ OPERATOR_CLIENT_IDS=<client-uuid>
 Run `docker compose up -d --no-deps core` after changing the list. If the
 workspace is running, run `docker compose restart ui` so the proxy resolves
 the new Core address. In the workspace, enter the client's API key under
-**Настройки** and open **Воркеры**. An empty list grants no operator access.
+**Настройки** and open **Воркеры**. With the [local source build](#build-the-operator-ui-locally)
+you can also open **Мониторинг** and **Клиенты**. Use **Клиенты** to
+manage [API keys, quotas, usage and active jobs](../../docs/API.md#clients-and-api-keys).
+Operator identities are read-only in the workspace. An empty list grants no operator access.
 Multiple UUIDs are comma-separated. This grants access to all operator
 routes, including system presets, usage and workflows. Remove the UUID and
 recreate Core to withdraw these privileges.
@@ -357,9 +411,8 @@ limit. For example, a role with a limit of four and one single-slot session
 can accept one job when idle. Paused roles have no free slots.
 
 Resource history starts when Core receives measurements. The
-pinned UI v0.4.0 supports dispatch controls. To view charts before the next
-UI release, build [octoconv-ui](https://github.com/tileforge/octoconv-ui)
-from source and select it with `OCTOCONV_UI_IMAGE`.
+released UI v0.4.0 supports dispatch controls. To view charts, use
+[the local UI build](#build-the-operator-ui-locally).
 
 Local workers include process uptime and the configured source revision
 (`git-` and the first 12 commit digits) in their heartbeats. Rebuild the

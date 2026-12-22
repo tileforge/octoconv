@@ -5,12 +5,16 @@ import argparse
 import fcntl
 import json
 import os
-from pathlib import Path
+import re
 import subprocess
 import sys
+import tempfile
 import time
+from pathlib import Path
 
 ORIGIN = "https://github.com/tileforge/octoconv.git"
+UI_ORIGIN = "https://github.com/tileforge/octoconv-ui.git"
+UI_COMPOSE = "compose.yaml:ui-source.yaml"
 ROOT = Path(__file__).resolve().parent
 DEPLOY = ROOT / "deploy/standalone"
 PERSISTENT = ("pgdata", "objects", "authority", "db-secret", "object-secret", "api-secret",
@@ -33,10 +37,17 @@ def read_compose(*args):
     return output("docker", "compose", *args, cwd=DEPLOY)
 
 
-def settings(profiles):
+def settings(profiles, *, ui_source=False):
     """Let Compose parse its own .env and file overlays. Never source the file."""
     allowed = set(read_compose("config", "--profiles").splitlines()) | {"archive"}
     env = DEPLOY / ".env"
+    if ui_source and not env.exists():
+        if os.environ.get("COMPOSE_FILE") or os.environ.get("OCTOCONV_UI_IMAGE"):
+            raise InstallError("Unset COMPOSE_FILE and OCTOCONV_UI_IMAGE before a new --ui-source install.")
+        if profiles is None:
+            profiles = os.environ.get("COMPOSE_PROFILES") or "ui"
+    if ui_source and profiles is not None and "ui" not in profiles.split(","):
+        profiles = "ui," + profiles
     requested = []
     if profiles is not None:
         requested = profiles.split(",")
@@ -47,6 +58,8 @@ def settings(profiles):
         if not env.exists():
             with open(env, "x", opener=lambda path, flags: os.open(path, flags, 0o600)) as file:
                 file.write(f"COMPOSE_PROFILES={profiles}\n")
+                if ui_source:
+                    file.write(f"COMPOSE_FILE={UI_COMPOSE}\n")
     model = json.loads(read_compose("config", "--format", "json"))
     services = model["services"]
     if not {"bootstrap", "configure", "core", "archive", "storage", "postgres", "renew"} <= services.keys():
@@ -57,7 +70,49 @@ def settings(profiles):
         raise InstallError("Unknown profiles in COMPOSE_PROFILES: " + ", ".join(sorted(names - allowed)))
     if profiles is not None and names != set(requested):
         raise InstallError("Existing profiles differ. Edit deploy/standalone/.env explicitly.")
+    if ui_source and not source_revision(services):
+        raise InstallError("Enable the ui profile and add ui-source.yaml to COMPOSE_FILE in "
+                           "deploy/standalone/.env. Existing settings were preserved.")
     return model
+
+
+def source_revision(services):
+    ui = services.get("ui", {})
+    labels = ui.get("labels") or {}
+    if labels.get("io.octoconv.ui-source") != "true":
+        return None
+    if labels.get("io.octoconv.ui-image-override"):
+        raise InstallError("Remove OCTOCONV_UI_IMAGE before using the UI source overlay.")
+    match = re.fullmatch(r"localhost/octoconv-ui:git-([0-9a-f]{40})", ui.get("image", ""))
+    if not match or ui.get("build") or ui.get("pull_policy") != "never":
+        raise InstallError("Invalid UI source overlay. Check the pinned image and pull policy.")
+    return match.group(1)
+
+
+def build_ui(services):
+    revision = source_revision(services)
+    if not revision:
+        return
+    print(f"Building OctoConv UI from {revision}", flush=True)
+    with tempfile.TemporaryDirectory(prefix="octoconv-ui-") as temp:
+        repo = Path(temp) / "repo"
+        local = os.environ.get("OCTOCONV_UI_REPO")
+        if local:
+            repo = Path(local).expanduser().resolve(strict=True)
+        else:
+            subprocess.run(["git", "init", "--quiet", "--bare", repo], check=True)
+            subprocess.run(["git", "-C", repo, "fetch", "--no-tags", "--depth=1", UI_ORIGIN, revision],
+                           check=True)
+        # Keep Git credentials, the checkout's .env and untracked files out
+        # of Docker. Never fall back to HEAD when the pin is missing.
+        git = ["git", "--no-replace-objects", "-C", repo]
+        if output(*git, "rev-parse", "--verify", revision + "^{commit}") != revision:
+            raise InstallError("UI revision mismatch.")
+        with tempfile.TemporaryFile(dir=temp) as archive:
+            subprocess.run([*git, "archive", "--format=tar", revision], stdout=archive, check=True)
+            archive.seek(0)
+            subprocess.run(["docker", "build", "--label", f"org.opencontainers.image.revision={revision}",
+                            "--tag", services["ui"]["image"], "-"], stdin=archive, check=True)
 
 
 def check_project(model, *, updating, previous=None):
@@ -148,7 +203,7 @@ def wait_workers(services, timeout):
 
 def deploy(args, state_path):
     compose("version")
-    model = settings(args.profiles)
+    model = settings(args.profiles, ui_source=args.ui_source)
     updating = args.command == "update"
     previous = json.loads(state_path.read_text()) if state_path.exists() else None
     target = check_project(model, updating=updating, previous=previous)
@@ -164,6 +219,7 @@ def deploy(args, state_path):
         target = check_project(model, updating=True, previous=previous)
 
     # Finish downloads and compilation before Compose can replace a running service.
+    build_ui(model["services"])
     compose("pull", "--policy", "missing", "--ignore-buildable")
     compose("build")
     check_idle()
@@ -181,8 +237,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["install", "update", "status"])
     parser.add_argument("--profiles", help="initial comma-separated selection, e.g. ui,image,cad")
+    parser.add_argument("--ui-source", action="store_true", help="install with a locally built, pinned UI")
     parser.add_argument("--timeout", type=int, default=240, help="seconds per readiness check")
     args = parser.parse_args()
+    if args.ui_source and args.command != "install":
+        parser.error("--ui-source is only valid on install. Update uses the existing configuration.")
     if args.timeout <= 0 or (args.profiles is not None and args.command != "install"):
         parser.error("Use a positive timeout and specify --profiles only on install.")
     if __file__ == "<stdin>":
