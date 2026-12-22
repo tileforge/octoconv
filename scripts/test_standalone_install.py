@@ -61,7 +61,14 @@ class SourceBuild(unittest.TestCase):
 
         def capture(cmd, **kwargs):
             if cmd[:2] != ["docker", "build"]:
+                if cmd[0] == "git":
+                    env = kwargs.get("env", os.environ)
+                    self.assertNotIn("GIT_DIR", env)
+                    self.assertNotIn("GIT_WORK_TREE", env)
+                    self.assertNotIn("GIT_OBJECT_DIRECTORY", env)
+                    self.assertEqual(env["GIT_ASKPASS"], "preserved-helper")
                 return real_run(cmd, **kwargs)
+            Path(cmd[cmd.index("--iidfile") + 1]).write_text("sha256:" + "2" * 64)
             self.assertIn("localhost/octoconv-ui:git-" + revision, cmd)
             self.assertIn("org.opencontainers.image.revision=" + revision, cmd)
             self.assertEqual(cmd[-1], "-")
@@ -81,9 +88,35 @@ class SourceBuild(unittest.TestCase):
             (repo / ".env").write_text("local-only")
             with patch.object(app, "UI_ORIGIN", repo.as_uri()), patch.object(app.subprocess, "run", side_effect=capture):
                 for value in (work, ""):
-                    with patch.dict(os.environ, {"OCTOCONV_UI_REPO": value}):
-                        app.build_ui(source_model(revision)["services"])
+                    conflict = {"GIT_DIR": str(repo / "wrong"), "GIT_WORK_TREE": str(repo / "wrong-work"),
+                                "GIT_OBJECT_DIRECTORY": str(repo / "wrong-objects"), "GIT_ASKPASS": "preserved-helper"}
+                    with patch.dict(os.environ, {"OCTOCONV_UI_REPO": value, **conflict}):
+                        result = app.build_ui(source_model(revision)["services"])
+                        self.assertEqual(result["id"], "sha256:" + "2" * 64)
             self.assertEqual(contexts, [b"FROM scratch"] * 2)
+
+
+    def test_only_reuse_previous_build_with_matching_image_id_and_pin(self):
+        services = source_model()["services"]
+        cached = {"image": services["ui"]["image"], "id": "sha256:" + "1" * 64}
+        with patch.object(app, "local_ui_matches", return_value=True), patch.object(app, "compile_ui") as build:
+            self.assertEqual(app.build_ui(services, cached), cached)
+            build.assert_not_called()
+            app.build_ui(source_model("2" * 40)["services"], cached)
+            build.assert_called_once()
+        with patch.object(app, "local_ui_matches", return_value=False), patch.object(app, "compile_ui") as build:
+            app.build_ui(services, cached)
+            build.assert_called_once()
+
+    def test_retagged_image_stops_rollout(self):
+        with tempfile.TemporaryDirectory() as work, patch.object(app, "settings", return_value=source_model()), \
+                patch.object(app, "check_project", return_value={}), patch.object(app, "check_idle"), \
+                patch.object(app, "build_ui", return_value={"image": "test", "id": "expected"}), \
+                patch.object(app, "local_ui_matches", return_value=False), patch.object(app, "compose") as docker:
+            args = argparse.Namespace(command="install", profiles=None, timeout=1, ui_source=True)
+            with self.assertRaises(app.InstallError):
+                app.deploy(args, Path(work) / "state.json")
+            self.assertFalse(any(c.args[0] == "up" for c in docker.call_args_list))
 
 
 class Bootstrap(unittest.TestCase):
@@ -129,6 +162,14 @@ class Settings(unittest.TestCase):
             self.assertEqual(self.env.read_text(), "COMPOSE_PROFILES=ui,cad\nCOMPOSE_FILE=compose.yaml:ui-source.yaml\n")
             self.assertEqual(self.env.stat().st_mode & 0o077, 0)
             self.assertIsNotNone(app.source_revision(app.settings(None)["services"]))
+
+    def test_source_install_keeps_inherited_profiles_in_sync(self):
+        os.environ["COMPOSE_PROFILES"] = "image"
+        config = json.dumps(source_model(profiles="ui,image"))
+        with patch.object(app, "read_compose", side_effect=["ui\nimage", config]):
+            app.settings(None, ui_source=True)
+        self.assertEqual(os.environ["COMPOSE_PROFILES"], "ui,image")
+        self.assertIn("COMPOSE_PROFILES=ui,image\n", self.env.read_text())
 
     def test_source_install_preserves_existing_configuration(self):
         original = "COMPOSE_PROFILES=ui\nOCTOCONV_UI_IMAGE=my-local-ui\n"

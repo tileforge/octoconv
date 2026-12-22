@@ -41,6 +41,11 @@ def settings(profiles, *, ui_source=False):
     """Let Compose parse its own .env and file overlays. Never source the file."""
     allowed = set(read_compose("config", "--profiles").splitlines()) | {"archive"}
     env = DEPLOY / ".env"
+    if ui_source and "COMPOSE_PROFILES" in os.environ:
+        inherited = os.environ["COMPOSE_PROFILES"]
+        if "ui" not in inherited.split(","):
+            # Compose gives shell settings precedence over the new .env.
+            os.environ["COMPOSE_PROFILES"] = "ui," + inherited if inherited else "ui"
     if ui_source and not env.exists():
         if os.environ.get("COMPOSE_FILE") or os.environ.get("OCTOCONV_UI_IMAGE"):
             raise InstallError("Unset COMPOSE_FILE and OCTOCONV_UI_IMAGE before a new --ui-source install.")
@@ -89,30 +94,59 @@ def source_revision(services):
     return match.group(1)
 
 
-def build_ui(services):
+def local_ui_matches(record):
+    """Only reuse the image ID recorded after a successful local deployment."""
+    try:
+        actual = output("docker", "image", "inspect", "--format", "{{.Id}}", record["image"])
+    except subprocess.CalledProcessError:
+        return False
+    return bool(actual) and actual == record.get("id")
+
+
+def build_ui(services, previous=None):
     revision = source_revision(services)
     if not revision:
         return
+    image = services["ui"]["image"]
+    if previous and previous.get("image") == image and local_ui_matches(previous):
+        print(f"Reusing local OctoConv UI from {revision}", flush=True)
+        return previous
+    return compile_ui(image, revision)
+
+
+def compile_ui(image, revision):
     print(f"Building OctoConv UI from {revision}", flush=True)
+    env = os.environ.copy()
+    # Do not let a Git hook's repository selection override -C or init.
+    # Preserve the host's credential helper, askpass and SSH configuration.
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+                 "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
+                 "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE", "GIT_PREFIX", "GIT_QUARANTINE_PATH",
+                 "GIT_IMPLICIT_WORK_TREE", "GIT_REPLACE_REF_BASE"):
+        env.pop(name, None)
     with tempfile.TemporaryDirectory(prefix="octoconv-ui-") as temp:
         repo = Path(temp) / "repo"
         local = os.environ.get("OCTOCONV_UI_REPO")
         if local:
             repo = Path(local).expanduser().resolve(strict=True)
         else:
-            subprocess.run(["git", "init", "--quiet", "--bare", repo], check=True)
+            subprocess.run(["git", "init", "--quiet", "--bare", repo], check=True, env=env)
             subprocess.run(["git", "-C", repo, "fetch", "--no-tags", "--depth=1", UI_ORIGIN, revision],
-                           check=True)
+                           check=True, env=env)
         # Keep Git credentials, the checkout's .env and untracked files out
         # of Docker. Never fall back to HEAD when the pin is missing.
         git = ["git", "--no-replace-objects", "-C", repo]
-        if output(*git, "rev-parse", "--verify", revision + "^{commit}") != revision:
-            raise InstallError("UI revision mismatch.")
+        pin = subprocess.run([*git, "rev-parse", "--verify", "--quiet", revision + "^{commit}"],
+                             env=env, text=True, stdout=subprocess.PIPE)
+        if pin.returncode or pin.stdout.strip() != revision:
+            raise InstallError(f"Missing UI revision {revision}. Fetch it in OCTOCONV_UI_REPO or unset the variable.")
+        iid = Path(temp) / "image-id"
         with tempfile.TemporaryFile(dir=temp) as archive:
-            subprocess.run([*git, "archive", "--format=tar", revision], stdout=archive, check=True)
+            subprocess.run([*git, "archive", "--format=tar", revision], stdout=archive, check=True, env=env)
             archive.seek(0)
             subprocess.run(["docker", "build", "--label", f"org.opencontainers.image.revision={revision}",
-                            "--tag", services["ui"]["image"], "-"], stdin=archive, check=True)
+                            "--tag", image, "--iidfile", iid, "-"], stdin=archive, check=True)
+        return {"image": image, "id": iid.read_text().strip()}
 
 
 def check_project(model, *, updating, previous=None):
@@ -219,10 +253,14 @@ def deploy(args, state_path):
         target = check_project(model, updating=True, previous=previous)
 
     # Finish downloads and compilation before Compose can replace a running service.
-    build_ui(model["services"])
+    ui = build_ui(model["services"], (previous or {}).get("ui_image"))
     compose("pull", "--policy", "missing", "--ignore-buildable")
     compose("build")
     check_idle()
+    if ui:
+        if not local_ui_matches(ui):
+            raise InstallError("Local UI image changed during deployment. Retry the install.")
+        target["ui_image"] = ui
     compose("up", "-d", "--wait", "--wait-timeout", str(args.timeout), "--no-build", "--pull", "never")
     save_target(state_path, target)
     wait_workers(model["services"], args.timeout)

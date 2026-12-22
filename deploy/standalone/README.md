@@ -163,7 +163,13 @@ the installer. This is a host setting. Export it again for subsequent builds
 if the host cannot fetch the private repository.
 
 The first run records the profile and overlay in `deploy/standalone/.env`.
-Future `mise run up` and `mise run update` calls rebuild the selected UI.
+Future `mise run up` and `mise run update` calls reuse the local image while
+the pinned revision and the image ID recorded by this installation match.
+A changed pin, missing image or changed image ID requires a fresh build.
+If source access is unavailable in that case, the installer stops before
+replacing any services. Restore Git access or switch to a prebuilt UI
+before retrying. Shell settings override the saved profile list, so unset
+`COMPOSE_PROFILES` after first install to use the saved selection.
 Follow the [update precautions](#update) before changing an existing system.
 The installer preserves existing settings. To opt in on an existing checkout,
 add `ui` to your profile list, remove `OCTOCONV_UI_IMAGE` and append
