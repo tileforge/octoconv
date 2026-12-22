@@ -56,7 +56,7 @@ func renderPNG(ctx context.Context, input string, r Renderer) (image.Image, erro
 		return nil, err
 	}
 	config, err := png.DecodeConfig(bytes.NewReader(raw))
-	if err != nil || config.Width > 2048 || config.Height > 2048 {
+	if err != nil || !posterFits(config) {
 		return nil, errors.New("unexpected poster dimensions")
 	}
 	return png.Decode(bytes.NewReader(raw))

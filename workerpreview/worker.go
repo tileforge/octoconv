@@ -63,7 +63,7 @@ func (w *Work) Generate(ctx context.Context, input string, renderer Renderer) {
 				data, err = renderClip(ctx, input, av)
 			}
 		} else {
-			data, err = resize(poster, v.Size, v.Format)
+			data, err = encodeWithin(ctx, func() ([]byte, error) { return resize(poster, v.Size, v.Format) })
 		}
 		if err == nil && len(data) > 0 && len(data) <= spec.MaxBytes {
 			w.files[i] = data

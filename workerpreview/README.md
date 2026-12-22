@@ -5,7 +5,10 @@ validated plan in `assignment.extensions.preview`. An absent plan leaves
 the regular output path unchanged.
 
 Render the source once inside its existing job directory. Resize the
-result to one to three square PNG or lossless WebP files. The largest
+result to one to three square PNG or lossless WebP files. Input files are
+checked by their original renderer. The separate intermediate PNG is
+limited to 24 MiB and 4,194,304 pixels before decoding. Both wide and
+tall posters can fit this limit. The largest
 requested image has role `preview`. Smaller files use `thumbnail`.
 An optional video clip adds a separate 320 px animated WebP.
 
