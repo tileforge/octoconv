@@ -235,6 +235,10 @@ func (r *Repo) SetQuotaEnforcementDisabled(disabled bool) {
 	r.quotaDisabled = disabled
 }
 
+// QuotaEnforcementDisabled reports the same startup setting used for
+// admission so worker assignment can also bypass per-client quotas.
+func (r *Repo) QuotaEnforcementDisabled() bool { return r.quotaDisabled }
+
 // quotaLockKeys derives the two int32 keys passed to the transaction-scoped,
 // two-key advisory lock admitLocked acquires for a given (client_id,
 // engine) pair. FNV-1a (stdlib hash/fnv) is used rather than Postgres's own

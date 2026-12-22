@@ -1970,7 +1970,8 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 	} else if legacyEngine != nil {
 		engine = *legacyEngine
 	}
-	filterCap := engine != ""
+	// Observe mode and the global override must let admitted work run.
+	filterCap := engine != "" && (h.jobsRepo == nil || !h.jobsRepo.QuotaEnforcementDisabled())
 	budgets, fallbackSeconds := h.attemptBudgetArgs()
 	var jobID uuid.UUID
 	var storedStep *uuid.UUID
@@ -2015,7 +2016,9 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 		  AND (
 		      NOT $6 OR NOT EXISTS (
 		          SELECT 1 FROM client_limits cl
+		          JOIN clients c ON c.id = cl.client_id
 		          WHERE cl.client_id = jobs.client_id
+		            AND c.enforcement_mode = 'enforce'
 		            AND cl.engine = $7
 		            AND cl.max_concurrent IS NOT NULL
 		            AND (
@@ -2693,6 +2696,18 @@ func oneJobInput(ctx context.Context, tx pgx.Tx, jobID uuid.UUID) (string, strin
 }
 
 func (h *Handler) clientAtCap(ctx context.Context, tx pgx.Tx, clientID uuid.UUID, engine string, jobID uuid.UUID) (bool, error) {
+	// Serialize the final decision with quota changes, including switches
+	// from observe to enforce and the first configured cap. Keep the shared
+	// lock until the assignment commits. Under READ COMMITTED a separate
+	// statement sees the cap committed by any writer we just waited for.
+	var enforce bool
+	if err := tx.QueryRow(ctx, `SELECT enforcement_mode = 'enforce' FROM clients
+		WHERE id = $1 FOR SHARE`, clientID).Scan(&enforce); err != nil {
+		return false, fmt.Errorf("lock client quota mode: %w", err)
+	}
+	if !enforce {
+		return false, nil
+	}
 	var maxConcurrent *int
 	err := tx.QueryRow(ctx, `
 		SELECT max_concurrent FROM client_limits

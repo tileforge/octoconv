@@ -75,7 +75,7 @@ func (s *Server) handleClientAccess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var enabled *bool
-	if !clientField(w, r, "enabled", &enabled) {
+	if !clientField(w, r, map[string]any{"enabled": &enabled}) {
 		return
 	}
 	if enabled == nil {
