@@ -85,6 +85,12 @@ func (s *Sampler) sample(now time.Time) resourceSample {
 	if err != nil || strings.TrimSpace(string(group)) != "0::/" {
 		return out
 	}
+	// 0::/ can also identify the host hierarchy root. Linux exposes
+	// cgroup.type only for non-root groups. Fail closed on ambiguous mounts.
+	kind, err := s.read("/sys/fs/cgroup/cgroup.type")
+	if err != nil || strings.TrimSpace(string(kind)) != "domain" {
+		return out
+	}
 	if raw, err := s.read("/sys/fs/cgroup/memory.current"); err == nil {
 		if n, err := strconv.ParseUint(strings.TrimSpace(string(raw)), 10, 63); err == nil {
 			out.MemoryBytes = &n
