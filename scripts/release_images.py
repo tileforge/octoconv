@@ -19,6 +19,7 @@ CORE = {
     "webhook-worker": "Dockerfile.webhook-worker",
     "mcp-http": "Dockerfile.mcp-http",
 }
+RENDERERS = {"image", "document", "av", "html", "ocr", "pandoc", "tectonic"}
 TOOLS = {
     "core": ["octoconv", "standalone", "api", "manage-clients", "curl"],
     "worker-cad": ["cad-worker", "cad-guard", "cad-mesh", "cad-render", "cad-stl"],
@@ -27,13 +28,13 @@ TOOLS = {
     "worker-archive": ["archive-worker"],
     "worker-audio": ["audio-worker", "whisper-cli", "ffmpeg"],
     "worker-av": ["av-worker", "ffmpeg", "ffprobe"],
-    "worker-document": ["document-worker", "soffice", "pdfinfo"],
-    "worker-html": ["html-worker", "chromium-headless-shell"],
+    "worker-document": ["document-worker", "soffice", "pdfinfo", "pdftoppm"],
+    "worker-html": ["html-worker", "chromium-headless-shell", "pdftoppm"],
     "worker-image": ["image-worker", "vips"],
     "worker-ocr": ["ocr-worker", "tesseract", "pdftoppm"],
-    "worker-pandoc": ["pandoc-worker", "pandoc", "weasyprint"],
+    "worker-pandoc": ["pandoc-worker", "pandoc", "weasyprint", "pdftoppm"],
     "worker-probe": ["probe-worker", "tini", "gs", "pdfinfo"],
-    "worker-tectonic": ["tectonic-worker", "tectonic", "pdfinfo"],
+    "worker-tectonic": ["tectonic-worker", "tectonic", "pdfinfo", "pdftoppm"],
 }
 TAG = re.compile(r"v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*))?", re.ASCII)
 
@@ -58,11 +59,17 @@ def recipes(services):
     for role in ("cad-convert", "cad-render", "caddraw-convert", "caddraw-render"):
         if not services.get(role, {}).get("build"):
             raise ValueError(f"{role}: missing CAD build")
+    for family in RENDERERS:
+        if not services.get(family, {}).get("build") or not services.get(family + "-render", {}).get("build"):
+            raise ValueError(f"{family}: missing conversion or preview build")
     for role, service in services.items():
         if role in ("bootstrap", "configure", "renew", "core") or "build" not in service:
             continue
         name = "worker-" + (role.split("-")[0] if role.startswith(("cad-", "caddraw-")) else role)
         family = "cad" if name in ("worker-cad", "worker-caddraw") else role
+        if role.endswith("-render") and role.removesuffix("-render") in RENDERERS:
+            family = role.removesuffix("-render")
+            name = "worker-" + family
         build = service["build"]
         expected = f"https://github.com/tileforge/octoconv-worker-{family}.git#"
         if (name not in TOOLS or not re.fullmatch(re.escape(expected) + "[0-9a-f]{40}", build["context"])):

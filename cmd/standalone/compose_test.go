@@ -55,7 +55,7 @@ func TestComposeTopology(t *testing.T) {
 		if s.Cgroup != "private" || s.Environment["OCTOCONV_WORKER_METRICS"] != "1" {
 			t.Errorf("%s: expected container metrics in a private cgroup namespace", w.role)
 		}
-		if w.role != "archive" && !slices.Equal(s.Profiles, []string{w.family}) {
+		if w.role != "archive" && !slices.Equal(s.Profiles, []string{w.profile()}) {
 			t.Errorf("%s: invalid profile %v", w.role, s.Profiles)
 		}
 		if len(s.Entrypoint) < 5 || s.Entrypoint[2] != "worker" || s.Entrypoint[3] != strings.ToUpper(w.family) {
@@ -114,6 +114,7 @@ func TestUIProfile(t *testing.T) {
 		{"", "", ""},
 		{"ui", "", ""},
 		{"ui,document,imagepdf", "", ""},
+		{"ui,image-render,html-render,ocr,ocr-render", "", ""},
 		{"ui,image,cad,audio", "18080", "octoconv-ui:local"},
 	} {
 		t.Run("profiles="+tc.profiles, func(t *testing.T) {
@@ -159,7 +160,7 @@ func TestUIProfile(t *testing.T) {
 			profiles := strings.Split(tc.profiles, ",")
 			for _, w := range catalog {
 				_, started := cfg.Services[w.role]
-				want := w.family == "archive" || slices.Contains(profiles, w.family)
+				want := w.family == "archive" || slices.Contains(profiles, w.profile())
 				if started != want {
 					t.Errorf("unexpected selection for worker %s", w.role)
 				}

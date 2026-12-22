@@ -47,6 +47,22 @@ var catalog = []worker{
 	{"pandoc", "pandoc", "manifest-pandoc-convert.json"},
 	{"probe", "probe", "manifest-probe-sanitize.json"},
 	{"tectonic", "tectonic", "manifest-tectonic-convert.json"},
+	{"image-render", "image", "manifest-image-render.json"},
+	{"av-render", "av", "manifest-av-render.json"},
+	{"document-render", "document", "manifest-document-render.json"},
+	{"html-render", "html", "manifest-html-render.json"},
+	{"ocr-render", "ocr", "manifest-ocr-render-standalone.json"},
+	{"pandoc-render", "pandoc", "manifest-pandoc-render-standalone.json"},
+	{"tectonic-render", "tectonic", "manifest-tectonic-render.json"},
+}
+
+// Only CAD's model and drawing stacks share a profile. Other preview
+// profiles have independent identities and are enabled by role name.
+func (w worker) profile() string {
+	if w.family == "cad" {
+		return w.family
+	}
+	return w.role
 }
 
 func selected(profiles string) ([]worker, error) {
@@ -59,12 +75,12 @@ func selected(profiles string) ([]worker, error) {
 	}
 	var result []worker
 	for _, w := range catalog {
-		if enabled[w.family] {
+		if enabled[w.profile()] {
 			result = append(result, w)
 		}
 	}
 	for _, w := range result {
-		delete(enabled, w.family)
+		delete(enabled, w.profile())
 	}
 	if len(enabled) > 0 {
 		return nil, fmt.Errorf("unknown standalone worker profile: %v", enabled)

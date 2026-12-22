@@ -25,7 +25,7 @@ func TestStandaloneCatalog(t *testing.T) {
 	repo := NewRepo(pool)
 	ctx := t.Context()
 	files, err := filepath.Glob("../../cmd/standalone/manifests/*.json")
-	if err != nil || len(files) != 15 {
+	if err != nil || len(files) != 22 {
 		t.Fatalf("manifest list: %v, %v", files, err)
 	}
 	for _, file := range files {
@@ -61,6 +61,19 @@ func TestStandaloneCatalog(t *testing.T) {
 				t.Fatal("approval mutated on restart")
 			}
 		})
+	}
+	pairs, err := repo.PreviewFormats(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int{"image": 5, "av": 5, "document": 6, "html": 1, "ocr": 1, "pandoc": 4, "tectonic": 1}
+	if len(pairs) != len(want) {
+		t.Fatalf("unexpected preview engines %v", pairs)
+	}
+	for engine, n := range want {
+		if len(pairs[engine]) != n {
+			t.Errorf("%s preview pairs %v, want %d", engine, pairs[engine], n)
+		}
 	}
 	var count int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM worker_identities").Scan(&count); err != nil || count != len(files) {
