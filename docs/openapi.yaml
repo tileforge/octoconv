@@ -1127,9 +1127,52 @@ components:
           enum: [ok, degraded]
       required: [postgres, redis, s3, status]
 
+    WorkerActivity:
+      type: object
+      additionalProperties: false
+      required: [window, slot_limit, busy_slots, free_slots, queued, deferred, succeeded, failed, average_ms, bucket_seconds, history]
+      properties:
+        window: {type: string, enum: [1h, 24h, 7d]}
+        slot_limit: {type: integer, minimum: 0}
+        busy_slots: {type: integer, minimum: 0}
+        free_slots: {type: integer, minimum: 0, description: Estimated ready capacity after the shared role limit.}
+        queued: {type: integer, minimum: 0, description: Unexpired queued jobs including deferred jobs.}
+        deferred: {type: integer, minimum: 0}
+        succeeded: {type: integer, minimum: 0}
+        failed: {type: integer, minimum: 0}
+        average_ms: {type: [integer, "null"], minimum: 0, description: Mean successful job duration from first start to completion.}
+        bucket_seconds: {type: integer, enum: [300, 3600, 21600]}
+        history:
+          type: array
+          minItems: 12
+          maxItems: 28
+          items:
+            type: object
+            required: [start, succeeded, failed, cpu_percent, memory_bytes]
+            additionalProperties: false
+            properties:
+              start: {type: string, format: date-time}
+              succeeded: {type: integer, minimum: 0}
+              failed: {type: integer, minimum: 0}
+              cpu_percent: {type: [number, "null"], minimum: 0}
+              memory_bytes: {type: [integer, "null"], minimum: 0}
+
+    WorkerRuntime:
+      type: object
+      additionalProperties: false
+      required: [opened_at, version, uptime_seconds, cpu_percent, memory_bytes]
+      properties:
+        opened_at: {type: string, format: date-time}
+        version: {type: [string, "null"], maxLength: 64}
+        uptime_seconds: {type: [integer, "null"], minimum: 0}
+        cpu_percent: {type: [number, "null"], minimum: 0}
+        memory_bytes: {type: [integer, "null"], minimum: 0}
+
     SystemWorker:
       type: object
       properties:
+        activity:
+          $ref: "#/components/schemas/WorkerActivity"
         dispatch:
           type: string
           enum: [enabled, disabled, inactive, revoked]
@@ -1147,6 +1190,8 @@ components:
             type: object
             required: [session_id, state, last_heartbeat_at, active_attempts]
             properties:
+              runtime:
+                $ref: "#/components/schemas/WorkerRuntime"
               session_id:
                 type: string
                 format: uuid
@@ -3400,7 +3445,19 @@ paths:
           schema:
             type: string
             enum: [dispatch]
+        - name: window
+          in: query
+          description: With include=dispatch, request job outcomes, resource history, sessions and queue depth.
+          schema:
+            type: string
+            enum: [1h, 24h, 7d]
       responses:
+        "400":
+          description: Invalid time window or missing include=dispatch.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "200":
           description: Workers and their open sessions.
           content:

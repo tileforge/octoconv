@@ -353,7 +353,7 @@ func (h *Handler) finishSession(w http.ResponseWriter, r *http.Request, closeSes
 	}
 	control := freshControl()
 	if !closeSession {
-		draining, err := h.repo.touchHeartbeat(r.Context(), sess.ID)
+		draining, err := h.repo.touchHeartbeat(r.Context(), sess.ID, heartbeatResources(req.Extensions))
 		if err != nil {
 			writeCode(w, http.StatusInternalServerError, "invalid_message")
 			return
