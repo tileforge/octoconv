@@ -134,7 +134,8 @@ The default installation runs without the UI.
 ### Build the operator UI locally
 
 For monitoring charts, client administration, limits, usage reports,
-active jobs and optional conversion previews, use the [pinned UI source](ui-source.yaml).
+active jobs, the audit log and optional conversion previews, use the
+[pinned UI source](ui-source.yaml).
 In a new dedicated Core checkout run
 
 ```sh
@@ -401,12 +402,25 @@ Run `docker compose up -d --no-deps core` after changing the list. If the
 workspace is running, run `docker compose restart ui` so the proxy resolves
 the new Core address. In the workspace, enter the client's API key under
 **Настройки** and open **Воркеры**. With the [local source build](#build-the-operator-ui-locally)
-you can also open **Мониторинг** and **Клиенты**. Use **Клиенты** to
+you can also open **Мониторинг**, **Клиенты** and **Журнал**. Use **Клиенты** to
 manage [API keys, quotas, usage and active jobs](../../docs/API.md#clients-and-api-keys).
 Operator identities are read-only in the workspace. An empty list grants no operator access.
 Multiple UUIDs are comma-separated. This grants access to all operator
 routes, including system presets, usage and workflows. Remove the UUID and
 recreate Core to withdraw these privileges.
+
+### Operator audit log
+
+Open **Журнал** to review committed changes to client access, keys, quotas,
+worker dispatch, system presets and workflows. Select the history icon
+on a client's card to filter by that client's ID. Expand a row to compare
+old and new limits or see the public serial used to revoke a replica.
+
+The [audit API](../../docs/API.md#operator-audit-log) identifies the operator
+client for HTTP calls. Local management commands are labeled CLI. Events
+remain in PostgreSQL across restarts. Migration 0040 creates the log with
+no earlier history. Upgrade the management commands along with Core.
+The default released UI v0.4.0 does not have the audit tab.
 
 ### Worker metrics
 
