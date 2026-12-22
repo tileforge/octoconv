@@ -546,6 +546,26 @@ This phase adds no migration SQL, no worker process, no Python tree, and no chan
 The negative file is invalid. The core MUST answer HTTP 400 with `code` `unknown_field`. The same `priority` key inside `extensions` is ignored, not rejected. There is no sibling expected-response file.
 
 
+### Optional conversion previews
+
+On opted-in conversions only, `assignment.extensions.preview` carries
+`enabled`, `sizes` (ascending), `format`, optional `animated` and `links`.
+The HTTPS PUT links are scoped to this attempt. Upload each still to the
+link with the corresponding zero-based index. When requested, the last link
+is for the additional animated WebP. File requests carry no worker tokens.
+
+The original `outputs` and `artifacts` arrays are unchanged. Report successful
+uploads in `complete.extensions.previews` as a list of objects with `ordinal`
+(link index plus one), `sha256` and `byte_size`. Core validates each optional
+file against the stored request, digest and 8 MiB limit before publishing
+it alongside the primary output. Static files use PNG or lossless WebP.
+Motion files use 2–12 lossless WebP frames of 320 × 320 pixels at 167 ms
+per frame. Missing or invalid variants are omitted.
+
+The [shared worker module](../workerpreview) implements this extension.
+A worker without support may ignore the whole plan. The conversion remains
+a single job. CAD progressive drafts use their own endpoint and lifetime.
+
 ### Optional CAD preview upload
 
 An authenticated v3 model worker may POST one `previewRequest` to `/worker/v1/attempts/{id}/preview` after entering render on a job with `progressive: true`. It supplies `protocol_version: 2` and a base64 `png` field. The decoded PNG is square, 256–512 pixels on each side and at most 180 KiB. The ordinary JSON request limit, session authentication and attempt token apply. The server chooses the key and expiration. Success returns the ordinary control response. This message does not count as progress or a completion artifact.

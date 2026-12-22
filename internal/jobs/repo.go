@@ -103,6 +103,7 @@ func (r *Repo) AdmitLocked(ctx context.Context, tx pgx.Tx, clientID uuid.UUID, e
 // CreateParams describes a new convert job and its single input. ID is the
 // caller-provided job id so storage keys (which embed the id) and the row match.
 type CreateParams struct {
+	Preview      []byte
 	ID           uuid.UUID
 	ClientID     uuid.UUID
 	Operation    string
@@ -253,9 +254,9 @@ func (r *Repo) Create(ctx context.Context, p CreateParams) (uuid.UUID, error) {
 		if p.DispatchOwner == "protocol" {
 			secs := int(p.ProtocolAttemptBudget / time.Second)
 			if _, err := tx.Exec(ctx, `
-				INSERT INTO jobs (id, client_id, operation, engine, status, source_format, target_format, preset_name, preset_version, callback_url, progress_webhook, options, correlation_id, capability_id, capability_version, dispatch_owner, protocol_deadline)
-				VALUES ($1, $2, $3, $4, 'queued', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'protocol', now() + interval '15 minutes' + make_interval(secs => $15::int * 5))`,
-				jobID, p.ClientID, p.Operation, p.Engine, p.SourceFormat, p.TargetFormat, pname, pver, p.CallbackURL, p.ProgressWebhook, optsJSON, nullIfEmpty(p.CorrelationID), p.CapabilityID, p.CapabilityVersion, secs,
+				INSERT INTO jobs (id, client_id, operation, engine, status, source_format, target_format, preset_name, preset_version, callback_url, progress_webhook, options, correlation_id, capability_id, capability_version, dispatch_owner, protocol_deadline, preview)
+				VALUES ($1, $2, $3, $4, 'queued', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'protocol', now() + interval '15 minutes' + make_interval(secs => $15::int * 5), $16::jsonb)`,
+				jobID, p.ClientID, p.Operation, p.Engine, p.SourceFormat, p.TargetFormat, pname, pver, p.CallbackURL, p.ProgressWebhook, optsJSON, nullIfEmpty(p.CorrelationID), p.CapabilityID, p.CapabilityVersion, secs, p.Preview,
 			); err != nil {
 				return fmt.Errorf("insert job: %w", err)
 			}
@@ -1145,12 +1146,12 @@ func (r *Repo) Get(ctx context.Context, id uuid.UUID) (*Job, error) {
 		SELECT id, client_id, operation, engine, status, source_format, target_format,
 		       callback_url, progress_webhook, options, error_code, error_message, created_at, started_at, finished_at,
 		       progress_pct, eta_seconds, source_duration_seconds, correlation_id,
-		       stage, stage_index, stage_count, attempts
+		       stage, stage_index, stage_count, attempts, preview
 		FROM jobs WHERE id = $1`, id,
 	).Scan(&j.ID, &clientID, &j.Operation, &j.Engine, &j.Status, &src, &tgt,
 		&cb, &j.ProgressWebhook, &optsJSON, &code, &msg, &j.CreatedAt, &j.StartedAt, &j.FinishedAt,
 		&j.ProgressPct, &j.EtaSeconds, &j.SourceDurationSeconds, &corr,
-		&j.Stage, &j.StageIndex, &j.StageCount, &j.Attempts)
+		&j.Stage, &j.StageIndex, &j.StageCount, &j.Attempts, &j.Preview)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}

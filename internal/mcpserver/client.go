@@ -109,7 +109,10 @@ func NewClientForKey(base Config, apiKey string) (*Client, error) {
 // Shape mirrors internal/api/handlers.go's render exactly (role, ordinal,
 // format, size_bytes, url) -- do not add fields the API does not emit.
 type JobOutput struct {
-	Role      string `json:"role" jsonschema:"what this artifact is -- primary is the result itself; report (sanitize) and measurements (cad render) are secondary outputs; preview and thumbnail are reserved and never produced. Never assume the first element is the primary one; select by this field"`
+	Width     int    `json:"width,omitempty"`
+	Height    int    `json:"height,omitempty"`
+	Animated  bool   `json:"animated,omitempty"`
+	Role      string `json:"role" jsonschema:"what this artifact is -- primary is the result itself; report (sanitize) and measurements (cad render) are secondary outputs; preview and thumbnail are optional conversion previews. Never assume the first element is the primary one; select by this field"`
 	Ordinal   int    `json:"ordinal" jsonschema:"position of this output within the job, assigned by the worker; carries no meaning about which output is the main result"`
 	Format    string `json:"format" jsonschema:"the artifact's format, e.g. webp or json"`
 	SizeBytes int64  `json:"size_bytes" jsonschema:"size of the artifact in bytes"`
@@ -249,6 +252,7 @@ func (e *TimeoutError) Error() string {
 // positional string: five interchangeable strings in a row is already a
 // signature where a transposed pair compiles and does the wrong thing.
 type CreateRequest struct {
+	Preview       map[string]any
 	FilePath      string
 	Operation     string
 	Target        string
@@ -273,6 +277,15 @@ func (c *Client) CreateJob(ctx context.Context, req CreateRequest) (string, erro
 	}
 	if _, err := io.Copy(fw, f); err != nil {
 		return "", fmt.Errorf("build multipart request: %w", err)
+	}
+	if req.Preview != nil {
+		data, err := json.Marshal(req.Preview)
+		if err != nil {
+			return "", err
+		}
+		if err := mw.WriteField("preview", string(data)); err != nil {
+			return "", err
+		}
 	}
 	if operation != "" {
 		if err := mw.WriteField(formFieldOperation, operation); err != nil {

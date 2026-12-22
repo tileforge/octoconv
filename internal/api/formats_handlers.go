@@ -21,6 +21,7 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 	// Discover operator controls without probing a protected route on every
 	// client login. Each worker route still authorizes the current request.
 	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("X-Octoconv-Previews", "v1")
 	if s.workers != nil && s.isOperator(r) {
 		w.Header().Set("X-Octoconv-Workers", "dispatch")
 	}

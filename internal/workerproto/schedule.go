@@ -28,6 +28,7 @@ import (
 	"github.com/tileforge/octoconv/internal/jobs"
 	"github.com/tileforge/octoconv/internal/measurements"
 	"github.com/tileforge/octoconv/internal/storage"
+	"github.com/tileforge/octoconv/workerpreview/spec"
 )
 
 type pullRequest struct {
@@ -491,7 +492,7 @@ func (h *Handler) handleComplete(w http.ResponseWriter, r *http.Request) {
 		writeStored(w, stored)
 		return
 	}
-	body, err := h.acceptComplete(r.Context(), sess, attemptID, bodyHash, arts)
+	body, err := h.acceptComplete(r.Context(), sess, attemptID, bodyHash, arts, req.Extensions)
 	var fail *completeFailure
 	if errors.As(err, &fail) {
 		writeCode(w, fail.status, fail.code)
@@ -596,7 +597,7 @@ func readStoredComplete(ctx context.Context, q queryRower, sessionID uuid.UUID, 
 	return storedHash, response, true, nil
 }
 
-func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemptID uuid.UUID, bodyHash string, arts []completeArtifact) ([]byte, error) {
+func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemptID uuid.UUID, bodyHash string, arts []completeArtifact, extensions json.RawMessage) ([]byte, error) {
 	var body []byte
 	var dropExtra int
 	err := pgx.BeginTxFunc(ctx, h.repo.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
@@ -609,9 +610,10 @@ func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemp
 		}
 		var status, source, target, engine string
 		var snapshotID *uuid.UUID
+		var previewRaw []byte
 		if err := tx.QueryRow(ctx, `
-			SELECT status, COALESCE(source_format, ''), target_format, engine, workflow_snapshot_id
-			FROM jobs WHERE id = $1`, jobID).Scan(&status, &source, &target, &engine, &snapshotID); err != nil {
+			SELECT status, COALESCE(source_format, ''), target_format, engine, workflow_snapshot_id, preview
+			FROM jobs WHERE id = $1`, jobID).Scan(&status, &source, &target, &engine, &snapshotID, &previewRaw); err != nil {
 			return fmt.Errorf("read job: %w", err)
 		}
 		var stepID uuid.UUID
@@ -712,6 +714,22 @@ func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemp
 			dsts = append(dsts, dst)
 			gotSizes = append(gotSizes, gotSize)
 		}
+		var optional []jobs.Output
+		var plan spec.Options
+		if len(previewRaw) > 0 && snapshotID == nil && !extracting && len(pieces) == 1 && json.Unmarshal(previewRaw, &plan) == nil && plan.Enabled && plan.Valid() {
+			dropExtra = len(plan.Variants()) + 1
+			// Don't spend the last seconds of a lease on optional outputs.
+			var enoughTime bool
+			if err := tx.QueryRow(ctx, `SELECT LEAST(lease_expires_at,attempt_deadline)>clock_timestamp()+interval '6 seconds' FROM worker_slot_holds WHERE id=$1`, attemptID).Scan(&enoughTime); err != nil {
+				return err
+			}
+			if enoughTime {
+				optional = h.previewCopies(ctx, jobID, attemptID, plan, extensions)
+				for _, out := range optional {
+					dsts = append(dsts, out.ObjectKey)
+				}
+			}
+		}
 		if _, err := lockReportingJob(ctx, tx, attemptID, sess.ID); err != nil {
 			if rmErr := h.removeUnnamedCopies(ctx, tx, dsts...); rmErr != nil {
 				return rmErr
@@ -773,7 +791,7 @@ func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemp
 			if err := h.acceptConvertEntry(ctx, tx, jobID, attemptID, ex, dsts, gotSizes, clientID, engine, admitted); err != nil {
 				return err
 			}
-		} else if err := h.acceptCopied(ctx, tx, jobID, attemptID, pieces, dsts, gotSizes); err != nil {
+		} else if err := h.acceptCopied(ctx, tx, jobID, attemptID, pieces, dsts, gotSizes, optional); err != nil {
 			return err
 		}
 		return storeControlResponse(ctx, tx, sess, key, bodyHash, &body)
@@ -917,7 +935,7 @@ func (h *Handler) removeUnnamedCopies(ctx context.Context, tx pgx.Tx, dsts ...st
 	return nil
 }
 
-func (h *Handler) acceptCopied(ctx context.Context, tx pgx.Tx, jobID, attemptID uuid.UUID, pieces []completeArtifact, dsts []string, gotSizes []int64) error {
+func (h *Handler) acceptCopied(ctx context.Context, tx pgx.Tx, jobID, attemptID uuid.UUID, pieces []completeArtifact, dsts []string, gotSizes []int64, optional []jobs.Output) error {
 	out := jobs.Output{
 		Ordinal:     0,
 		ObjectKey:   dsts[0],
@@ -926,7 +944,7 @@ func (h *Handler) acceptCopied(ctx context.Context, tx pgx.Tx, jobID, attemptID 
 		ContentType: pieces[0].ContentType,
 	}
 	if len(pieces) == 1 {
-		return h.jobsRepo.AcceptProtocol(ctx, tx, jobID, attemptID, out)
+		return h.jobsRepo.AcceptProtocol(ctx, tx, jobID, attemptID, out, optional...)
 	}
 	extra := jobs.Output{
 		Ordinal:     1,
@@ -2125,9 +2143,9 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 	if _, ok := linkSignTTL(linkExpires); !ok {
 		return claimDecision{wire: emptyPull(cancelIDs)}, nil
 	}
-	var earlyOpts []byte
+	var earlyOpts, previewRaw []byte
 	var earlyEngine string
-	if err := tx.QueryRow(ctx, `SELECT options, engine FROM jobs WHERE id = $1`, jobID).Scan(&earlyOpts, &earlyEngine); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT options, engine, preview FROM jobs WHERE id = $1`, jobID).Scan(&earlyOpts, &earlyEngine, &previewRaw); err != nil {
 		return claimDecision{}, fmt.Errorf("read job options: %w", err)
 	}
 	// The catalog may have been narrowed since admission, including on a
@@ -2336,6 +2354,10 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 			Role: "source", Ordinal: src.Ordinal, Format: src.Format, Href: hrefs[i], ExpiresAt: expiresAt,
 		})
 	}
+	extensions := cadCacheExtensions(sess.ID, clientID, capabilityID, capabilityVersion, inputFormat, outputFormat)
+	if len(previewRaw) > 0 && snapshotID == nil && !extracting && len(outputs) == 1 && extensions == nil {
+		extensions = h.previewLinks(ctx, attemptID, previewRaw, putTTL)
+	}
 	return claimDecision{
 		attemptID: attemptID,
 		wire: pullWire{
@@ -2351,7 +2373,7 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 				LeaseExpiresAt:    leaseExpires.UTC().Format(time.RFC3339Nano),
 				Limits:            assignmentLimits{MaxOutputBytes: int(protocolOutputLimit(engine, outputFormat))},
 				Parameters:        parameters,
-				Extensions:        cadCacheExtensions(sess.ID, clientID, capabilityID, capabilityVersion, inputFormat, outputFormat),
+				Extensions:        extensions,
 				Inputs:            inputLinks,
 				Outputs:           outputs,
 			}},
