@@ -24,6 +24,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/tileforge/octoconv/internal/api"
+	"github.com/tileforge/octoconv/internal/audit"
 	"github.com/tileforge/octoconv/internal/auth"
 	"github.com/tileforge/octoconv/internal/cancel"
 	"github.com/tileforge/octoconv/internal/clients"
@@ -321,6 +322,7 @@ func main() {
 		log.Fatalf("protect operator accounts: %v", err)
 	}
 	srv.SetClientAdmin(clientRepo, salt)
+	srv.SetAuditLog(audit.NewStore(pool))
 	srv.SetCapabilityCatalog(workerCatalog)
 	srv.SetWorkerAdmin(workerCatalog)
 	wfStore := workflow.NewStore(pool)

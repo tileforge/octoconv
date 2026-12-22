@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/tileforge/octoconv/internal/audit"
 	"github.com/tileforge/octoconv/internal/jobs"
 )
 
@@ -220,12 +221,19 @@ func (r *Repo) RevokeWorker(ctx context.Context, workerID uuid.UUID) error {
             ON CONFLICT DO NOTHING`, workerID); err != nil {
 			return err
 		}
-		result, err := tx.Exec(ctx, `UPDATE worker_identities
-            SET revoked_at=COALESCE(revoked_at,now()) WHERE worker_id=$1`, workerID)
+		result, err := tx.Exec(ctx, `UPDATE worker_identities SET revoked_at=now()
+    WHERE worker_id=$1 AND revoked_at IS NULL`, workerID)
 		if err != nil {
 			return fmt.Errorf("revoke worker: %w", err)
 		}
-		if result.RowsAffected() == 0 {
+		if result.RowsAffected() > 0 {
+			return audit.Record(ctx, tx, audit.Event{Action: "worker.revoked", TargetID: &workerID})
+		}
+		var exists bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM worker_identities WHERE worker_id=$1)", workerID).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
 			return ErrWorkerNotFound
 		}
 		return nil
@@ -407,7 +415,7 @@ func validateDenial(workerID uuid.UUID, serial *big.Int, issuerSHA256 string) er
 }
 
 func insertDenylist(ctx context.Context, tx pgx.Tx, workerID uuid.UUID, serial *big.Int, issuerSHA256 string) error {
-	if _, err := tx.Exec(ctx, `
+	tag, err := tx.Exec(ctx, `
 		WITH replica AS (
 			SELECT COALESCE((SELECT initial_serial FROM worker_certificate_renewals
 				WHERE worker_id=$1 AND issuer_sha256=$3 AND next_serial=$2), $2) AS first
@@ -419,8 +427,12 @@ func insertDenylist(ctx context.Context, tx pgx.Tx, workerID uuid.UUID, serial *
 		)
 		INSERT INTO worker_certificate_denylist (issuer_sha256, serial_decimal, worker_id)
 			SELECT $3, first, $1 FROM serials ON CONFLICT DO NOTHING`,
-		workerID, serial.String(), issuerSHA256); err != nil {
+		workerID, serial.String(), issuerSHA256)
+	if err != nil {
 		return fmt.Errorf("deny replica: %w", err)
+	}
+	if tag.RowsAffected() > 0 {
+		return audit.Record(ctx, tx, audit.Event{Action: "worker.certificate_revoked", TargetID: &workerID})
 	}
 	return nil
 }

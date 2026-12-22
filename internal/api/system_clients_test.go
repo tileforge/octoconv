@@ -11,9 +11,12 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/tileforge/octoconv/internal/audit"
 	"github.com/tileforge/octoconv/internal/auth"
 	"github.com/tileforge/octoconv/internal/clients"
 	"github.com/tileforge/octoconv/internal/jobs"
+	"github.com/tileforge/octoconv/internal/presets"
+	"github.com/tileforge/octoconv/internal/workerproto"
 )
 
 const clientPath = "/v1/system/clients"
@@ -45,7 +48,10 @@ func setupClientAdmin(t *testing.T) adminFixture {
 	srv.resolver = auth.NewResolver(repo, salt)
 	srv.operators = map[uuid.UUID]struct{}{id: {}}
 	srv.SetClientAdmin(repo, salt)
+	srv.SetAuditLog(audit.NewStore(pool))
 	srv.usageRepo = records
+	srv.SetWorkerAdmin(workerproto.NewRepo(pool))
+	srv.presetAdmin = presets.NewRepo(pool)
 	return adminFixture{srv.Routes(), repo, records, id, raw, salt}
 }
 

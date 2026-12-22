@@ -12,6 +12,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/tileforge/octoconv/internal/audit"
 	"github.com/tileforge/octoconv/internal/logfmt"
 )
 
@@ -768,6 +770,9 @@ func (r *Repo) Cancel(ctx context.Context, id uuid.UUID) error {
 				WHERE job_id = $1 AND released_at IS NULL`, id); err != nil {
 				return fmt.Errorf("fence canceled hold: %w", err)
 			}
+		}
+		if err := audit.Record(ctx, tx, audit.Event{Action: "job.canceled", TargetID: &id}); err != nil {
+			return err
 		}
 		return r.recordUsage(ctx, tx, id, StatusCanceled, 0)
 	})

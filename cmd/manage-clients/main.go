@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/tileforge/octoconv/internal/audit"
 	"github.com/tileforge/octoconv/internal/auth"
 	"github.com/tileforge/octoconv/internal/clients"
 	"github.com/tileforge/octoconv/internal/convert"
@@ -38,7 +40,7 @@ func main() {
 		usage()
 	}
 
-	ctx := context.Background()
+	ctx := audit.CLI(context.Background())
 	pool, err := db.Connect(ctx)
 	if err != nil {
 		log.Fatalf("connect: %v", err)

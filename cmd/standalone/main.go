@@ -18,6 +18,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
+
+	"github.com/tileforge/octoconv/internal/audit"
 	"github.com/tileforge/octoconv/internal/db"
 	"github.com/tileforge/octoconv/internal/workerproto"
 )
@@ -100,7 +102,7 @@ func main() {
 	if len(os.Args) == 2 && os.Args[1] == "revoke-cert" {
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		if err := revokeLeaf(ctx, os.Stdin); err != nil {
+		if err := revokeLeaf(audit.CLI(ctx), os.Stdin); err != nil {
 			log.Fatal(err)
 		}
 		return
@@ -162,7 +164,7 @@ func revoke(ctx context.Context, role string) error {
 			return err
 		}
 		defer pool.Close()
-		if err = workerproto.NewRepo(pool).RevokeWorker(ctx, id); err != nil {
+		if err = workerproto.NewRepo(pool).RevokeWorker(audit.CLI(ctx), id); err != nil {
 			return err
 		}
 		log.Printf("revoked all certificates and sessions for %s (%s)", role, id)

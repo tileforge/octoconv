@@ -16,10 +16,46 @@ really pings Postgres, Redis and S3.
 | `GET /v1/formats` | Supported operations and format pairs, from the live registry |
 | `/v1/presets` | Named conversion presets: create, list, show, update, deactivate |
 | `/v1/system/presets`, `/v1/system/usage` | Operator-only; non-operators get `404`, never `403` |
+| `GET /v1/system/audit` | Operator log of committed administrative changes |
 | `GET /v1/system/workers?include=dispatch` | Operator list of workers, dispatch state and open sessions |
 | `POST /v1/system/workers/{worker_id}/disable` | Pause new assignments for every replica |
 | `POST /v1/system/workers/{worker_id}/enable` | Resume a paused worker |
 | `POST /v1/system/workers/{worker_id}/drain` | Drain sessions that are currently open |
+
+## Operator audit log
+
+Operators see `X-Octoconv-Audit: v1` on `GET /v1/formats` and can read
+`GET /v1/system/audit`. Other authenticated callers receive `404`.
+The API has no edit or delete operation for these records.
+
+Use `?category=limits&period=7d` to review recent quota changes. Filter
+by `client`, `key`, `limits`, `worker`, `preset`, `workflow` or `job`.
+Optional `source` is `api` or `cli`. Periods are `today`, `7d` or `30d` in
+UTC, including today. Omit the period for all available history. Search
+actor and target names or UUIDs with `q` (up to 256 UTF-8 bytes), or use
+`actor_id` and `target_id` for exact UUIDs. Key and limit entries target
+the owning client. Pages default to 20 entries and accept up to 100.
+Pass the returned `next_cursor` with the same filters for older entries.
+Refresh from the first page to see newly committed events.
+
+The operator identity is the authenticated client, shared by its keys.
+Local management commands record the source `cli` without a verified user
+identity. A single save can produce one entry per changed engine plus a
+mode change. Caps use decimal strings, with `null` for unlimited.
+Key entries carry a slot and public issuance ID where available.
+
+Changes and events commit together. The log covers client creation and
+access, issuing and revoking keys, quotas, worker pause/resume, drain and
+worker and certificate revocation, system preset versions, workflow publications and CLI job
+cancellation. It excludes read requests, rejected requests, unchanged
+settings, end-user jobs and presets, configuration file edits and direct
+SQL. Names are retained as metadata. Do not put credentials in names.
+Key material, options and file contents are excluded.
+
+Apply migration 0040 before using the updated management tools. Recording
+starts with updated writers. Earlier operations are not backfilled.
+Events remain in PostgreSQL until an administrator removes them outside
+the application. Protect backups and restrict database write access.
 
 ## Clients and API keys
 

@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/tileforge/octoconv/internal/audit"
 )
 
 // ErrWorkerNotFound is returned when the worker id is not an identity.
@@ -105,16 +106,28 @@ var ErrWorkerUnavailable = errors.New("worker missing, inactive or revoked")
 // The update serializes with the identity lock taken while claiming a job.
 // Leave credentials, renewals and attempts already in flight alone.
 func (r *Repo) SetWorkerPaused(ctx context.Context, id uuid.UUID, paused bool) error {
-	tag, err := r.pool.Exec(ctx, `
-		UPDATE worker_identities SET operator_paused = $2
-		WHERE worker_id = $1 AND dispatch_enabled AND revoked_at IS NULL`, id, paused)
-	if err != nil {
-		return fmt.Errorf("change worker pause: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrWorkerUnavailable
-	}
-	return nil
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		var current bool
+		err := tx.QueryRow(ctx, `SELECT operator_paused FROM worker_identities
+   WHERE worker_id=$1 AND dispatch_enabled AND revoked_at IS NULL FOR UPDATE`, id).Scan(&current)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrWorkerUnavailable
+		}
+		if err != nil {
+			return fmt.Errorf("read worker pause: %w", err)
+		}
+		if current == paused {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, "UPDATE worker_identities SET operator_paused=$2 WHERE worker_id=$1", id, paused); err != nil {
+			return fmt.Errorf("change worker pause: %w", err)
+		}
+		action := "worker.paused"
+		if !paused {
+			action = "worker.resumed"
+		}
+		return audit.Record(ctx, tx, audit.Event{Action: action, TargetID: &id})
+	})
 }
 
 // DrainWorker stamps drain_at on sessions that are already open and returns that worker.
@@ -129,13 +142,19 @@ func (r *Repo) DrainWorker(ctx context.Context, workerID uuid.UUID) (WorkerView,
 		if !exists {
 			return ErrWorkerNotFound
 		}
-		if _, err := tx.Exec(ctx, `
+		tag, err := tx.Exec(ctx, `
 			UPDATE worker_sessions
 			SET drain_at = clock_timestamp()
 			WHERE worker_id = $1
 			  AND closed_at IS NULL
-			  AND drain_at IS NULL`, workerID); err != nil {
+			  AND drain_at IS NULL`, workerID)
+		if err != nil {
 			return fmt.Errorf("drain sessions: %w", err)
+		}
+		if n := tag.RowsAffected(); n > 0 {
+			if err := audit.Record(ctx, tx, audit.Event{Action: "worker.drained", TargetID: &workerID, Details: audit.Details{Sessions: n}}); err != nil {
+				return err
+			}
 		}
 		views, err := collectWorkers(ctx, tx, &workerID, false)
 		if err != nil {

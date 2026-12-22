@@ -14,6 +14,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/tileforge/octoconv/internal/audit"
 	"github.com/tileforge/octoconv/internal/db"
 	"github.com/tileforge/octoconv/internal/workerproto"
 )
@@ -103,7 +105,7 @@ func workerAdmin(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	defer pool.Close()
-	return cmd.run(ctx, workerproto.NewRepo(pool), "/identity", out)
+	return cmd.run(audit.CLI(ctx), workerproto.NewRepo(pool), "/identity", out)
 }
 
 // Only installed roles can be addressed by name. An operator can also
