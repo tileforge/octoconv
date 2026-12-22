@@ -237,6 +237,12 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		operation = operationConv
 	}
 
+	preview, previewErr := requestedPreview(r)
+	if previewErr != nil || (preview.Enabled && (r.FormValue(formFieldWorkflow) != "" || r.FormValue(formFieldSource) != "" || operation != convert.OperationConvert)) {
+		writeError(w, 422, errcode.InvalidOptions, "invalid preview settings for this operation")
+		return
+	}
+
 	if r.FormValue(formFieldWorkflow) != "" {
 		s.admitWorkflow(w, r, operation, correlationID)
 		return
@@ -614,6 +620,14 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pinID, pinVersion, pinSchema := match.CapabilityID, match.CapabilityVersion, match.ParameterSchema
+	var previewJSON []byte
+	if preview.Enabled {
+		if !supportsPreview(engine, detected, operation, preview.Animated) {
+			writeError(w, 422, errcode.OptsNotApplicable, "preview not supported for this conversion")
+			return
+		}
+		previewJSON, _ = json.Marshal(preview)
+	}
 
 	// TEX-03: the tex-package admission gate. Placed after the engine class is
 	// known and strictly BEFORE s.storage.Upload below, for the reason every
@@ -1269,6 +1283,7 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		Operation:             operation,
 		Engine:                engine,
 		SourceFormat:          detected,
+		Preview:               previewJSON,
 		TargetFormat:          target,
 		CallbackURL:           callbackURL,
 		ProgressWebhook:       progressWebhook,
@@ -1975,6 +1990,9 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 	}
 	// Render and convert may both produce a PNG from the same input.
 	// Preserve the established response for CAD and conversion jobs.
+	if len(job.Preview) > 0 {
+		resp["preview"] = json.RawMessage(job.Preview)
+	}
 	_, extracting := job.Opts["archive_extraction"]
 	if !extracting && job.Engine != "" && workerproto.PreviewEngine(job.Operation, job.SourceFormat, job.TargetFormat) == job.Engine {
 		resp["operation"] = job.Operation
@@ -2028,6 +2046,9 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 			for _, o := range outs {
 				url, err := s.storage.PresignGet(ctx, o.ObjectKey, s.presignTTL)
 				if err != nil {
+					if o.Role == jobs.OutputRolePreview || o.Role == jobs.OutputRoleThumbnail {
+						continue
+					}
 					writeError(w, http.StatusInternalServerError, errcode.InternalError, "failed to presign output")
 					return
 				}
@@ -2038,6 +2059,7 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 					"size_bytes": o.SizeBytes,
 					"url":        url,
 				})
+				previewMetadata(items[len(items)-1], o, job.Preview)
 				// The primary result is selected by ROLE, never by ordinal
 				// or by position in outs -- a report or preview output
 				// must never end up in download_url just because it sorts
@@ -2065,7 +2087,7 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 			// stays byte-identical to the pre-Phase-57 golden fixture
 			// (SC4) -- an absent map key, not an empty array, is what
 			// keeps the bytes unchanged.
-			if len(outs) > 1 {
+			if len(items) > 1 {
 				resp["outputs"] = items
 			}
 		}

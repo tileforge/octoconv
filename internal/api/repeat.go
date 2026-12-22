@@ -115,7 +115,11 @@ func (s *Server) handleRepeatMetadata(w http.ResponseWriter, r *http.Request) {
 	if opts == nil {
 		opts = map[string]any{}
 	}
-	writeJSON(w, 200, map[string]any{"job_id": source.job.ID, "operation": source.job.Operation, "source_format": source.job.SourceFormat, "target_format": source.job.TargetFormat, "opts": opts, "inputs": inputs})
+	resp := map[string]any{"job_id": source.job.ID, "operation": source.job.Operation, "source_format": source.job.SourceFormat, "target_format": source.job.TargetFormat, "opts": opts, "inputs": inputs}
+	if len(source.job.Preview) > 0 {
+		resp["preview"] = json.RawMessage(source.job.Preview)
+	}
+	writeJSON(w, 200, resp)
 }
 func (s *Server) handleRepeat(w http.ResponseWriter, r *http.Request) {
 	r.Body = smallBodyReader(w, r.Body, smallBodyMaxBytes)
@@ -123,6 +127,7 @@ func (s *Server) handleRepeat(w http.ResponseWriter, r *http.Request) {
 		Operation string          `json:"operation"`
 		Target    string          `json:"target"`
 		Opts      json.RawMessage `json:"opts"`
+		Preview   json.RawMessage `json:"preview"`
 	}
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
@@ -244,7 +249,7 @@ func (s *Server) handleRepeat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	body, contentType, err := repeatMultipart(source, files, request.Operation, target, forwardOpts)
+	body, contentType, err := repeatMultipart(source, files, request.Operation, target, forwardOpts, request.Preview)
 	if err != nil {
 		writeError(w, 500, errcode.InternalError, "failed to prepare request")
 		return
@@ -308,10 +313,10 @@ func repeatForwardedSource(job *jobs.Job) string {
 }
 
 // repeatMultipart streams staged source files through ordinary create validation.
-func repeatMultipart(source repeatSource, files []*os.File, operation, target string, opts json.RawMessage) (io.Reader, string, error) {
+func repeatMultipart(source repeatSource, files []*os.File, operation, target string, opts, preview json.RawMessage) (io.Reader, string, error) {
 	var buffer bytes.Buffer
 	writer := multipart.NewWriter(&buffer)
-	for _, field := range [][2]string{{"operation", operation}, {"source", repeatForwardedSource(source.job)}, {"target", target}, {"opts", string(opts)}} {
+	for _, field := range [][2]string{{"operation", operation}, {"source", repeatForwardedSource(source.job)}, {"target", target}, {"opts", string(opts)}, {"preview", string(preview)}} {
 		if field[1] != "" {
 			if err := writer.WriteField(field[0], field[1]); err != nil {
 				return nil, "", err

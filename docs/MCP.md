@@ -7,6 +7,12 @@ Both expose the same tools — `convert_file`, `get_job_status`, `download_resul
 is a zero-privilege HTTP client of the public API: it holds a client API key, never a
 database, S3 or Redis credential.
 
+For supported conversions, pass `preview` to `convert_file` as an object,
+for example `{"enabled":true,"sizes":[128,512],"format":"webp"}`.
+For an AV video source set `animated` to `true` inside that object to add a
+short WebP clip. Read `get_job_status.outputs` for the separate links,
+dimensions and animation flag. `download_result` keeps the primary file.
+
 **`cmd/mcp-server`** speaks stdio, for a local agent:
 
 ```bash

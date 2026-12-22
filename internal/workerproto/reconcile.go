@@ -13,6 +13,7 @@ import (
 
 	"github.com/tileforge/octoconv/internal/jobs"
 	"github.com/tileforge/octoconv/internal/storage"
+	"github.com/tileforge/octoconv/workerpreview/spec"
 )
 
 const protocolAdvisoryKey int64 = 0x70726F74
@@ -158,7 +159,8 @@ func sweepReleasedStaging(ctx context.Context, pool *pgxpool.Pool, store objectS
 		return nil
 	}
 	rows, err := pool.Query(ctx, `
-		SELECT id, attempt_deadline
+		SELECT id, attempt_deadline, EXISTS (
+         SELECT 1 FROM jobs WHERE jobs.id=worker_slot_holds.job_id AND jobs.preview IS NOT NULL)
 		FROM worker_slot_holds
 		WHERE released_at IS NOT NULL
 		  AND staging_removed_at IS NULL
@@ -168,13 +170,14 @@ func sweepReleasedStaging(ctx context.Context, pool *pgxpool.Pool, store objectS
 		return fmt.Errorf("list released staging: %w", err)
 	}
 	type stagingHold struct {
+		preview  bool
 		id       uuid.UUID
 		deadline *time.Time
 	}
 	var due []stagingHold
 	for rows.Next() {
 		var item stagingHold
-		if err := rows.Scan(&item.id, &item.deadline); err != nil {
+		if err := rows.Scan(&item.id, &item.deadline, &item.preview); err != nil {
 			rows.Close()
 			return fmt.Errorf("scan released staging: %w", err)
 		}
@@ -190,6 +193,11 @@ func sweepReleasedStaging(ctx context.Context, pool *pgxpool.Pool, store objectS
 		removeErr := store.Remove(ctx, storage.AttemptOutputKey(item.id, 0))
 		if removeErr == nil {
 			removeErr = store.Remove(ctx, storage.AttemptOutputKey(item.id, 1))
+		}
+		if item.preview {
+			for i := 2; i <= spec.MaxSizes+1 && removeErr == nil; i++ {
+				removeErr = store.Remove(ctx, storage.AttemptOutputKey(item.id, i))
+			}
 		}
 		if removeErr != nil {
 			if _, err := pool.Exec(ctx, `

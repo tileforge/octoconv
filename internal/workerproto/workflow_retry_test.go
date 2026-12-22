@@ -267,7 +267,7 @@ func TestWorkflowRevokeKeepsStep(t *testing.T) {
 	assertLateComplete(t, env.sessions[0], first, http.StatusUnauthorized, "session_closed")
 	h := NewHandler(env.repo, env.jobs, env.store, 120*time.Second)
 	sum := sha256.Sum256([]byte(attemptID.String()))
-	_, err := h.acceptComplete(context.Background(), storedSession{ID: env.sessions[0].sessionID, WorkerID: env.sessions[0].workerID}, attemptID, hex.EncodeToString(sum[:]), nil)
+	_, err := h.acceptComplete(context.Background(), storedSession{ID: env.sessions[0].sessionID, WorkerID: env.sessions[0].workerID}, attemptID, hex.EncodeToString(sum[:]), nil, nil)
 	var fail *completeFailure
 	if !errors.As(err, &fail) || fail.code != "attempt_not_active" {
 		t.Fatalf("accept %v", err)

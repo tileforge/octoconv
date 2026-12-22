@@ -59,6 +59,37 @@ Pause and resume are idempotent and return `204` without a response body.
 Unknown, inactive and revoked targets return `404`. Draining returns the
 worker and its open sessions with `200` and leaves dispatch unchanged.
 
+**Automatic previews during conversion**
+
+`GET /v1/formats` advertises support with `X-Octoconv-Previews: v1`.
+For an ordinary conversion send a separate multipart field named `preview`.
+Omit it or use `{"enabled":false}` to keep the existing behavior.
+
+```sh
+curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
+  -F file=@movie.mp4 -F target=webm \
+  -F 'preview={"enabled":true,"sizes":[128,512,1280],"format":"webp","animated":true}' \
+  http://127.0.0.1:8090/v1/jobs
+```
+
+- `enabled` is required. With `true` the defaults are three lossless WebP
+  stills of 128, 512 and 1280 pixels. Choose `png` or `webp` and one to
+  three distinct square sizes from 64 to 1280 pixels.
+- `animated` defaults to false. Only AV video conversions can request the
+  additional silent WebP clip (320 pixels, up to 2 seconds).
+- Image, ImagePDF, AV, Document, HTML, OCR, Pandoc, Tectonic and CAD
+  conversion workers generate previews of the source within the same
+  attempt. A separate `render` profile is not needed. Unsupported requests
+  (including transcription, extraction, archives, workflows, sanitize
+  and separate render jobs) return 422 before storage.
+- The worker may omit a preview if time runs short or rendering fails.
+  Older workers ignore the extension. `download_url` still identifies
+  the primary conversion. Check `outputs` for `preview` (largest still or
+  animated clip) and `thumbnail` (smaller stills). Use `width`, `height`,
+  `animated` and `format` to choose among them. Each URL expires.
+- Repeat metadata includes the request. Pass `preview` as an object when
+  creating a repeat, independently of `opts`. Omission disables previews.
+
 **PNG previews**
 
 Read `operations.render` from `GET /v1/formats` to find available pairs.

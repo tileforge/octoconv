@@ -64,6 +64,7 @@ func classifyAPIError(err error) error {
 
 // ConvertFileInput is the input to the convert_file tool.
 type ConvertFileInput struct {
+	Preview      map[string]any `json:"preview,omitempty" jsonschema:"optional conversion previews. Set enabled to true, sizes to up to three edges from 64 to 1280, format to webp or png, and animated to true only for video. Retrieve extra files with get_job_status."`
 	Path         string         `json:"path" jsonschema:"absolute or relative path to an existing local regular file to convert"`
 	Operation    string         `json:"operation,omitempty" jsonschema:"operation to perform on the file, defaults to convert when omitted: convert is a plain format conversion; sanitize rebuilds the file with the enumerated classes of construct removed and adds a report output (docs/SANITIZE.md); render creates a PNG preview for the pairs in operations.render. Omit opts for non-CAD previews. CAD files (step, iges, stl, dxf or dwg) can also produce optional measurements. With target_format zip, archive packs the file into a ZIP. The operations key of the list_supported_formats/GET /v1/formats response lists the pairs each operation serves; docs/CAD.md describes render and the cad class"`
 	TargetFormat string         `json:"target_format,omitempty" jsonschema:"desired output format, e.g. jpg/png/webp -- provide exactly one of target_format or preset, never both, never neither"`
@@ -117,6 +118,7 @@ func convertFileHandler(c *Client) mcp.ToolHandlerFor[ConvertFileInput, ConvertF
 		onTick := progressTicker(ctx, req)
 
 		result, err := c.ConvertBlocking(ctx, CreateRequest{
+			Preview:       in.Preview,
 			FilePath:      path,
 			Operation:     in.Operation,
 			Target:        in.TargetFormat,

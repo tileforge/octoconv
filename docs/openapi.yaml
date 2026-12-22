@@ -257,6 +257,21 @@ components:
         legacy_engine:
           type: string
 
+    ConversionPreview:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled: {type: boolean, default: false}
+        format: {type: string, enum: [webp, png], default: webp}
+        sizes:
+          type: array
+          minItems: 1
+          maxItems: 3
+          uniqueItems: true
+          items: {type: integer, minimum: 64, maximum: 1280}
+          default: [128, 512, 1280]
+        animated: {type: boolean, default: false, description: "Video only. Also return a short animated WebP."}
     JobStatus:
       type: object
       description: >-
@@ -267,6 +282,8 @@ components:
         job_id:
           type: string
           format: uuid
+        preview:
+          $ref: '#/components/schemas/ConversionPreview'
         operation:
           type: string
           enum: [render]
@@ -380,14 +397,17 @@ components:
             body is the measurements document of docs/MEASUREMENTS.md.
             For STEP, IGES and STL renders, it can include billet_volume
             in cubic document units and material_utilization as a fraction.
-            preview and thumbnail are reserved role names and are never
-            produced. The role is not a closed enum here on purpose -- later
+            "preview" and "thumbnail" are optional outputs of a conversion.
+            The largest still and optional animated WebP have role "preview". The role is not a closed enum here on purpose -- later
             operations may add their own, and a client that hard-codes the
             current set breaks on the first one. Select an output by role,
             never by position.
           items:
             type: object
             properties:
+              width: {type: integer}
+              height: {type: integer}
+              animated: {type: boolean}
               role:
                 type: string
               ordinal:
@@ -1446,6 +1466,10 @@ paths:
                     (payload_too_large), never truncated. The bound applies
                     when a job is created; jobs created before it keep their
                     callback_url.
+                preview:
+                  type: string
+                  description: Optional JSON-encoded ConversionPreview for supported convert jobs.
+                  example: '{"enabled":true,"sizes":[128,512,1280],"format":"webp"}'
                 progress_webhook:
                   type: string
                   enum: ["true", "false"]
@@ -1999,6 +2023,8 @@ paths:
                     type: string
                   target_format:
                     type: string
+                  preview:
+                    $ref: '#/components/schemas/ConversionPreview'
                   opts:
                     type: object
                     additionalProperties: true
@@ -2062,6 +2088,8 @@ paths:
                   type: string
                 target:
                   type: string
+                preview:
+                  $ref: '#/components/schemas/ConversionPreview'
                 opts:
                   type: object
                   additionalProperties: true

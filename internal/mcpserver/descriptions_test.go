@@ -87,14 +87,11 @@ func mcpDescReservedRoles(t *testing.T) map[string]bool {
 	if len(legal) == 0 {
 		t.Fatal("no migration declares the job_outputs role CHECK: the scan read nothing")
 	}
-	for _, r := range []string{jobs.OutputRolePrimary, jobs.OutputRoleReport, jobs.OutputRoleMeasurements} {
+	for _, r := range []string{jobs.OutputRolePrimary, jobs.OutputRoleReport, jobs.OutputRoleMeasurements, jobs.OutputRolePreview, jobs.OutputRoleThumbnail} {
 		if !legal[r] {
 			t.Fatalf("the role CHECK does not allow %q", r)
 		}
 		delete(legal, r)
-	}
-	if len(legal) == 0 {
-		t.Fatal("the role CHECK reserves no role beyond the produced ones: the scan read nothing")
 	}
 	return legal
 }
@@ -190,18 +187,16 @@ func TestMCPDescriptionsMatchTheRegistry(t *testing.T) {
 
 	role := mcpDescTag(t, JobOutput{}, "Role")
 	roleWords := mcpDescWords(role)
-	for _, r := range []string{jobs.OutputRolePrimary, jobs.OutputRoleReport, jobs.OutputRoleMeasurements} {
+	for _, r := range []string{jobs.OutputRolePrimary, jobs.OutputRoleReport, jobs.OutputRoleMeasurements, jobs.OutputRolePreview, jobs.OutputRoleThumbnail} {
 		if !roleWords[r] {
 			t.Errorf("the role field description does not name role %q", r)
 		}
 	}
-	for _, r := range mcpDescSorted(mcpDescReservedRoles(t)) {
-		if !roleWords[r] {
-			t.Errorf("the role field description does not say that role %q is reserved and never produced", r)
-		}
+	if unknown := mcpDescReservedRoles(t); len(unknown) > 0 {
+		t.Errorf("undocumented output roles: %v", unknown)
 	}
-	if !strings.Contains(role, "reserved") || !strings.Contains(role, "never produced") {
-		t.Error(`the role field description does not say the reserved roles are "reserved" and "never produced"`)
+	if strings.Contains(role, "never produced") {
+		t.Error("preview roles are available to conversion clients")
 	}
 
 	for _, mode := range []ResultMode{ResultLocal, ResultRemote} {
