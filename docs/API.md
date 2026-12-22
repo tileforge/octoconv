@@ -21,6 +21,30 @@ really pings Postgres, Redis and S3.
 | `POST /v1/system/workers/{worker_id}/enable` | Resume a paused worker |
 | `POST /v1/system/workers/{worker_id}/drain` | Drain sessions that are currently open |
 
+**Worker activity**
+
+Use `GET /v1/system/workers?include=dispatch&window=24h` with an operator key.
+Omit `window` for the previous response. The rolling windows `1h`, `24h` and
+`7d` return 12 five-minute, 24 hourly and 28 six-hour buckets respectively.
+Each bucket starts at the reported UTC time and excludes its upper boundary.
+
+- `slot_limit` is shared across replicas. `busy_slots` includes unreleased
+  holds from closed sessions. `free_slots` estimates new assignments from
+  ready sessions' HELLO capacity minus active holds, capped by remaining
+  role capacity. Paused, revoked and inactive roles have zero available slots.
+- `queued` includes queued protocol jobs before their deadline for the
+  current capability and version. `deferred` is the subset waiting for
+  `not_before`. Jobs awaiting workflow step assignment are excluded.
+- Terminal jobs count once against their final capability and version.
+  Cancellations are excluded. `average_ms` uses successful jobs with valid
+  timestamps, from the first start through any retries. Results reflect
+  retained job records. No job IDs or client information are returned.
+- Session `runtime` reports connected time and optional process metrics.
+  Missing or stale counters are null. A CPU reading of 100% is one logical
+  processor. Each resource bucket averages minute observations, each of
+  which averages the live sessions reporting that measurement for the role.
+  Seven days of aggregate samples are retained independently of job retention.
+
 **Worker controls**
 
 For clients in `OPERATOR_CLIENT_IDS`, `GET /v1/formats` advertises

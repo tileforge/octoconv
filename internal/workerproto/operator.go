@@ -15,6 +15,7 @@ var ErrWorkerNotFound = errors.New("worker not found")
 
 // WorkerView is one worker in the operator list.
 type WorkerView struct {
+	Activity *WorkerActivity `json:"activity,omitempty"`
 	// Dispatch is local operator metadata. Preserve the existing HTTP response.
 	Dispatch          string        `json:"-"`
 	WorkerID          string        `json:"worker_id"`
@@ -25,10 +26,11 @@ type WorkerView struct {
 
 // SessionView is one open session in the operator list.
 type SessionView struct {
-	SessionID       string     `json:"session_id"`
-	State           string     `json:"state"`
-	LastHeartbeatAt *time.Time `json:"last_heartbeat_at"`
-	ActiveAttempts  int        `json:"active_attempts"`
+	Runtime         *SessionRuntime `json:"runtime,omitempty"`
+	SessionID       string          `json:"session_id"`
+	State           string          `json:"state"`
+	LastHeartbeatAt *time.Time      `json:"last_heartbeat_at"`
+	ActiveAttempts  int             `json:"active_attempts"`
 }
 
 type rowQuery interface {
@@ -56,7 +58,10 @@ SELECT i.worker_id,
            ELSE 'ready'
        END,
        s.last_heartbeat_at,
-       COALESCE(holds.active_attempts, 0)
+       COALESCE(holds.active_attempts, 0), i.max_slots, s.free_slots, s.opened_at,
+       COALESCE(s.expires_at > now(),false), COALESCE(s.last_heartbeat_at >= now() - interval '30 seconds',false),
+       s.worker_version, s.process_uptime_seconds,
+       s.cpu_percent, s.memory_bytes
 FROM worker_identities i
 LEFT JOIN worker_capabilities c ON c.worker_id = i.worker_id
 LEFT JOIN worker_sessions s ON s.worker_id = i.worker_id AND s.closed_at IS NULL
@@ -73,16 +78,17 @@ ORDER BY i.worker_id, s.opened_at, s.id`
 
 // ListWorkers returns identities that have an open session or an approved capability.
 func (r *Repo) ListWorkers(ctx context.Context) ([]WorkerView, error) {
-	return collectWorkers(ctx, r.pool, nil)
+	return collectWorkers(ctx, r.pool, nil, false)
 }
 
-func (r *Repo) touchHeartbeat(ctx context.Context, id uuid.UUID) (bool, error) {
+func (r *Repo) touchHeartbeat(ctx context.Context, id uuid.UUID, sample Resources) (bool, error) {
 	var draining bool
 	err := r.pool.QueryRow(ctx, `
 		UPDATE worker_sessions
-		SET last_heartbeat_at = clock_timestamp()
+		SET last_heartbeat_at = clock_timestamp(), worker_version=$2, process_uptime_seconds=$3,
+		    cpu_percent=$4, memory_bytes=$5
 		WHERE id = $1 AND closed_at IS NULL
-		RETURNING drain_at IS NOT NULL`, id).Scan(&draining)
+		RETURNING drain_at IS NOT NULL`, id, sample.Version, sample.UptimeSeconds, sample.CPUPercent, sample.MemoryBytes).Scan(&draining)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -131,7 +137,7 @@ func (r *Repo) DrainWorker(ctx context.Context, workerID uuid.UUID) (WorkerView,
 			  AND drain_at IS NULL`, workerID); err != nil {
 			return fmt.Errorf("drain sessions: %w", err)
 		}
-		views, err := collectWorkers(ctx, tx, &workerID)
+		views, err := collectWorkers(ctx, tx, &workerID, false)
 		if err != nil {
 			return err
 		}
@@ -162,7 +168,7 @@ func sessionDraining(ctx context.Context, q interface {
 	return draining, nil
 }
 
-func collectWorkers(ctx context.Context, q rowQuery, workerID *uuid.UUID) ([]WorkerView, error) {
+func collectWorkers(ctx context.Context, q rowQuery, workerID *uuid.UUID, activity bool) ([]WorkerView, error) {
 	rows, err := q.Query(ctx, workerAdminSQL, workerID)
 	if err != nil {
 		return nil, fmt.Errorf("list workers: %w", err)
@@ -173,16 +179,21 @@ func collectWorkers(ctx context.Context, q rowQuery, workerID *uuid.UUID) ([]Wor
 	grouped := map[uuid.UUID]*WorkerView{}
 	for rows.Next() {
 		var (
-			id       uuid.UUID
-			dispatch string
-			capID    *string
-			capVer   *int
-			session  *uuid.UUID
-			state    *string
-			beat     *time.Time
-			attempts int
+			id              uuid.UUID
+			dispatch        string
+			capID           *string
+			capVer          *int
+			session         *uuid.UUID
+			state           *string
+			beat            *time.Time
+			attempts, limit int
+			slots           *int
+			opened          *time.Time
+			valid, fresh    bool
+			sample          Resources
 		)
-		if err := rows.Scan(&id, &dispatch, &capID, &capVer, &session, &state, &beat, &attempts); err != nil {
+		if err := rows.Scan(&id, &dispatch, &capID, &capVer, &session, &state, &beat, &attempts,
+			&limit, &slots, &opened, &valid, &fresh, &sample.Version, &sample.UptimeSeconds, &sample.CPUPercent, &sample.MemoryBytes); err != nil {
 			return nil, fmt.Errorf("scan worker: %w", err)
 		}
 		view, ok := grouped[id]
@@ -194,6 +205,9 @@ func collectWorkers(ctx context.Context, q rowQuery, workerID *uuid.UUID) ([]Wor
 				CapabilityVersion: capVer,
 				Sessions:          []SessionView{},
 			}
+			if activity {
+				view.Activity = &WorkerActivity{SlotLimit: limit}
+			}
 			grouped[id] = view
 			order = append(order, id)
 		}
@@ -204,7 +218,21 @@ func collectWorkers(ctx context.Context, q rowQuery, workerID *uuid.UUID) ([]Wor
 			utc := beat.UTC()
 			beat = &utc
 		}
+		var runtime *SessionRuntime
+		if activity {
+			if !valid || !fresh || *state == "offline" {
+				sample = Resources{Version: sample.Version}
+			}
+			runtime = &SessionRuntime{OpenedAt: opened.UTC(), Resources: sample}
+			if !valid {
+				*state = "offline"
+			}
+			if dispatch == "enabled" && *state == "ready" && capID != nil {
+				view.Activity.FreeSlots += max(0, *slots-attempts)
+			}
+		}
 		view.Sessions = append(view.Sessions, SessionView{
+			Runtime:         runtime,
 			SessionID:       session.String(),
 			State:           *state,
 			LastHeartbeatAt: beat,

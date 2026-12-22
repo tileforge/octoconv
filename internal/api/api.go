@@ -293,6 +293,7 @@ func (s *Server) SetCapabilityCatalog(catalog CapabilityCatalog) {
 // WorkerAdmin supplies operator-only session monitoring and dispatch controls.
 type WorkerAdmin interface {
 	ListWorkers(ctx context.Context) ([]workerproto.WorkerView, error)
+	ListWorkerActivity(ctx context.Context, window string) ([]workerproto.WorkerView, error)
 	DrainWorker(ctx context.Context, workerID uuid.UUID) (workerproto.WorkerView, error)
 	SetWorkerPaused(ctx context.Context, workerID uuid.UUID, paused bool) error
 }

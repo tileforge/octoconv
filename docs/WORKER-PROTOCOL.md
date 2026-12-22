@@ -92,6 +92,26 @@ Identity revoke denylists the certificate serial and closes every session for th
 
 Credentials are not forwarded to another origin. `direct` file requests carry no `Authorization` and no attempt token. `gateway` uses the attempt token only against the gateway origin named in the assignment. Workers do not follow redirects, because a caller-supplied `Authorization` is not reliably stripped. Any 3xx is a worker-local outcome named `origin_rejected`; the body is not sent to the new URI. `origin_rejected` is not a core error-table row.
 
+### Optional resource heartbeat
+
+A v2 heartbeat may supply `extensions.resources`. For example,
+
+```json
+{"protocol_version":2,"extensions":{"resources":{"version":"git-abc123","uptime_seconds":90,"cpu_percent":135.5,"memory_bytes":67108864}}}
+```
+
+The fields are optional. Older servers ignore the extension. Core validates
+and displays these observations only for operators. They do not affect
+leases, slot limits or scheduling. Invalid samples are discarded without
+rejecting the heartbeat. A bare heartbeat clears the last sample.
+
+`version` is a build identifier of 1–64 ASCII letters, digits or `._+-`,
+starting with an alphanumeric character. Uptime is process age in seconds,
+independent of session renewal. CPU is percentage per logical processor
+over the sampling interval. Memory is the current cgroup v2 usage in bytes.
+Only enable `OCTOCONV_WORKER_METRICS=1` in a dedicated container with a
+private cgroup namespace. The marker `OCTOCONV_WORKER_VERSION` is optional.
+
 ### HELLO
 
 `POST /worker/v1/sessions` opens one session. The request fields are `protocol_version`, `worker_id` (UUID), `manifest_sha256` (64 lowercase hex digits), and `free_slots` (integer, minimum 0). The published request is [worker-protocol/examples/positive/hello-request.json](worker-protocol/examples/positive/hello-request.json).

@@ -130,6 +130,7 @@ func TestSystemWorkersRejectsNonOperator(t *testing.T) {
 	srv := newOperatorGateTestServer(map[uuid.UUID]struct{}{uuid.New(): {}})
 	for _, req := range []*http.Request{
 		httptest.NewRequest(http.MethodGet, "/v1/system/workers", nil),
+		httptest.NewRequest(http.MethodGet, "/v1/system/workers?include=dispatch&window=1h", nil),
 		httptest.NewRequest(http.MethodPost, "/v1/system/workers/"+uuid.NewString()+"/drain", nil),
 		httptest.NewRequest(http.MethodPost, "/v1/system/workers/"+uuid.NewString()+"/disable", nil),
 		httptest.NewRequest(http.MethodPost, "/v1/system/workers/"+uuid.NewString()+"/enable", nil),
