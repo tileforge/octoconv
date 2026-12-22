@@ -209,6 +209,13 @@ included. The optional profiles use these capabilities.
 |---|---|
 | `image` | Image conversion |
 | `imagepdf` | A single PNG image to a one-page PDF |
+| `image-render` | PNG preview of JPG, PNG, WebP, HEIC and TIFF images |
+| `av-render` | Frame from an MP4, MOV, AVI, MKV or WebM video |
+| `document-render` | Preview of DOCX, ODT, XLSX, ODS, PPTX and ODP |
+| `html-render` | HTML page preview |
+| `ocr-render` | PDF page preview without text recognition |
+| `pandoc-render` | Preview of Markdown, reStructuredText, Org and EPUB |
+| `tectonic-render` | LaTeX preview, including supporting files |
 | `document` | LibreOffice conversions between Office and OpenDocument formats and PDF export |
 | `cad` | Four independent workers for 3D conversion, 3D previews, drawing conversion and drawing previews |
 | `audio` | Local transcription with the worker's packaged model |
@@ -247,6 +254,27 @@ in history.
 Drain outstanding work before removing a profile. Run `docker compose down`
 with the original profile list, edit `.env` and start again. On startup, configuration stops dispatch to removed profiles, including new
 workflow admissions. It preserves the identity and approval for reactivation.
+
+### Enable PNG previews
+
+Each new `-render` profile starts a dedicated container with its own
+worker identity, manifest and slots. Conversion profiles keep their current
+behavior. The `cad` profile still includes both rendering roles. To add
+image and document previews to an installation with the UI and image
+conversion, set the following in `deploy/standalone/.env`.
+
+```dotenv
+COMPOSE_PROFILES=ui,image,image-render,document-render
+```
+
+Run `docker compose up -d --build` from that directory. Check
+`docker compose exec -T core octoconv worker status image-render` and
+`operations.render` in `GET /v1/formats`. Submit `operation=render` and
+`target=png` with a source file. Each new renderer produces a 1280 × 1280
+PNG. The optional profiles accept no conversion settings. Image size
+checks still apply. For TIFF, the width and height must be readable in
+the first 64 KiB of the file. See
+[PNG previews](../../docs/API.md#http-api) for job status and downloads.
 
 ## Manage workers
 

@@ -48,6 +48,12 @@ Unix socket. It has no CA key, invitation store or database credentials.
 `REMOTE_WORKERS` is a comma-separated allowlist of individual capabilities.
 Choose `archive`, `image`, `imagepdf`, `document`, `cad-render`, `cad-convert`, `caddraw-render`,
 `caddraw-convert`, `audio`, `av`, `html`, `ocr`, `pandoc`, `probe` or `tectonic`.
+For PNG previews, choose `image-render`, `document-render`, `html-render`,
+`av-render`, `ocr-render`, `pandoc-render` or `tectonic-render`. Each uses
+the same binary and environment prefix as its conversion worker with a
+separate identity and manifest. For example, enroll `image-render` and use
+`remote IMAGE /usr/local/bin/image-worker`. Follow the dedicated Document
+sandbox procedure below for both `document` and `document-render`.
 The alias `cad` selects only `cad-render`. A role enabled only here needs no local
 worker image. `COMPOSE_PROFILES` independently selects local worker families.
 The local archive worker remains enabled.
@@ -134,7 +140,7 @@ in [compose.yaml](compose.yaml). For example, use `remote ARCHIVE
 
 ### Remote Document worker
 
-Use `--type document` in step 2 and `--out "$HOME/document-identity"`
+Use `--type document` or `--type document-render` in step 2 and `--out "$HOME/document-identity"`
 in step 3. Joining verifies the identity and a zero-slot session. Run the
 sandbox check separately on the Linux host before serving jobs. Use a
 kernel with Landlock ABI 3 or newer.

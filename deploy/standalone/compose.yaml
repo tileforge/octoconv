@@ -45,7 +45,9 @@ services:
       - tls-storage:/provision/storage
       - tls-archive:/provision/archive
       - tls-image:/provision/image
+      - tls-image-render:/provision/image-render
       - tls-document:/provision/document
+      - tls-document-render:/provision/document-render
       - tls-imagepdf:/provision/imagepdf
       - tls-cad-convert:/provision/cad-convert
       - tls-cad-render:/provision/cad-render
@@ -53,11 +55,16 @@ services:
       - tls-caddraw-render:/provision/caddraw-render
       - tls-audio:/provision/audio
       - tls-av:/provision/av
+      - tls-av-render:/provision/av-render
       - tls-html:/provision/html
+      - tls-html-render:/provision/html-render
       - tls-ocr:/provision/ocr
+      - tls-ocr-render:/provision/ocr-render
       - tls-pandoc:/provision/pandoc
+      - tls-pandoc-render:/provision/pandoc-render
       - tls-probe:/provision/probe
       - tls-tectonic:/provision/tectonic
+      - tls-tectonic-render:/provision/tectonic-render
 
   renew:
     build: *core-build
@@ -78,7 +85,9 @@ services:
       - tls-storage:/provision/storage
       - tls-archive:/provision/archive
       - tls-image:/provision/image
+      - tls-image-render:/provision/image-render
       - tls-document:/provision/document
+      - tls-document-render:/provision/document-render
       - tls-imagepdf:/provision/imagepdf
       - tls-cad-convert:/provision/cad-convert
       - tls-cad-render:/provision/cad-render
@@ -86,11 +95,16 @@ services:
       - tls-caddraw-render:/provision/caddraw-render
       - tls-audio:/provision/audio
       - tls-av:/provision/av
+      - tls-av-render:/provision/av-render
       - tls-html:/provision/html
+      - tls-html-render:/provision/html-render
       - tls-ocr:/provision/ocr
+      - tls-ocr-render:/provision/ocr-render
       - tls-pandoc:/provision/pandoc
+      - tls-pandoc-render:/provision/pandoc-render
       - tls-probe:/provision/probe
       - tls-tectonic:/provision/tectonic
+      - tls-tectonic-render:/provision/tectonic-render
 
   postgres:
     image: postgres:18
@@ -221,7 +235,7 @@ services:
     volumes:
       - tls-archive:/identity:ro
 
-  document:
+  document: &document-worker
     <<: *worker
     environment:
       <<: *worker-metrics
@@ -236,6 +250,12 @@ services:
       - /var/tmp:rw,noexec,nosuid,nodev,mode=0700,uid=65534,gid=65534
     volumes:
       - tls-document:/identity:ro
+
+  document-render:
+    <<: *document-worker
+    profiles: [document-render]
+    volumes:
+      - tls-document-render:/identity:ro
 
   imagepdf:
     <<: *worker
@@ -252,7 +272,7 @@ services:
     volumes:
       - tls-imagepdf:/identity:ro
 
-  image:
+  image: &image-worker
     <<: *worker
     environment:
       <<: *worker-metrics
@@ -263,6 +283,12 @@ services:
     entrypoint: ["/bin/sh", "/launcher", "worker", "IMAGE", "/usr/local/bin/image-worker"]
     volumes:
       - tls-image:/identity:ro
+
+  image-render:
+    <<: *image-worker
+    profiles: [image-render]
+    volumes:
+      - tls-image-render:/identity:ro
 
   cad-convert:
     <<: *worker
@@ -326,7 +352,7 @@ services:
     volumes:
       - tls-audio:/identity:ro
 
-  av:
+  av: &av-worker
     <<: *worker
     environment:
       <<: *worker-metrics
@@ -338,7 +364,13 @@ services:
     volumes:
       - tls-av:/identity:ro
 
-  html:
+  av-render:
+    <<: *av-worker
+    profiles: [av-render]
+    volumes:
+      - tls-av-render:/identity:ro
+
+  html: &html-worker
     <<: *worker
     environment:
       <<: *worker-metrics
@@ -354,7 +386,7 @@ services:
         FROM debian:bookworm-slim
         RUN --mount=type=tmpfs,target=/var/cache/apt/archives \
             apt-get update && apt-get install -y --no-install-recommends \
-              chromium-headless-shell fonts-liberation ca-certificates \
+              chromium-headless-shell fonts-liberation poppler-utils ca-certificates \
             && rm -rf /var/lib/apt/lists/*
         COPY --from=build /html-worker /usr/local/bin/html-worker
         USER nobody
@@ -362,29 +394,47 @@ services:
     volumes:
       - tls-html:/identity:ro
 
-  ocr:
+  html-render:
+    <<: *html-worker
+    profiles: [html-render]
+    volumes:
+      - tls-html-render:/identity:ro
+
+  ocr: &ocr-worker
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-04e7c7b7eeb6"
+      OCTOCONV_WORKER_VERSION: "git-d98d3f134234"
     profiles: [ocr]
     build:
-      context: https://github.com/tileforge/octoconv-worker-ocr.git#04e7c7b7eeb6fe48396d1f47502f987ab3a7ab79
+      context: https://github.com/tileforge/octoconv-worker-ocr.git#d98d3f1342344d876817ad644c4399681b719dbd
     entrypoint: ["/bin/sh", "/launcher", "worker", "OCR", "/usr/local/bin/ocr-worker"]
     volumes:
       - tls-ocr:/identity:ro
 
-  pandoc:
+  ocr-render:
+    <<: *ocr-worker
+    profiles: [ocr-render]
+    volumes:
+      - tls-ocr-render:/identity:ro
+
+  pandoc: &pandoc-worker
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-c8b84b92dd4d"
+      OCTOCONV_WORKER_VERSION: "git-29c347352e3c"
     profiles: [pandoc]
     build:
-      context: https://github.com/tileforge/octoconv-worker-pandoc.git#c8b84b92dd4dd3e1d6b5de866aae5311449d65fa
+      context: https://github.com/tileforge/octoconv-worker-pandoc.git#29c347352e3cc7d7cb9d863c6ad5fce511359a73
     entrypoint: ["/bin/sh", "/launcher", "worker", "PANDOC", "/usr/local/bin/pandoc-worker"]
     volumes:
       - tls-pandoc:/identity:ro
+
+  pandoc-render:
+    <<: *pandoc-worker
+    profiles: [pandoc-render]
+    volumes:
+      - tls-pandoc-render:/identity:ro
 
   probe:
     <<: *worker
@@ -398,7 +448,7 @@ services:
     volumes:
       - tls-probe:/identity:ro
 
-  tectonic:
+  tectonic: &tectonic-worker
     <<: *worker
     environment:
       <<: *worker-metrics
@@ -475,6 +525,12 @@ services:
     volumes:
       - tls-tectonic:/identity:ro
 
+  tectonic-render:
+    <<: *tectonic-worker
+    profiles: [tectonic-render]
+    volumes:
+      - tls-tectonic-render:/identity:ro
+
 configs:
   launcher:
     file: ./launch.sh
@@ -505,7 +561,9 @@ volumes:
   tls-storage:
   tls-archive:
   tls-image:
+  tls-image-render:
   tls-document:
+  tls-document-render:
   tls-imagepdf:
   tls-cad-convert:
   tls-cad-render:
@@ -513,8 +571,13 @@ volumes:
   tls-caddraw-render:
   tls-audio:
   tls-av:
+  tls-av-render:
   tls-html:
+  tls-html-render:
   tls-ocr:
+  tls-ocr-render:
   tls-pandoc:
+  tls-pandoc-render:
   tls-probe:
   tls-tectonic:
+  tls-tectonic-render:

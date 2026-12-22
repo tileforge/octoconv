@@ -177,6 +177,8 @@ func TestProfileSelection(t *testing.T) {
 		count    int
 	}{
 		{"", 1}, {"archive", 1}, {"image,cad,image", 6},
+		{"image-render", 2}, {"image,image-render", 3},
+		{"image-render,av-render,document-render,html-render,ocr-render,pandoc-render,tectonic-render", 8},
 		{"ui", 1}, {"ui,image,cad,audio", 7}, {"ui,unknown", 0},
 		{"html,av,ocr,image,audio,probe,pandoc,tectonic,cad", 13},
 		{"untrusted", 0}, {"../cad", 0}, {"document", 2}, {"imagepdf", 2},

@@ -32,7 +32,7 @@ class CatalogTests(unittest.TestCase):
             self.assertTrue((images.ROOT / path).is_file(), name)
 
     def test_incomplete_or_unpinned_catalog(self):
-        for role in ["archive", "cad-render", "caddraw-convert"]:
+        for role in ["archive", "cad-render", "caddraw-convert", "html-render", "ocr", "image-render"]:
             services = deepcopy(self.services)
             del services[role]
             with self.assertRaises(ValueError):
@@ -48,6 +48,14 @@ class CatalogTests(unittest.TestCase):
         services["cad-render"]["build"]["context"] = services["cad-render"]["build"]["context"].split("#")[0] + "#" + "1" * 40
         with self.assertRaises(ValueError):
             images.recipes(services)
+
+    def test_preview_builds_match_their_family(self):
+        for family in images.RENDERERS:
+            services = deepcopy(self.services)
+            build = services[family + "-render"]["build"]
+            build["context"] = build["context"].split("#")[0] + "#" + "a" * 40
+            with self.assertRaises(ValueError):
+                images.recipes(services)
 
     def test_manifest_bytes_and_separate_cad_stacks(self):
         with tempfile.TemporaryDirectory() as work:
