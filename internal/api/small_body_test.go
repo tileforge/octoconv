@@ -427,6 +427,7 @@ func TestEveryBodyReadOutsideASlotIsASmallBody(t *testing.T) {
 		"(*Server).handleInspect":               "slot",
 		"parseIntakeForm":                       "slot helper",
 		"(*Server).newIntakeReader":             "slot helper",
+		"clientField":                           "small body",
 		"decodePresetRequest":                   "small body",
 		"(*Server).handleRepeat":                "small body",
 		"(*Server).handleArchive":               "small body",
@@ -561,7 +562,7 @@ func TestEveryBodyReadOutsideASlotIsASmallBody(t *testing.T) {
 			}
 		}
 	}
-	for _, readerName := range []string{"decodePresetRequest", "(*Server).handleArchive", "(*Server).handleRepeat", "(*Server).handleSystemWorkflowPublish"} {
+	for _, readerName := range []string{"clientField", "decodePresetRequest", "(*Server).handleArchive", "(*Server).handleRepeat", "(*Server).handleSystemWorkflowPublish"} {
 		decode := byFunc[readerName]
 		if len(decode) > 0 {
 			first := decode[0]

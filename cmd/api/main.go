@@ -317,6 +317,10 @@ func main() {
 	})
 
 	workerCatalog := workerproto.NewRepo(pool)
+	if err := clientRepo.ProtectOperators(ctx, operatorIDs); err != nil {
+		log.Fatalf("protect operator accounts: %v", err)
+	}
+	srv.SetClientAdmin(clientRepo, salt)
 	srv.SetCapabilityCatalog(workerCatalog)
 	srv.SetWorkerAdmin(workerCatalog)
 	wfStore := workflow.NewStore(pool)

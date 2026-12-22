@@ -21,6 +21,50 @@ really pings Postgres, Redis and S3.
 | `POST /v1/system/workers/{worker_id}/enable` | Resume a paused worker |
 | `POST /v1/system/workers/{worker_id}/drain` | Drain sessions that are currently open |
 
+## Clients and API keys
+
+An operator listed in `OPERATOR_CLIENT_IDS` sees `X-Octoconv-Clients: v1` on
+`GET /v1/formats`. Core checks operator access on every management request.
+An ordinary client receives `404`. Operator accounts are read-only here.
+Use a dedicated client created by the server CLI for operator credentials.
+Before starting a replica, Core reserves its configured operator accounts
+in PostgreSQL. This blocks edits even on replicas with older allowlists.
+Startup rejects promotion of a disabled client or one with an active
+API-issued primary or named key. Enable the account and rotate to CLI keys
+before promotion, or choose a separate CLI client.
+
+Keep the allowlist aligned on every replica. Only the local allowlist grants
+operator rights. Removing an ID from all replicas removes its privileges
+but leaves the account protected against web edits. Reserve that account
+for CLI use. The directory's `operator` flag indicates this protection.
+
+| Request under `/v1/system/clients` | Result |
+|---|---|
+| `GET` | Clients with status, IDs, key names and dates. No secrets or digests. |
+| `POST` with `{"name":"Workshop"}` | Creates a separate client and returns its primary key once. |
+| `POST /{client_id}/keys` with `{"name":"ERP"}` | Returns an additional key once. |
+| `DELETE /{client_id}/keys/{key_id}` | Revokes that specific key permanently. Use the ID from the directory. |
+| `PUT /{client_id}/access` with `{"enabled":false}` | Blocks all keys for new requests. Send `true` to restore unrevoked keys. |
+
+All keys of a client share one identity, job history, presets and quotas.
+Create separate clients for independent tenants. The application enforces
+ownership in a shared database and worker pool. Names are display labels.
+Use the client UUID for identification. Named keys must have distinct names
+while active within the same client. Keep `primary` and `secondary` for the CLI.
+
+For rotation, save the `api_key` from the `201` response in a secret store,
+switch the integration, verify access and revoke its old key. If the response
+is lost, coordinate with other operators to confirm which request succeeded
+and whether anyone uses the key. A matching name alone cannot identify
+the request. Only revoke a confirmed unused credential. If unsure, issue
+a replacement with a distinct name and verify the integration first.
+Disabling a client preserves its data and existing work. Already issued
+download links remain valid until expiry. Upgrade all API and HTTP MCP
+replicas before using suspension. Older binaries ignore the disabled flag.
+Migration 0039 assigns each replacement secondary key a fresh ID in the
+database, including replacements written by older CLI binaries. Use the
+upgraded CLI for routine management. A stale ID cannot revoke a replacement.
+
 **Worker activity**
 
 Use `GET /v1/system/workers?include=dispatch&window=24h` with an operator key.

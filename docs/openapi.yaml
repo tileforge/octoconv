@@ -94,6 +94,42 @@ components:
         type: string
 
   schemas:
+    SystemClient:
+      type: object
+      required: [id, name, created_at, disabled_at, operator, keys]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        created_at: {type: string, format: date-time}
+        disabled_at: {type: [string, "null"], format: date-time}
+        operator: {type: boolean, description: Operator accounts are read-only.}
+        keys:
+          type: array
+          items:
+            type: object
+            required: [id, name, created_at, revoked_at]
+            properties:
+              id: {type: string, description: Opaque identifier used for revocation.}
+              name: {type: string}
+              created_at: {type: [string, "null"], format: date-time, description: May be unknown for older secondary keys.}
+              revoked_at: {type: [string, "null"], format: date-time}
+
+    ClientName:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 80}
+
+    IssuedClientKey:
+      type: object
+      required: [client_id, key_id, key_name, api_key]
+      properties:
+        client_id: {type: string, format: uuid}
+        key_id: {type: string}
+        key_name: {type: string}
+        api_key: {type: string, format: password, description: Returned once. Store securely.}
+
     Error:
       type: object
       description: >-
@@ -2455,6 +2491,9 @@ paths:
         "200":
           description: Registry-derived capability map.
           headers:
+            X-Octoconv-Clients:
+              description: Available to operators when client management is configured.
+              schema: {type: string, enum: [v1]}
             X-Octoconv-Workers:
               description: Advertised only to authorized operators on servers with worker controls.
               schema:
@@ -3449,6 +3488,238 @@ paths:
               example:
                 error: invalid period filter
                 code: invalid_request
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/clients:
+    get:
+      tags: [System]
+      operationId: listSystemClients
+      summary: List clients and key metadata without credentials
+      description: Operator-only. Responses must not be cached.
+      responses:
+        "200":
+          description: Client directory.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [clients]
+                properties:
+                  clients:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/SystemClient"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Unknown client or key, unavailable administration, or caller lacks operator rights.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+    post:
+      tags: [System]
+      operationId: createSystemClient
+      summary: Create a client and return its primary key once
+      description: Operator-only. Responses must not be cached.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClientName"
+      responses:
+        "201":
+          description: Single disclosure of the new API key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IssuedClientKey"
+        "400":
+          description: Malformed or oversized request. The JSON body has 1250 ms to arrive in full once the server starts reading it. An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Unknown client or key, unavailable administration, or caller lacks operator rights.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Read-only account, disabled client or key name already in use.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Invalid or reserved name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/clients/{client_id}/keys:
+    post:
+      tags: [System]
+      operationId: issueSystemClientKey
+      summary: Issue an additional named key for an enabled client
+      description: Operator-only. Operator accounts are read-only. Active names must be unique per client. The names primary and secondary are reserved. Responses must not be cached.
+      parameters:
+        - name: client_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClientName"
+      responses:
+        "201":
+          description: Single disclosure of the new API key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IssuedClientKey"
+        "400":
+          description: Malformed or oversized request. The JSON body has 1250 ms to arrive in full once the server starts reading it. An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Unknown client or key, unavailable administration, or caller lacks operator rights.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Read-only account, disabled client or key name already in use.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Invalid or reserved name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/clients/{client_id}/access:
+    put:
+      tags: [System]
+      operationId: setSystemClientAccess
+      summary: Suspend or restore authentication without deleting jobs or reviving revoked keys
+      description: Operator-only. Operator accounts are read-only. Responses must not be cached.
+      parameters:
+        - name: client_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled]
+              properties:
+                enabled: {type: boolean}
+      responses:
+        "204":
+          description: Change applied.
+        "400":
+          description: Malformed or oversized request. The JSON body has 1250 ms to arrive in full once the server starts reading it. An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Unknown client or key, unavailable administration, or caller lacks operator rights.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Read-only account, disabled client or key name already in use.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/clients/{client_id}/keys/{key_id}:
+    delete:
+      tags: [System]
+      operationId: revokeSystemClientKey
+      summary: Permanently revoke a key by its opaque ID
+      description: Operator-only. Operator accounts are read-only. Responses must not be cached.
+      parameters:
+        - name: client_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: key_id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        "204":
+          description: Change applied.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Unknown client or key, unavailable administration, or caller lacks operator rights.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Read-only account, disabled client or key name already in use.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "431":
