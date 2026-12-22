@@ -2696,11 +2696,22 @@ func oneJobInput(ctx context.Context, tx pgx.Tx, jobID uuid.UUID) (string, strin
 }
 
 func (h *Handler) clientAtCap(ctx context.Context, tx pgx.Tx, clientID uuid.UUID, engine string, jobID uuid.UUID) (bool, error) {
+	// Serialize the final decision with quota changes, including switches
+	// from observe to enforce and the first configured cap. Keep the shared
+	// lock until the assignment commits. Under READ COMMITTED a separate
+	// statement sees the cap committed by any writer we just waited for.
+	var enforce bool
+	if err := tx.QueryRow(ctx, `SELECT enforcement_mode = 'enforce' FROM clients
+		WHERE id = $1 FOR SHARE`, clientID).Scan(&enforce); err != nil {
+		return false, fmt.Errorf("lock client quota mode: %w", err)
+	}
+	if !enforce {
+		return false, nil
+	}
 	var maxConcurrent *int
 	err := tx.QueryRow(ctx, `
-		SELECT cl.max_concurrent FROM client_limits cl
-		JOIN clients c ON c.id = cl.client_id
-		WHERE cl.client_id = $1 AND cl.engine = $2 AND c.enforcement_mode = 'enforce'`, clientID, engine).Scan(&maxConcurrent)
+		SELECT max_concurrent FROM client_limits
+		WHERE client_id = $1 AND engine = $2`, clientID, engine).Scan(&maxConcurrent)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && maxConcurrent == nil) {
 		return false, nil
 	}
