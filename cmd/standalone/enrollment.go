@@ -28,6 +28,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/tileforge/octoconv/internal/db"
+	"github.com/tileforge/octoconv/internal/enrollment"
 	"github.com/tileforge/octoconv/internal/workerproto"
 )
 
@@ -108,14 +109,7 @@ func deployment(local []worker, host, roles string) (remoteConfig, []worker, err
 
 func (cfg remoteConfig) origin() string { return "https://" + cfg.host + ":8443" }
 
-type invitation struct {
-	Core    string    `json:"core"`
-	Role    string    `json:"role"`
-	ID      uuid.UUID `json:"worker_id"`
-	Expires time.Time `json:"expires"`
-	CA      []byte    `json:"ca_der"`
-	Seed    []byte    `json:"secret"`
-}
+type invitation = enrollment.Invitation
 
 type grant struct {
 	Core     string    `json:"core"`
@@ -174,7 +168,7 @@ func (s issuer) mint(role string, ttl time.Duration, now time.Time) (invitation,
 	if err = write(ticketFile(s.grants, pub), data, 0600, -1); err != nil {
 		return invitation{}, err
 	}
-	return invitation{g.Core, g.Role, id, g.Expires, ca.cert.Raw, key.Seed()}, nil
+	return invitation{Core: g.Core, Role: g.Role, ID: id, Expires: g.Expires, CA: ca.cert.Raw, Seed: key.Seed()}, nil
 }
 
 var errDenied = errors.New("invalid, expired or used invitation")

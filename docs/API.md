@@ -221,6 +221,33 @@ Pause and resume are idempotent and return `204` without a response body.
 Unknown, inactive and revoked targets return `404`. Draining returns the
 worker and its open sessions with `200` and leaves dispatch unchanged.
 
+### Remote worker enrollment
+
+With [Standalone enrollment administration](../deploy/standalone/REMOTE.md#optional-operator-controls-in-the-web-workspace)
+enabled, operators receive `X-Octoconv-Enrollment: v1` on `GET /v1/formats`.
+All routes below require an operator key, reject other clients with `404`,
+and send `Cache-Control: private, no-store`.
+
+| Under `/v1/system/workers/{worker_id}` | Result |
+|---|---|
+| `GET /enrollment` | Allowed role, Core URL, CA fingerprint, pending invitations and unexpired remote certificates |
+| `POST /invitations` with `{"ttl_seconds":600}` | A single private `join-token.json` response, valid for 1 to 3600 seconds |
+| `DELETE /invitations/{ref}` | Cancel a pending invitation using its public list ID |
+| `DELETE /certificates/{serial}` | Revoke the supplied remote certificate and its renewal chain |
+
+Use the returned serial as a decimal string. Only the issuer can map it
+to an archived public certificate. The role must match the request path.
+A certificate may be retired by rotation. Use the current certificate to
+identify an active replica. Server-side role restrictions always apply.
+Invitation creation checks the current dispatch configuration and issuer
+allowlist. An operator pause preserves enrollment and renewal.
+
+Core records API invitation actions with their public references and logs
+certificate revocations by serial. Invitation files live outside PostgreSQL.
+A lost response can leave a pending invitation, and a failure after removal
+can leave a cancellation without a committed audit record. Refresh the
+inventory before retrying. Never log the JSON file or store it in a URL.
+
 **Automatic previews during conversion**
 
 `GET /v1/formats` advertises support with `X-Octoconv-Previews: v1`.

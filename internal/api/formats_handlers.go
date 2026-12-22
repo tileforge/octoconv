@@ -37,6 +37,9 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.workers != nil && s.isOperator(r) {
 		w.Header().Set("X-Octoconv-Workers", "dispatch")
+		if s.workerEnrollment != nil {
+			w.Header().Set("X-Octoconv-Enrollment", "v1")
+		}
 	}
 	classes := convert.Default.Classes()
 

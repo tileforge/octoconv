@@ -13,7 +13,9 @@ services:
     volumes:
       - tls-enroll:/provision/enroll
   renew:
-    environment: *enrollment
+    environment:
+      <<: *enrollment
+      WORKER_ENROLLMENT_ADMIN: "${WORKER_ENROLLMENT_ADMIN:-false}"
     volumes:
       - tls-enroll:/provision/enroll
       - invitations:/join/private
@@ -24,6 +26,7 @@ services:
   core:
     environment:
       <<: *files
+      WORKER_ENROLLMENT_ADMIN: "${WORKER_ENROLLMENT_ADMIN:-false}"
       WORKER_RENEW_SOCKET: /join/renew/issuer.sock
     volumes:
       - renewal-socket:/join/renew:ro

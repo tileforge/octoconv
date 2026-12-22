@@ -36,6 +36,8 @@ type Change struct {
 // Details is a closed list. Keep options, credentials, hashes, workflow
 // documents, client-supplied descriptions and input paths out of this type.
 type Details struct {
+	InvitationID      string     `json:"invitation_id,omitempty"`
+	TTLSeconds        int        `json:"ttl_seconds,omitempty"`
 	CertificateSerial string     `json:"certificate_serial,omitempty"`
 	Slot              string     `json:"slot,omitempty"`
 	KeyID             *uuid.UUID `json:"key_id,omitempty"`
