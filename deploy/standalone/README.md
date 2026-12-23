@@ -134,8 +134,8 @@ The default installation runs without the UI.
 ### Build the operator UI locally
 
 For monitoring charts, client administration, limits, usage reports,
-active jobs, the audit log, optional remote enrollment and conversion
-previews, use the [pinned UI source](ui-source.yaml).
+active jobs, the audit log, storage management, optional remote enrollment
+and conversion previews, use the [pinned UI source](ui-source.yaml).
 In a new dedicated Core checkout run
 
 ```sh
@@ -423,6 +423,11 @@ no earlier history. Upgrade the management commands along with Core.
 The default released UI v0.4.0 does not have the audit tab.
 
 ### File storage and cleanup
+
+Use the [pinned UI](#build-the-operator-ui-locally) and an operator key.
+Open **Хранилище** to inspect object usage and change automatic cleanup.
+You can disable expiration separately for inputs and results. The released
+UI v0.4.0 does not include this section.
 
 Core manages expiration in the dedicated object store. Standalone keeps
 the seven-day default for both inputs and results. All operator keys in
