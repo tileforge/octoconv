@@ -153,9 +153,14 @@ func protectInputs(ctx context.Context, tx pgx.Tx, uploads, results bool) error 
 	}
 	var busy bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(
-      SELECT 1 FROM jobs j JOIN job_inputs i ON i.job_id=j.id
+      SELECT 1 FROM jobs j
+      JOIN LATERAL (
+        SELECT object_key FROM job_inputs WHERE job_id=j.id
+        UNION ALL
+        SELECT object_key FROM workflow_step_results WHERE job_id=j.id
+      ) AS input ON true
       WHERE j.status IN ('queued','active')
-      AND (($1 AND i.object_key LIKE 'uploads/%') OR ($2 AND i.object_key LIKE 'results/%'))
+      AND (($1 AND input.object_key LIKE 'uploads/%') OR ($2 AND input.object_key LIKE 'results/%'))
     )`, uploads, results).Scan(&busy); err != nil {
 		return err
 	}

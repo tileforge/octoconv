@@ -133,7 +133,20 @@ func TestOperatorStorage(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A new job can still reference older uploads or workflow outputs.
-	if _, err := pool.Exec(ctx, `INSERT INTO job_inputs(job_id,ordinal,object_key) VALUES($1,0,'uploads/old'),($1,1,'results/step')`, job); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO job_inputs(job_id,ordinal,object_key) VALUES($1,0,'uploads/old')`, job); err != nil {
+		t.Fatal(err)
+	}
+	// recordContinuation leaves the upload in job_inputs and stores the
+	// accepted intermediate object separately for workflowResultInput.
+	attempt := uuid.New()
+	digest := strings.Repeat("b", 64)
+	if _, err := pool.Exec(ctx, `INSERT INTO workflow_step_results
+      (job_id, step_id, attempt_id, object_key, format, size_bytes, content_type, sha256)
+      VALUES ($1,$2,$3,$4,'png',64,'image/png',$5)`, job, uuid.New(), attempt, storage.AcceptedOutputKey(job, attempt, 0, digest), digest); err != nil {
+		t.Fatal(err)
+	}
+	put(body(initial, 7, 1, true, true), 409)
+	if _, err := pool.Exec(ctx, `UPDATE jobs SET status='active' WHERE id=$1`, job); err != nil {
 		t.Fatal(err)
 	}
 	put(body(initial, 7, 1, true, true), 409)
