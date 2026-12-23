@@ -42,12 +42,13 @@ func (a *Admin) Usage(ctx context.Context) (Usage, error) {
 }
 
 type Policy struct {
-	Revision uuid.UUID `json:"revision"`
-	Default  int       `json:"default_days"`
-	Custom   bool      `json:"custom"`
-	Uploads  int       `json:"uploads_days"`
-	Results  int       `json:"results_days"`
-	Applied  bool      `json:"applied"`
+	Revision    uuid.UUID `json:"revision"`
+	Default     int       `json:"default_days"`
+	Custom      bool      `json:"custom"`
+	Uploads     int       `json:"uploads_days"`
+	Results     int       `json:"results_days"`
+	Applied     bool      `json:"applied"`
+	guardInputs bool
 }
 
 var (
@@ -56,12 +57,12 @@ var (
 	ErrInUse    = errors.New("old inputs still in use")
 )
 
-const selectPolicy = `SELECT revision,default_days,custom,uploads_days,results_days,applied
+const selectPolicy = `SELECT revision,default_days,custom,uploads_days,results_days,applied,guard_inputs
   FROM storage_retention WHERE singleton`
 
 func scanPolicy(r pgx.Row) (Policy, error) {
 	var p Policy
-	err := r.Scan(&p.Revision, &p.Default, &p.Custom, &p.Uploads, &p.Results, &p.Applied)
+	err := r.Scan(&p.Revision, &p.Default, &p.Custom, &p.Uploads, &p.Results, &p.Applied, &p.guardInputs)
 	return p, err
 }
 
@@ -83,6 +84,11 @@ func (a *Admin) Initialize(ctx context.Context, ttl time.Duration) error {
 		return err
 	}
 	_, err = a.apply(ctx, uuid.Nil)
+	// Let the queue drain under the previous rules. An operator can retry
+	// the pending change once the old inputs are no longer needed.
+	if errors.Is(err, ErrInUse) {
+		return nil
+	}
 	return err
 }
 
@@ -99,10 +105,16 @@ func (a *Admin) apply(ctx context.Context, revision uuid.UUID) (Policy, error) {
 		if revision != uuid.Nil && revision != p.Revision {
 			return ErrConflict
 		}
+		// Jobs can age into the cutoff after an earlier unsuccessful write.
+		if p.guardInputs && p.Uploads > 0 {
+			if err := protectInputs(ctx, tx, p.Uploads); err != nil {
+				return err
+			}
+		}
 		if err = a.bucket.SetRetention(ctx, p.Uploads, p.Results); err != nil {
 			return fmt.Errorf("apply object expiration: %w", err)
 		}
-		_, err = tx.Exec(ctx, `UPDATE storage_retention SET applied=true WHERE singleton`)
+		_, err = tx.Exec(ctx, `UPDATE storage_retention SET applied=true,guard_inputs=false WHERE singleton`)
 		return err
 	})
 	p.Applied = err == nil
@@ -115,6 +127,18 @@ const maxDays = 106751
 
 func shorter(before, after int) bool {
 	return after > 0 && (before == 0 || after < before)
+}
+
+func protectInputs(ctx context.Context, tx pgx.Tx, uploads int) error {
+	var busy bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM jobs WHERE status IN ('queued','active')
+        AND created_at <= now()-$1::interval)`, time.Duration(uploads)*24*time.Hour).Scan(&busy); err != nil {
+		return err
+	}
+	if busy {
+		return ErrInUse
+	}
+	return nil
 }
 
 func (a *Admin) Update(ctx context.Context, revision uuid.UUID, uploads, results int, custom, confirmed bool) (Policy, error) {
@@ -136,14 +160,12 @@ func (a *Admin) Update(ctx context.Context, revision uuid.UUID, uploads, results
 		if (shorter(before.Uploads, uploads) || shorter(before.Results, results) || !before.Applied) && !confirmed {
 			return ErrInvalid
 		}
-		if shorter(before.Uploads, uploads) || (!before.Applied && uploads > 0) {
-			var busy bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM jobs WHERE status IN ('queued','active')
-        AND created_at <= now()-$1::interval)`, time.Duration(uploads)*24*time.Hour).Scan(&busy); err != nil {
+		// Revalidate on retry only if an earlier change could shorten
+		// uploads. A results-only edit must not block on old unrelated jobs.
+		guardInputs := shorter(before.Uploads, uploads) || (before.guardInputs && uploads > 0)
+		if guardInputs {
+			if err := protectInputs(ctx, tx, uploads); err != nil {
 				return err
-			}
-			if busy {
-				return ErrInUse
 			}
 		}
 		saved = before
@@ -152,7 +174,7 @@ func (a *Admin) Update(ctx context.Context, revision uuid.UUID, uploads, results
 		}
 		saved = Policy{Revision: uuid.New(), Default: before.Default, Uploads: uploads, Results: results, Custom: custom}
 		_, err = tx.Exec(ctx, `UPDATE storage_retention SET revision=$1,custom=$2,uploads_days=$3,
-      results_days=$4,applied=false WHERE singleton`, saved.Revision, custom, uploads, results)
+      results_days=$4,applied=false,guard_inputs=$5 WHERE singleton`, saved.Revision, custom, uploads, results, guardInputs)
 		if err != nil {
 			return err
 		}

@@ -124,18 +124,33 @@ func TestOperatorStorage(t *testing.T) {
 	if strings.Contains(a.call(t, a.token, "GET", path+"/usage", "", 503).Body.String(), "private") {
 		t.Fatal("leaked storage error")
 	}
-	put(body(restarted, 10, 10, false, true), 202)
+	put(body(restarted, 1, 0, true, true), 202)
 	pending := read()
-	if pending.Applied || pending.Custom {
+	if pending.Applied || !pending.Custom {
 		t.Fatal("false confirmation")
 	}
 	bucket.fail = false
-	put(body(pending, 10, 10, false, true), 200)
-	if !read().Applied || bucket.writes[3] != [2]int{10, 10} {
+	// A failed S3 write must not bypass the live-input guard on restart.
+	if _, err := pool.Exec(ctx, `UPDATE jobs SET status='active',created_at=now()-interval '36 hours' WHERE id=$1`, job); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.NewAdmin(pool, bucket).Initialize(ctx, 240*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if read().Applied || len(bucket.writes) != 3 {
+		t.Fatal("restart expired active input")
+	}
+	put(body(pending, 1, 0, true, true), 409)
+	if _, err := pool.Exec(ctx, `UPDATE jobs SET status='done' WHERE id=$1`, job); err != nil {
+		t.Fatal(err)
+	}
+	put(body(pending, 1, 0, true, true), 200)
+	put(body(read(), 10, 10, false, true), 200)
+	if !read().Applied || bucket.writes[3] != [2]int{1, 0} || bucket.writes[4] != [2]int{10, 10} {
 		t.Fatal("retry failed")
 	}
 	events := a.events(t, "category=storage").Events
-	if len(events) != 2 || events[1].Action != "storage.retention_changed" || len(events[1].Details.Changes) != 3 {
+	if len(events) != 3 || events[2].Action != "storage.retention_changed" || len(events[2].Details.Changes) != 3 {
 		t.Fatalf("bad audit %+v", events)
 	}
 	svc.operators = nil

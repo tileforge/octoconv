@@ -65,7 +65,9 @@ and usage accounting are independent.
 The policy and audit entry commit together before the bucket update.
 On `202`, the change is saved but application is unconfirmed. Read back
 the policy and resubmit its current values and revision with confirmation
-to retry, or restart Core. On a lost response refresh before retrying.
+to retry, or restart Core. If old jobs still need their inputs, Core starts
+with the change pending. Retry once the queue has drained. On a lost
+response refresh before retrying.
 
 ## Operator audit log
 
