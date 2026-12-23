@@ -7,6 +7,7 @@ CREATE TABLE storage_retention (
     custom boolean NOT NULL DEFAULT false,
     uploads_days integer NOT NULL CHECK (uploads_days BETWEEN 0 AND 106751),
     results_days integer NOT NULL CHECK (results_days BETWEEN 0 AND 106751),
+    -- Once an operator edits the rules, reconcile live S3 state on each restart.
     guard_inputs boolean NOT NULL DEFAULT false,
     applied boolean NOT NULL DEFAULT false,
     CHECK (custom OR (uploads_days = default_days AND results_days = default_days))

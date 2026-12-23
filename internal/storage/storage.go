@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/minio/minio-go/v7"
@@ -196,6 +197,42 @@ func retentionRules(uploads, results int) *lifecycle.Configuration {
 	cfg := lifecycle.NewConfiguration()
 	cfg.Rules = []lifecycle.Rule{rule("uploads", uploads), rule("results", results)}
 	return cfg
+}
+
+// CurrentRetention reads the two Core-owned rules. Missing expiration is
+// equivalent to unlimited retention when checking for a shorter lifetime.
+func (c *Client) CurrentRetention(ctx context.Context) (int, int, error) {
+	cfg, err := c.mc.GetBucketLifecycle(ctx, c.bucket)
+	if err != nil {
+		if minio.ToErrorResponse(err).Code == "NoSuchLifecycleConfiguration" {
+			return 0, 0, nil
+		}
+		return 0, 0, err
+	}
+	return readRules(cfg)
+}
+
+func readRules(cfg *lifecycle.Configuration) (int, int, error) {
+	days := map[string]int{}
+	for _, rule := range cfg.Rules {
+		prefix := rule.RuleFilter.Prefix
+		if prefix == "" {
+			prefix = rule.Prefix
+		}
+		_, duplicate := days[prefix]
+		if duplicate || (prefix != "uploads/" && prefix != "results/") || rule.ID != "octoconv-"+strings.TrimSuffix(prefix, "/")+"-ttl" {
+			return 0, 0, errors.New("unexpected bucket lifecycle rule")
+		}
+		n := int(rule.Expiration.Days)
+		switch {
+		case rule.Status == "Disabled":
+			n = 0
+		case rule.Status != "Enabled" || n < 1:
+			return 0, 0, errors.New("unexpected bucket expiration")
+		}
+		days[prefix] = n
+	}
+	return days["uploads/"], days["results/"], nil
 }
 
 // Core owns the lifecycle document in its dedicated bucket.

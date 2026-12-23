@@ -16,6 +16,7 @@ import (
 
 type Bucket interface {
 	SetRetention(context.Context, int, int) error
+	CurrentRetention(context.Context) (int, int, error)
 	Usage(context.Context) (Usage, error)
 }
 
@@ -52,6 +53,7 @@ type Policy struct {
 }
 
 var (
+	ErrPending  = errors.New("storage lifecycle unconfirmed")
 	ErrConflict = errors.New("storage settings changed")
 	ErrInvalid  = errors.New("invalid retention")
 	ErrInUse    = errors.New("old inputs still in use")
@@ -76,16 +78,16 @@ func (a *Admin) Initialize(ctx context.Context, ttl time.Duration) error {
 	days := defaultDays(ttl)
 	_, err := a.pool.Exec(ctx, `INSERT INTO storage_retention AS s (default_days,uploads_days,results_days)
   VALUES($1,$1,$1) ON CONFLICT(singleton) DO UPDATE SET
-    default_days=$1,revision=gen_random_uuid(),applied=false,
+    default_days=$1,revision=CASE WHEN s.default_days<>$1 THEN gen_random_uuid() ELSE s.revision END,applied=false,
     uploads_days=CASE WHEN s.custom THEN s.uploads_days ELSE $1 END,
     results_days=CASE WHEN s.custom THEN s.results_days ELSE $1 END
-  WHERE s.default_days<>$1`, days)
+  WHERE s.guard_inputs OR s.default_days<>$1`, days)
 	if err != nil {
 		return err
 	}
 	_, err = a.apply(ctx, uuid.Nil)
-	// Let the queue drain under the previous rules. An operator can retry
-	// the pending change once the old inputs are no longer needed.
+	// The live rules differ and queued work uses an affected prefix.
+	// Leave the saved policy pending so an operator can retry after drain.
 	if errors.Is(err, ErrInUse) {
 		return nil
 	}
@@ -105,16 +107,29 @@ func (a *Admin) apply(ctx context.Context, revision uuid.UUID) (Policy, error) {
 		if revision != uuid.Nil && revision != p.Revision {
 			return ErrConflict
 		}
-		// Jobs can age into the cutoff after an earlier unsuccessful write.
-		if p.guardInputs && p.Uploads > 0 {
-			if err := protectInputs(ctx, tx, p.Uploads); err != nil {
+		// The DB acknowledgement can be stale after an older Core ran,
+		// or absent if the process exited between the bucket PUT and commit.
+		// Compare against the bucket on every managed write and restart.
+		write := true
+		if p.guardInputs {
+			uploads, results, err := a.bucket.CurrentRetention(ctx)
+			if err != nil {
+				return fmt.Errorf("%w: check live expiration: %w", ErrPending, err)
+			}
+			write = uploads != p.Uploads || results != p.Results
+			if err := protectInputs(ctx, tx, shorter(uploads, p.Uploads), shorter(results, p.Results)); err != nil {
 				return err
 			}
 		}
-		if err = a.bucket.SetRetention(ctx, p.Uploads, p.Results); err != nil {
-			return fmt.Errorf("apply object expiration: %w", err)
+		if write {
+			if err = a.bucket.SetRetention(ctx, p.Uploads, p.Results); err != nil {
+				if p.guardInputs {
+					return fmt.Errorf("%w: write expiration: %w", ErrPending, err)
+				}
+				return fmt.Errorf("apply object expiration: %w", err)
+			}
 		}
-		_, err = tx.Exec(ctx, `UPDATE storage_retention SET applied=true,guard_inputs=false WHERE singleton`)
+		_, err = tx.Exec(ctx, `UPDATE storage_retention SET applied=true WHERE singleton`)
 		return err
 	})
 	p.Applied = err == nil
@@ -129,10 +144,19 @@ func shorter(before, after int) bool {
 	return after > 0 && (before == 0 || after < before)
 }
 
-func protectInputs(ctx context.Context, tx pgx.Tx, uploads int) error {
+// A job timestamp cannot bound object age: uploads precede admission,
+// and one workflow step can use a previous result. Refuse a shorter rule
+// while either affected prefix is referenced, without a HEAD per object.
+func protectInputs(ctx context.Context, tx pgx.Tx, uploads, results bool) error {
+	if !uploads && !results {
+		return nil
+	}
 	var busy bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM jobs WHERE status IN ('queued','active')
-        AND created_at <= now()-$1::interval)`, time.Duration(uploads)*24*time.Hour).Scan(&busy); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(
+      SELECT 1 FROM jobs j JOIN job_inputs i ON i.job_id=j.id
+      WHERE j.status IN ('queued','active')
+      AND (($1 AND i.object_key LIKE 'uploads/%') OR ($2 AND i.object_key LIKE 'results/%'))
+    )`, uploads, results).Scan(&busy); err != nil {
 		return err
 	}
 	if busy {
@@ -160,11 +184,8 @@ func (a *Admin) Update(ctx context.Context, revision uuid.UUID, uploads, results
 		if (shorter(before.Uploads, uploads) || shorter(before.Results, results) || !before.Applied) && !confirmed {
 			return ErrInvalid
 		}
-		// Revalidate on retry only if an earlier change could shorten
-		// uploads. A results-only edit must not block on old unrelated jobs.
-		guardInputs := shorter(before.Uploads, uploads) || (before.guardInputs && uploads > 0)
-		if guardInputs {
-			if err := protectInputs(ctx, tx, uploads); err != nil {
+		if before.Applied {
+			if err := protectInputs(ctx, tx, shorter(before.Uploads, uploads), shorter(before.Results, results)); err != nil {
 				return err
 			}
 		}
@@ -174,7 +195,7 @@ func (a *Admin) Update(ctx context.Context, revision uuid.UUID, uploads, results
 		}
 		saved = Policy{Revision: uuid.New(), Default: before.Default, Uploads: uploads, Results: results, Custom: custom}
 		_, err = tx.Exec(ctx, `UPDATE storage_retention SET revision=$1,custom=$2,uploads_days=$3,
-      results_days=$4,applied=false,guard_inputs=$5 WHERE singleton`, saved.Revision, custom, uploads, results, guardInputs)
+      results_days=$4,applied=false,guard_inputs=true WHERE singleton`, saved.Revision, custom, uploads, results)
 		if err != nil {
 			return err
 		}
@@ -186,7 +207,12 @@ func (a *Admin) Update(ctx context.Context, revision uuid.UUID, uploads, results
 	// Never apply a change before its audit transaction commits. Distinguish
 	// a committed setting awaiting S3 from a rejected or stale request.
 	applied, err := a.apply(ctx, saved.Revision)
-	if err != nil && !errors.Is(err, ErrConflict) {
+	if err != nil && saved.Revision == revision && errors.Is(err, ErrInUse) {
+		return Policy{}, err
+	}
+	if err != nil {
+		// Even a superseded revision was committed. Only pre-commit
+		// conflicts are 409. Return the accepted revision for a fresh read.
 		return saved, nil
 	}
 	return applied, err

@@ -11,7 +11,12 @@ import (
 
 func TestPrefixRetention(t *testing.T) {
 	for _, days := range [][2]int{{1, 31}, {90, 0}, {0, 7}, {0, 0}} {
-		rules := retentionRules(days[0], days[1]).Rules
+		cfg := retentionRules(days[0], days[1])
+		u, r, err := readRules(cfg)
+		if err != nil || u != days[0] || r != days[1] {
+			t.Fatalf("round trip returned %d %d %v", u, r, err)
+		}
+		rules := cfg.Rules
 		if len(rules) != 2 {
 			t.Fatal("rule count")
 		}
@@ -21,6 +26,19 @@ func TestPrefixRetention(t *testing.T) {
 				t.Fatalf("invalid rule %+v", r)
 			}
 		}
+	}
+}
+
+func TestStorageRejectsForeignRules(t *testing.T) {
+	cfg := retentionRules(1, 14)
+	cfg.Rules[0].ID = "other"
+	if _, _, err := readRules(cfg); err == nil {
+		t.Fatal("unexpected rule accepted")
+	}
+	cfg = retentionRules(1, 14)
+	cfg.Rules[1] = cfg.Rules[0]
+	if _, _, err := readRules(cfg); err == nil {
+		t.Fatal("duplicate rule accepted")
 	}
 }
 

@@ -3573,7 +3573,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/StoragePolicy"}
         "202":
-          description: Saved and audited. Reapply this revision or restart Core to retry bucket configuration.
+          description: Revision committed, application unconfirmed. Check the latest revision and storage access before retrying. A newer change can supersede this one.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/StoragePolicy"}
@@ -3586,7 +3586,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
         "409":
-          description: Stale revision or input still needed by a queued or active job.
+          description: Stale revision or a queued or active job uses the affected prefix. No new revision committed.
         "422":
           description: Invalid lifetime, default mismatch or missing confirmation.
         "401":

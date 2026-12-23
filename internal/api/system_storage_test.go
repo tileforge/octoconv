@@ -12,19 +12,29 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/tileforge/octoconv/internal/audit"
+	"github.com/tileforge/octoconv/internal/db"
 	"github.com/tileforge/octoconv/internal/storage"
 )
 
 type retentionBucket struct {
+	live   [2]int
 	writes [][2]int
 	fail   bool
+}
+
+func (b *retentionBucket) CurrentRetention(context.Context) (int, int, error) {
+	return b.live[0], b.live[1], nil
 }
 
 func (b *retentionBucket) SetRetention(_ context.Context, uploads, results int) error {
 	if b.fail {
 		return errors.New("private bucket details")
 	}
+	b.live = [2]int{uploads, results}
 	b.writes = append(b.writes, [2]int{uploads, results})
 	return nil
 }
@@ -36,9 +46,36 @@ func (b *retentionBucket) Usage(context.Context) (storage.Usage, error) {
 	return storage.Usage{Uploads: storage.Total{Objects: 2, Bytes: 42}}, nil
 }
 
+// The policy is installation-wide. Do not reuse (or reset) the caller's
+// singleton, queue or event history, even under go test -count=2.
+func storagePool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	parent := workerAdminPool(t)
+	schema := pgx.Identifier{"storage_" + uuid.NewString()}.Sanitize()
+	if _, err := parent.Exec(t.Context(), "CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := parent.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE"); err != nil {
+			t.Error(err)
+		}
+	})
+	cfg := parent.Config()
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if err := db.Migrate(t.Context(), pool); err != nil {
+		t.Fatal(err)
+	}
+	return pool
+}
+
 func TestOperatorStorage(t *testing.T) {
 	ctx := t.Context()
-	pool := workerAdminPool(t)
+	pool := storagePool(t)
 	svc := newWorkerAdminServer(pool)
 	svc.SetAuditLog(audit.NewStore(pool))
 	a := adminFixture{Handler: svc.Routes(), token: testClientKey}
@@ -92,9 +129,14 @@ func TestOperatorStorage(t *testing.T) {
 		put(invalid, 422)
 	}
 	var job uuid.UUID
-	if err := pool.QueryRow(ctx, `INSERT INTO jobs(operation,engine,status,created_at) VALUES('convert','image','queued',now()-interval '3 days') RETURNING id`).Scan(&job); err != nil {
+	if err := pool.QueryRow(ctx, `INSERT INTO jobs(operation,engine,status,created_at) VALUES('convert','image','queued',now()) RETURNING id`).Scan(&job); err != nil {
 		t.Fatal(err)
 	}
+	// A new job can still reference older uploads or workflow outputs.
+	if _, err := pool.Exec(ctx, `INSERT INTO job_inputs(job_id,ordinal,object_key) VALUES($1,0,'uploads/old'),($1,1,'results/step')`, job); err != nil {
+		t.Fatal(err)
+	}
+	put(body(initial, 7, 1, true, true), 409)
 	put(save, 409)
 	if _, err := pool.Exec(ctx, `UPDATE jobs SET status='done' WHERE id=$1`, job); err != nil {
 		t.Fatal(err)
@@ -111,6 +153,20 @@ func TestOperatorStorage(t *testing.T) {
 	put(body(updated, 2, 0, true, false), 200)
 	if len(bucket.writes) != 2 {
 		t.Fatal("unexpected rewrite")
+	}
+	// Rolling back the binary can reinstate the older default behind Core.
+	bucket.live = [2]int{7, 7}
+	if _, err := pool.Exec(ctx, `UPDATE jobs SET status='queued' WHERE id=$1`, job); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.NewAdmin(pool, bucket).Initialize(ctx, 240*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if read().Applied || len(bucket.writes) != 2 {
+		t.Fatal("reapplied after rollback with queued inputs")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE jobs SET status='done' WHERE id=$1`, job); err != nil {
+		t.Fatal(err)
 	}
 	if err := storage.NewAdmin(pool, bucket).Initialize(ctx, 240*time.Hour); err != nil {
 		t.Fatal(err)
@@ -141,6 +197,22 @@ func TestOperatorStorage(t *testing.T) {
 		t.Fatal("restart expired active input")
 	}
 	put(body(pending, 1, 0, true, true), 409)
+	// A lost acknowledgement after a successful write should reconcile
+	// against the live rules, even if jobs have since entered the queue.
+	bucket.live = [2]int{1, 0}
+	if err := admin.Initialize(ctx, 240*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if !read().Applied || len(bucket.writes) != 3 {
+		t.Fatal("live rule was not reconciled")
+	}
+	bucket.live = [2]int{2, 0}
+	if err := admin.Initialize(ctx, 240*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if read().Applied {
+		t.Fatal("missed drift after acknowledgement")
+	}
 	if _, err := pool.Exec(ctx, `UPDATE jobs SET status='done' WHERE id=$1`, job); err != nil {
 		t.Fatal(err)
 	}

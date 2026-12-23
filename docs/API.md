@@ -38,7 +38,8 @@ Do not share the bucket with other applications or add independent rules.
   `results/` and `attempts/` using ListBucket. Only aggregate counts,
   decimal byte strings and the sample time are returned. Each prefix is
   limited to 10,000 objects. When `partial` is true its totals are lower
-  bounds. Overlapping or failed scans return `503`. This is a live estimate
+  bounds. Failed scans and overlapping scans on the same Core replica
+  return `503`. This is a live estimate
   of object sizes, independent of versions, available disk and job history.
 - `PUT /v1/system/storage/retention` takes the current revision and both
   lifetimes. For example, to retain inputs for 7 days and results for 30,
@@ -53,21 +54,30 @@ to the server default set `custom` to false and supply `default_days` for
 both values. By default `STORAGE_TTL` is 168h, rounded down with a one-day
 minimum. Keep this variable consistent across all Core replicas.
 Custom settings survive restarts. Upgrade all replicas before editing.
+After the first operator change Core needs `s3:GetLifecycleConfiguration`
+as well as `s3:PutLifecycleConfiguration`. It compares the live rules
+with the saved policy before writing, including after a rollback.
 
 Reducing a lifetime or re-enabling cleanup requires `confirm_shorter: true`
 because older files may become eligible immediately. `409` means an obsolete
-revision or an input past the new cutoff in an active or queued job.
+revision or a queued or active job referencing an input under a prefix
+being shortened. This includes workflows using an earlier result as input.
+Drain those jobs before reducing the lifetime.
 Keep lifetimes longer than maximum queue and processing times. The store
 expires files asynchronously by object age, even for long-running jobs.
 There is no immediate delete action. Attempt cleanup, database job history
 and usage accounting are independent.
 
 The policy and audit entry commit together before the bucket update.
-On `202`, the change is saved but application is unconfirmed. Read back
-the policy and resubmit its current values and revision with confirmation
-to retry, or restart Core. If old jobs still need their inputs, Core starts
-with the change pending. Retry once the queue has drained. On a lost
-response refresh before retrying.
+A `202` identifies a committed revision whose application was not confirmed.
+The bucket may have accepted it before the acknowledgement was lost.
+Another operator may also have superseded it. Refresh after a `202` or lost
+response. Check the current revision, bucket access, lifecycle rules and
+outstanding jobs. Correct any storage issue before retrying through the API
+with the current values and confirmation. A retry does not duplicate the
+audit event. A restart checks the live rules again and leaves a shortening
+pending if the affected prefix is in use. An already active expiration rule
+can still delete files. Reconciliation cannot recover expired objects.
 
 ## Operator audit log
 

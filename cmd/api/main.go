@@ -94,7 +94,10 @@ func main() {
 	}
 	storageAdmin := storage.NewAdmin(pool, store)
 	if err := storageAdmin.Initialize(ctx, envDuration("STORAGE_TTL", 168*time.Hour)); err != nil {
-		log.Fatalf("storage lifecycle: %v", err)
+		if !errors.Is(err, storage.ErrPending) {
+			log.Fatalf("storage lifecycle: %v", err)
+		}
+		log.Print("storage lifecycle not confirmed, verify the bucket and retry from storage administration")
 	}
 
 	qc, err := queue.NewClient()

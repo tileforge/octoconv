@@ -73,7 +73,7 @@ func (s *Server) handleSaveRetention(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, storage.ErrConflict):
 		writeError(w, http.StatusConflict, errcode.InvalidRequest, "storage settings changed")
 	case errors.Is(err, storage.ErrInUse):
-		writeError(w, http.StatusConflict, errcode.InvalidRequest, "old inputs still in use")
+		writeError(w, http.StatusConflict, errcode.InvalidRequest, "inputs still in use")
 	case errors.Is(err, storage.ErrInvalid):
 		writeError(w, http.StatusUnprocessableEntity, errcode.InvalidRequest, "invalid days or missing confirmation")
 	case err != nil:
