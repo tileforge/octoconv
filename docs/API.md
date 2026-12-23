@@ -16,11 +16,68 @@ really pings Postgres, Redis and S3.
 | `GET /v1/formats` | Supported operations and format pairs, from the live registry |
 | `/v1/presets` | Named conversion presets: create, list, show, update, deactivate |
 | `/v1/system/presets`, `/v1/system/usage` | Operator-only; non-operators get `404`, never `403` |
+| `/v1/system/storage` | Operator file lifetimes, automatic cleanup and object counts |
 | `GET /v1/system/audit` | Operator log of committed administrative changes |
 | `GET /v1/system/workers?include=dispatch` | Operator list of workers, dispatch state and open sessions |
 | `POST /v1/system/workers/{worker_id}/disable` | Pause new assignments for every replica |
 | `POST /v1/system/workers/{worker_id}/enable` | Resume a paused worker |
 | `POST /v1/system/workers/{worker_id}/drain` | Drain sessions that are currently open |
+
+## Storage and file expiration
+
+`GET /v1/formats` advertises `X-Octoconv-Storage: v1` to operators. All
+operators can change file expiration across **all clients**. Ordinary
+clients receive `404`. Reserve operator keys for trusted administrators.
+Core owns the entire lifecycle configuration of a dedicated S3 bucket.
+Do not share the bucket with other applications or add independent rules.
+
+- `GET /v1/system/storage` returns the saved policy and a revision UUID.
+  `applied` means the store acknowledged this configuration. It does
+  not mean expiration has finished.
+- `GET /v1/system/storage/usage` lists current objects in `uploads/`,
+  `results/` and `attempts/` using ListBucket. Only aggregate counts,
+  decimal byte strings and the sample time are returned. Each prefix is
+  limited to 10,000 objects. When `partial` is true its totals are lower
+  bounds. Failed scans and overlapping scans on the same Core replica
+  return `503`. This is a live estimate
+  of object sizes, independent of versions, available disk and job history.
+- `PUT /v1/system/storage/retention` takes the current revision and both
+  lifetimes. For example, to retain inputs for 7 days and results for 30,
+  send this body with the revision from the first request.
+
+```json
+{"revision":"585ef8b4-6608-4acc-82ce-5b804436ef79","custom":true,"uploads_days":7,"results_days":30,"confirm_shorter":false}
+```
+
+Specify whole days (1 to 106751), or zero to disable that rule. To return
+to the server default set `custom` to false and supply `default_days` for
+both values. By default `STORAGE_TTL` is 168h, rounded down with a one-day
+minimum. Keep this variable consistent across all Core replicas.
+Custom settings survive restarts. Upgrade all replicas before editing.
+After the first operator change Core needs `s3:GetLifecycleConfiguration`
+as well as `s3:PutLifecycleConfiguration`. It compares the live rules
+with the saved policy before writing, including after a rollback.
+
+Reducing a lifetime or re-enabling cleanup requires `confirm_shorter: true`
+because older files may become eligible immediately. `409` means an obsolete
+revision or a queued or active job referencing an input under a prefix
+being shortened. This includes workflows using an earlier result as input.
+Drain those jobs before reducing the lifetime.
+Keep lifetimes longer than maximum queue and processing times. The store
+expires files asynchronously by object age, even for long-running jobs.
+There is no immediate delete action. Attempt cleanup, database job history
+and usage accounting are independent.
+
+The policy and audit entry commit together before the bucket update.
+A `202` identifies a committed revision whose application was not confirmed.
+The bucket may have accepted it before the acknowledgement was lost.
+Another operator may also have superseded it. Refresh after a `202` or lost
+response. Check the current revision, bucket access, lifecycle rules and
+outstanding jobs. Correct any storage issue before retrying through the API
+with the current values and confirmation. A retry does not duplicate the
+audit event. A restart checks the live rules again and leaves a shortening
+pending if the affected prefix is in use. An already active expiration rule
+can still delete files. Reconciliation cannot recover expired objects.
 
 ## Operator audit log
 
@@ -29,7 +86,7 @@ Operators see `X-Octoconv-Audit: v1` on `GET /v1/formats` and can read
 The API has no edit or delete operation for these records.
 
 Use `?category=limits&period=7d` to review recent quota changes. Filter
-by `client`, `key`, `limits`, `worker`, `preset`, `workflow` or `job`.
+by `client`, `key`, `limits`, `worker`, `storage`, `preset`, `workflow` or `job`.
 Optional `source` is `api` or `cli`. Periods are `today`, `7d` or `30d` in
 UTC, including today. Omit the period for all available history. Search
 actor and target names or UUIDs with `q` (up to 256 UTF-8 bytes), or use

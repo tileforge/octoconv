@@ -92,11 +92,12 @@ func main() {
 	if err != nil {
 		log.Fatalf("storage: %v", err)
 	}
-	// The API is the single owner of the bucket lifecycle rule (Pitfall 4);
-	// SetBucketLifecycle is an idempotent full-document PUT, so calling it
-	// on every startup is safe (D-12).
-	if err := store.EnsureLifecycle(ctx, envDuration("STORAGE_TTL", 168*time.Hour)); err != nil {
-		log.Fatalf("storage lifecycle: %v", err)
+	storageAdmin := storage.NewAdmin(pool, store)
+	if err := storageAdmin.Initialize(ctx, envDuration("STORAGE_TTL", 168*time.Hour)); err != nil {
+		if !errors.Is(err, storage.ErrPending) {
+			log.Fatalf("storage lifecycle: %v", err)
+		}
+		log.Print("storage lifecycle not confirmed, verify the bucket and retry from storage administration")
 	}
 
 	qc, err := queue.NewClient()
@@ -324,6 +325,7 @@ func main() {
 	}
 	srv.SetClientAdmin(clientRepo, salt)
 	srv.SetAuditLog(audit.NewStore(pool))
+	srv.SetStorageAdmin(storageAdmin)
 	srv.SetCapabilityCatalog(workerCatalog)
 	srv.SetWorkerAdmin(workerCatalog)
 	wfStore := workflow.NewStore(pool)

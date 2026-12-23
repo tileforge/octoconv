@@ -116,6 +116,12 @@ func (s *Server) Routes() chi.Router {
 			r.Put("/{name}", s.handleUpdateSystemPreset)
 			r.Delete("/{name}", s.handleDeactivateSystemPreset)
 		})
+		r.Route("/system/storage", func(r chi.Router) {
+			r.Use(s.requireOperator)
+			r.Get("/", s.handleStoragePolicy)
+			r.Get("/usage", s.handleStorageUsage)
+			r.Put("/retention", s.handleSaveRetention)
+		})
 		r.Route("/system/audit", func(r chi.Router) {
 			r.Use(s.requireOperator)
 			r.Get("/", s.handleAuditLog)

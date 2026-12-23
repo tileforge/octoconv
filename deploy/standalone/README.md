@@ -422,6 +422,16 @@ remain in PostgreSQL across restarts. Migration 0040 creates the log with
 no earlier history. Upgrade the management commands along with Core.
 The default released UI v0.4.0 does not have the audit tab.
 
+### File storage and cleanup
+
+Core manages expiration in the dedicated object store. Standalone keeps
+the seven-day default for both inputs and results. All operator keys in
+`OPERATOR_CLIENT_IDS` can [change file lifetimes](../../docs/API.md#storage-and-file-expiration)
+for the whole installation. The setting survives restarts. Shorter lifetimes
+also apply to existing objects. Back up any files you need to keep first.
+When rolling back to Core without storage administration, the old service
+will restore its original expiration rules on startup.
+
 ### Remote worker access
 
 The [optional enrollment controls](REMOTE.md#optional-operator-controls-in-the-web-workspace)

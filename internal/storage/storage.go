@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/minio/minio-go/v7"
@@ -177,43 +178,66 @@ func missingObject(err error) bool {
 	}
 }
 
-// lifecycleConfig builds the bucket lifecycle rules that expire objects under
-// the uploads/ and results/ prefixes (see keys.go) after ttl. MinIO's
-// Expiration.Days field only has whole-day granularity, so ttl is rounded
-// down to a day count and clamped up to a minimum of 1 day — a 0-day rule
-// can never be emitted (STOR-01, D-10/D-11).
-func lifecycleConfig(ttl time.Duration) *lifecycle.Configuration {
-	days := int(ttl.Hours() / 24)
-	if days < 1 {
-		days = 1
+// STORAGE_TTL historically rounds down and clamps to at least a day.
+// Only an explicit operator policy can turn a rule off.
+func defaultDays(ttl time.Duration) int { return max(1, int(ttl/(24*time.Hour))) }
+
+func retentionRules(uploads, results int) *lifecycle.Configuration {
+	rule := func(prefix string, days int) lifecycle.Rule {
+		status := "Enabled"
+		if days == 0 {
+			status = "Disabled"
+		}
+		return lifecycle.Rule{
+			ID: "octoconv-" + prefix + "-ttl", Status: status,
+			RuleFilter: lifecycle.Filter{Prefix: prefix + "/"},
+			Expiration: lifecycle.Expiration{Days: lifecycle.ExpirationDays(max(days, 1))},
+		}
 	}
 	cfg := lifecycle.NewConfiguration()
-	cfg.Rules = []lifecycle.Rule{
-		{
-			ID:         "octoconv-uploads-ttl",
-			Status:     "Enabled",
-			RuleFilter: lifecycle.Filter{Prefix: "uploads/"},
-			Expiration: lifecycle.Expiration{Days: lifecycle.ExpirationDays(days)},
-		},
-		{
-			ID:         "octoconv-results-ttl",
-			Status:     "Enabled",
-			RuleFilter: lifecycle.Filter{Prefix: "results/"},
-			Expiration: lifecycle.Expiration{Days: lifecycle.ExpirationDays(days)},
-		},
-	}
+	cfg.Rules = []lifecycle.Rule{rule("uploads", uploads), rule("results", results)}
 	return cfg
 }
 
-// EnsureLifecycle applies a bucket lifecycle rule that expires objects under
-// uploads/ and results/ after ttl. SetBucketLifecycle is a full-document PUT
-// on the server side, so this is idempotent and safe to call on every
-// process startup (D-12).
-func (c *Client) EnsureLifecycle(ctx context.Context, ttl time.Duration) error {
-	if err := c.mc.SetBucketLifecycle(ctx, c.bucket, lifecycleConfig(ttl)); err != nil {
-		return fmt.Errorf("set bucket lifecycle: %w", err)
+// CurrentRetention reads the two Core-owned rules. Missing expiration is
+// equivalent to unlimited retention when checking for a shorter lifetime.
+func (c *Client) CurrentRetention(ctx context.Context) (int, int, error) {
+	cfg, err := c.mc.GetBucketLifecycle(ctx, c.bucket)
+	if err != nil {
+		if minio.ToErrorResponse(err).Code == "NoSuchLifecycleConfiguration" {
+			return 0, 0, nil
+		}
+		return 0, 0, err
 	}
-	return nil
+	return readRules(cfg)
+}
+
+func readRules(cfg *lifecycle.Configuration) (int, int, error) {
+	days := map[string]int{}
+	for _, rule := range cfg.Rules {
+		prefix := rule.RuleFilter.Prefix
+		if prefix == "" {
+			prefix = rule.Prefix
+		}
+		_, duplicate := days[prefix]
+		if duplicate || (prefix != "uploads/" && prefix != "results/") || rule.ID != "octoconv-"+strings.TrimSuffix(prefix, "/")+"-ttl" {
+			return 0, 0, errors.New("unexpected bucket lifecycle rule")
+		}
+		n := int(rule.Expiration.Days)
+		switch {
+		case rule.Status == "Disabled":
+			n = 0
+		case rule.Status != "Enabled" || n < 1:
+			return 0, 0, errors.New("unexpected bucket expiration")
+		}
+		days[prefix] = n
+	}
+	return days["uploads/"], days["results/"], nil
+}
+
+// Core owns the lifecycle document in its dedicated bucket.
+func (c *Client) SetRetention(ctx context.Context, uploads, results int) error {
+	return c.mc.SetBucketLifecycle(ctx, c.bucket, retentionRules(uploads, results))
 }
 
 // Ping is a lightweight, read-only probe of the configured bucket for the
