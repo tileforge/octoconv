@@ -3578,7 +3578,13 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/StoragePolicy"}
         "400":
-          description: Invalid JSON or missing, duplicate or unexpected fields.
+          description: >-
+            Invalid JSON or missing, duplicate or unexpected fields.
+            The JSON body has 1250 ms to arrive in full once the server starts reading it.
+            An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
         "409":
           description: Stale revision or input still needed by a queued or active job.
         "422":
