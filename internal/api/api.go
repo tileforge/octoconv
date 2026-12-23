@@ -190,6 +190,7 @@ type Server struct {
 	// fail-closed, T-26-03).
 	operators     map[uuid.UUID]struct{}
 	auditLog      auditLog
+	storageAdmin  storageAdmin
 	clientAdmin   ClientAdmin
 	clientKeySalt []byte
 	// cancelPublisher is the nil-safe CancelPublisher seam (D-09/Plan 03):
