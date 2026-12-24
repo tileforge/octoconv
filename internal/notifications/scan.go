@@ -205,8 +205,17 @@ func (s *Store) Scan(parent context.Context, storage Storage) error {
 				return err
 			}
 		}
-		_, err = tx.Exec(ctx, `DELETE FROM notification_incidents WHERE id IN
-    (SELECT id FROM notification_incidents WHERE closed_at<now()-interval '30 days' ORDER BY closed_at LIMIT 200)`)
-		return err
+		return nil
 	})
+}
+
+// Expire runs independently of monitoring so a disabled operator workspace
+// or failed scan cannot prevent closed events and read markers aging out.
+func (s *Store) Expire(parent context.Context) error {
+	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
+	defer cancel()
+	_, err := s.pool.Exec(ctx, `DELETE FROM notification_incidents WHERE id IN
+       (SELECT id FROM notification_incidents WHERE closed_at<now()-interval '30 days'
+       ORDER BY closed_at LIMIT 200 FOR UPDATE SKIP LOCKED)`)
+	return err
 }

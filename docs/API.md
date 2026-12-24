@@ -53,7 +53,8 @@ resolve the incident. Refresh after `409`. Rule edits and ownership changes
 are recorded in the audit log. Use `/v1/system/audit?include=notifications`
 for the combined log, or `?category=notifications` for these events alone.
 The legacy feed excludes new actions, even on binary rollback.
-Closed incidents are retained for 30 days.
+Closed incidents are retained for 30 days. Batches of up to 200 expired
+incidents are removed independently of the operator allowlist and scans.
 
 | Rule | Initial behavior |
 |---|---|

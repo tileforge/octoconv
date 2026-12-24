@@ -56,12 +56,21 @@ func (p redisPinger) Ping(ctx context.Context) error {
 }
 
 // Do not put alert evaluation on the worker heartbeat or assignment path.
-func runNotifications(ctx context.Context, s *notifications.Store, bucket notifications.Storage) {
+func runNotifications(ctx context.Context, s *notifications.Store, bucket notifications.Storage, enabled bool) {
 	timer := time.NewTicker(15 * time.Second)
 	defer timer.Stop()
+	var nextCleanup time.Time
 	for {
-		if err := s.Scan(ctx, bucket); err != nil && ctx.Err() == nil {
-			log.Printf("notification scan failed: %v", err)
+		if !time.Now().Before(nextCleanup) {
+			if err := s.Expire(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("notification cleanup failed: %v", err)
+			}
+			nextCleanup = time.Now().Add(time.Minute)
+		}
+		if enabled {
+			if err := s.Scan(ctx, bucket); err != nil && ctx.Err() == nil {
+				log.Printf("notification scan failed: %v", err)
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -345,11 +354,11 @@ func main() {
 	srv.SetAuditLog(audit.NewStore(pool))
 	srv.SetStorageAdmin(storageAdmin)
 	srv.SetServerSettings(settings.NewStore(pool))
+	inbox := notifications.New(pool, operatorIDs)
 	if len(operatorIDs) > 0 {
-		inbox := notifications.New(pool, operatorIDs)
 		srv.SetNotifications(inbox)
-		go runNotifications(ctx, inbox, store)
 	}
+	go runNotifications(ctx, inbox, store, len(operatorIDs) > 0)
 	srv.SetCapabilityCatalog(workerCatalog)
 	srv.SetWorkerAdmin(workerCatalog)
 	wfStore := workflow.NewStore(pool)

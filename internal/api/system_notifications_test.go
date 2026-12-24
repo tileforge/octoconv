@@ -163,6 +163,14 @@ func TestNotificationLifecycle(t *testing.T) {
 	if events := a.events(t, "category=notifications").Events; len(events) != 5 || events[0].Action != "notifications.rules" {
 		t.Fatalf("bad audit %+v", events)
 	}
+	exec(`UPDATE notification_incidents SET closed_at=now()-interval '31 days' WHERE id=$1`, first.ID)
+	if err := notifications.New(pool, nil).Expire(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var left int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM notification_reads WHERE incident_id=$1`, first.ID).Scan(&left); err != nil || left != 0 || page("").All != 1 {
+		t.Fatal("cleanup without operator grants must remove only expired events and their markers")
+	}
 	server.operators = nil
 	if a.call(t, a.token, "GET", "/v1/formats", "", 200).Header().Get(flag) != "" {
 		t.Fatal("nonoperator discovery")
