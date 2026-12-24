@@ -135,8 +135,9 @@ The default installation runs without the UI.
 ### Build the operator UI locally
 
 For monitoring charts, client administration, limits, usage reports,
-active jobs, queue controls, the audit log, storage management, optional
-remote enrollment and conversion previews, use the [pinned UI source](ui-source.yaml).
+active jobs, queue controls, the audit log, storage and server settings,
+optional remote enrollment and conversion previews, use the
+[pinned UI source](ui-source.yaml).
 In a new dedicated Core checkout run
 
 ```sh
@@ -424,6 +425,12 @@ no earlier history. Upgrade the management commands along with Core.
 The default released UI v0.4.0 does not have the audit tab.
 
 ### Server settings
+
+Open **Сервер** in the [pinned UI](#build-the-operator-ui-locally) to change
+admission, upload size, result link lifetime and the default history page
+size. Review the changes and confirm before they take effect. Clear a
+numeric field to inherit its host value. **История изменений** opens the
+settings audit log. The released UI v0.4.0 does not include this section.
 
 All clients in `OPERATOR_CLIENT_IDS` can [manage server settings](../../docs/API.md#server-settings).
 The initial policy accepts jobs and inherits the host limits. A pause blocks
