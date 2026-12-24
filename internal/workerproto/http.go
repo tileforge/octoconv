@@ -37,6 +37,7 @@ const (
 
 // Handler serves worker session routes.
 type Handler struct {
+	diagnostics                 func(http.Handler) http.Handler
 	renewalTransport            http.RoundTripper
 	rotationDir                 string
 	repo                        *Repo
@@ -130,12 +131,18 @@ func (h *Handler) SetEngineBudgets(budgets map[string]time.Duration) {
 	h.engineBudgets = copied
 }
 
+// SetDiagnostics attaches Core's optional request diagnostics before Routes is built.
+func (h *Handler) SetDiagnostics(m func(http.Handler) http.Handler) { h.diagnostics = m }
+
 // Routes returns the worker router. It is not mounted on the client API.
 func (h *Handler) Routes() http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
+	if h.diagnostics != nil {
+		r.Use(h.diagnostics)
+	}
 	if h.renewalTransport != nil {
 		r.Post(RenewalPath, h.handleRenewal)
 	}

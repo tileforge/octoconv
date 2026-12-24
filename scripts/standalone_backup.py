@@ -51,6 +51,12 @@ def project_name(value):
     return value
 
 
+def backup_files(files):
+    # Diagnostics are a host decision. Restore with external delivery off
+    # even if the target host has a different SENTRY_DSN in its environment.
+    return [name for name in files if name != "sentry.yaml"]
+
+
 def settings_text(meta, project):
     """Emit only supported Compose settings. Never source archived shell code."""
     files, settings = meta["files"], meta["settings"]
@@ -103,7 +109,7 @@ def source(model, previous):
             paths = [Path(name).resolve() for name in labels[LABEL + "project.config_files"].split(",")]
             if any(p.parent != DEPLOY for p in paths):
                 raise Error("Unsupported Compose overlay location.")
-            files = [p.name for p in paths]
+            files = backup_files([p.name for p in paths])
         for mount in item["Mounts"]:
             key = mount.get("Name")
             if (mount["Type"] == "volume" and service != "redis" and key not in volumes.values()

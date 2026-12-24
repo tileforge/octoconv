@@ -251,6 +251,32 @@ cleanup as the [API check](#client-access).
 To disable the UI, run `docker compose stop ui` before removing `ui`
 from the profile list. The API and workers can keep running.
 
+## Optional Sentry diagnostics
+
+The built-in notification center works without Sentry. To opt in, append
+`:sentry.yaml` to the existing `COMPOSE_FILE` in `deploy/standalone/.env`.
+For a base installation without other overlays the settings are as follows.
+
+```dotenv
+COMPOSE_FILE=compose.yaml:sentry.yaml
+SENTRY_DSN=https://publickey@sentry.example.org/42
+SENTRY_ENVIRONMENT=production
+SENTRY_UI_ENABLED=false
+SENTRY_TRACES_SAMPLE_RATE=0
+```
+
+Use your own public project DSN. Keep the file private and out of version
+control. Anyone with access to the resolved Compose model can see the DSN.
+For a local UI build keep `compose.yaml:ui-source.yaml:sentry.yaml`.
+Set `SENTRY_UI_ENABLED=true` to also accept sanitized workspace errors.
+Set `SENTRY_TRACES_SAMPLE_RATE=0.1` to time about one in ten successful
+requests. See [reported data and limits](../../docs/API.md#optional-sentry-diagnostics).
+
+After installing the updated Core, run `docker compose up -d --no-deps core`
+from `deploy/standalone` and reload the workspace. To stop reporting, remove
+`:sentry.yaml` and the Sentry variables and repeat that command. Backups omit
+the overlay and its settings. Enable them explicitly again after a restore.
+
 ## Choose more workers
 
 Set `COMPOSE_PROFILES` in `deploy/standalone/.env` to persist the selection.

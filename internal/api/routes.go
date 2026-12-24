@@ -40,6 +40,9 @@ func (s *Server) Routes() chi.Router {
 	r.Use(middleware.ClientIPFromRemoteAddr)
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
+	if s.diagnostics != nil {
+		r.Use(s.diagnostics.Middleware)
+	}
 
 	r.Get("/healthz", s.handleHealth)
 	r.Route("/v1", func(r chi.Router) {
@@ -89,6 +92,10 @@ func (s *Server) Routes() chi.Router {
 		r.Get("/jobs/{id}/events", s.handleJobEvents)
 		r.Post("/jobs/{id}/cancel", s.handleCancelJob)
 		r.Get("/formats", s.handleListFormats)
+		r.Group(func(r chi.Router) {
+			r.Use(ratelimit.PerClient(10))
+			r.Post("/diagnostics/ui", s.handleUIDiagnostics)
+		})
 		r.Route("/presets", func(r chi.Router) {
 			r.Post("/", s.handleCreatePreset)
 			r.Get("/", s.handleListPresets)

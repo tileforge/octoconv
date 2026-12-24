@@ -2845,6 +2845,50 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /v1/diagnostics/ui:
+    post:
+      operationId: reportUIError
+      summary: Report an unhandled workspace error when the host enables UI diagnostics
+      description: Authenticated. Limited to 10 attempts per client per minute in addition to API limits. Accepts no custom text, URLs or attachments.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [kind, name, view, bundle, line, column]
+              properties:
+                kind: {type: string, enum: [error, unhandledrejection]}
+                name: {type: string, enum: [Error, TypeError, RangeError, ReferenceError, SyntaxError, URIError, EvalError, AggregateError]}
+                view: {type: string, enum: [jobs, formats, workers, monitoring, clients, queue, storage, server, notifications, audit]}
+                bundle: {type: string, enum: [index, NotificationCenter, QueuePanel, ServerPanel, StoragePanel, AuditPanel, ClientsPanel, MonitoringPanel, UsageChart, shared]}
+                line: {type: integer, minimum: 1, maximum: 10000000}
+                column: {type: integer, minimum: 0, maximum: 10000000}
+      responses:
+        "204":
+          description: Accepted for best-effort delivery. No delivery receipt.
+        "400":
+          description: Invalid JSON body or fields. The JSON body has 1250 ms to arrive in full once the server starts reading it. An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          description: Invalid diagnostic label or code position.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /v1/formats:
     get:
       tags: [Formats]
@@ -2856,6 +2900,9 @@ paths:
           headers:
             X-Octoconv-Queue:
               description: Available to operators with queue administration.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Diagnostics:
+              description: Host accepts sanitized UI diagnostics from authenticated clients.
               schema: {type: string, enum: [v1]}
             X-Octoconv-Notifications:
               description: Visible to operators with the built-in notification center.
