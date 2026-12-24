@@ -135,7 +135,7 @@ func readQueue(ctx context.Context, tx pgx.Tx, byID map[string]*WorkerActivity) 
 		    WHERE released_at IS NULL GROUP BY owner_key
 		), queue AS (
 		    SELECT capability_id, capability_version, count(*) AS queued,
-		           count(*) FILTER (WHERE not_before > now()) AS deferred
+		           count(*) FILTER (WHERE queue_paused OR not_before > now()) AS deferred
 		    FROM jobs WHERE dispatch_owner='protocol' AND status='queued'
 		      AND protocol_deadline > now()
 		      AND (workflow_snapshot_id IS NULL OR step_id IS NOT NULL)

@@ -268,6 +268,10 @@ to match the approved file and the configured manifest digest. This checks build
 
 When the approved digest changes, existing CAD render sessions drain at the next pull.
 Active attempts can still complete. A queued job stays pinned to its capability version.
+Core applies [operator queue controls](API.md#operator-queue) when selecting
+an eligible assignment. Higher priority sorts first, with FIFO and the job
+UUID breaking ties. A paused job is skipped until resumed or expired.
+Worker messages and client job statuses are unchanged.
 The scheduler also checks stored parameters against the approved schema before claiming
 a model render. Incompatible jobs wait without starting another attempt. Restore a compatible
 image and manifest before their deadlines. The same procedure applies to changes of the

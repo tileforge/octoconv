@@ -116,6 +116,14 @@ func (s *Server) Routes() chi.Router {
 			r.Put("/{name}", s.handleUpdateSystemPreset)
 			r.Delete("/{name}", s.handleDeactivateSystemPreset)
 		})
+		r.Route("/system/queue", func(r chi.Router) {
+			r.Use(s.requireOperator)
+			r.Get("/", s.handleQueue)
+			r.Put("/{job_id}/priority", s.handleQueuePriority)
+			r.Post("/{job_id}/pause", s.handleQueuePause)
+			r.Post("/{job_id}/resume", s.handleQueueResume)
+			r.Post("/{job_id}/cancel", s.handleQueueCancel)
+		})
 		r.Route("/system/storage", func(r chi.Router) {
 			r.Use(s.requireOperator)
 			r.Get("/", s.handleStoragePolicy)

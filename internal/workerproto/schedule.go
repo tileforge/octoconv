@@ -1999,12 +1999,15 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 		FROM jobs
 		WHERE dispatch_owner = 'protocol'
 		  AND status = 'queued'
+		  AND NOT queue_paused
 		  AND (workflow_snapshot_id IS NULL OR step_id IS NOT NULL)
 		  AND capability_id = $1
 		  AND capability_version = $2
 		  AND (not_before IS NULL OR not_before <= now())
-		  AND protocol_deadline > now()
-		  AND NOT (id = ANY($5))
+		  -- A job too close to expiry cannot receive a valid lease. Do
+          -- not let it block lower priority work until the next sweep.
+          AND protocol_deadline > now() + interval '5 seconds'
+          AND NOT (id = ANY($5))
 		  AND (
 		      step_id IS NULL OR (
 		          SELECT count(*) FROM worker_slot_holds h
@@ -2029,7 +2032,7 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 		            ) >= cl.max_concurrent
 		      )
 		  )
-		ORDER BY created_at, id
+		ORDER BY priority DESC, created_at, id
 		FOR UPDATE SKIP LOCKED
 		LIMIT 1`, capabilityID, capabilityVersion, budgets, fallbackSeconds, skipped, filterCap, engine).Scan(
 		&jobID, &storedStep, &clientID, &targetFormat, &snapshotID, &attemptDeadline, &leaseExpires, &leaseOK, &linkExpires, &linkOK)
@@ -2850,6 +2853,7 @@ const imageBacklogSQL = `
 SELECT
     count(*) FILTER (
         WHERE status = 'queued'
+          AND NOT queue_paused
           AND protocol_deadline > now()
           AND (not_before IS NULL OR not_before <= now())
     ),
@@ -2859,6 +2863,7 @@ SELECT
     ),
     count(*) FILTER (
         WHERE status = 'queued'
+          AND NOT queue_paused
           AND protocol_deadline > now()
           AND not_before > now()
     )

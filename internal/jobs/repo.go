@@ -20,6 +20,8 @@ import (
 // ErrNotFound is returned when a job does not exist.
 var ErrNotFound = errors.New("job not found")
 
+var errIllegalTransition = errors.New("illegal transition")
+
 // ErrProtocolBudget is returned when a protocol retry would be the sixth
 // counted failure or the protocol deadline has passed. The caller's
 // transaction is rolled back.
@@ -754,7 +756,20 @@ func (r *Repo) markFailed(ctx context.Context, id uuid.UUID, code, message strin
 // 0, via the same fallback CASE expression recordUsage already implements
 // for the reconciler's exhaustion path (no SQL changes needed).
 func (r *Repo) Cancel(ctx context.Context, id uuid.UUID) error {
-	return r.transition(ctx, id, StatusCanceled, []string{StatusQueued, StatusActive}, nil, outcome{}, func(ctx context.Context, tx pgx.Tx) error {
+	return r.cancel(ctx, id, nil)
+}
+
+func (r *Repo) cancel(ctx context.Context, id uuid.UUID, queued *QueueEdit) error {
+	allowed := []string{StatusQueued, StatusActive}
+	if queued != nil {
+		allowed = []string{StatusQueued}
+	}
+	return r.transition(ctx, id, StatusCanceled, allowed, nil, outcome{}, func(ctx context.Context, tx pgx.Tx) error {
+		if queued != nil {
+			if _, _, err := queued.lock(ctx, tx); err != nil {
+				return err
+			}
+		}
 		var owner string
 		if err := tx.QueryRow(ctx, `SELECT dispatch_owner FROM jobs WHERE id = $1`, id).Scan(&owner); err != nil {
 			return err
@@ -1465,7 +1480,7 @@ func (r *Repo) transition(
 		}
 
 		if !contains(allowedFrom, from) {
-			return fmt.Errorf("illegal transition %s -> %s for job %s", from, to, id)
+			return fmt.Errorf("%w %s -> %s for job %s", errIllegalTransition, from, to, id)
 		}
 
 		if err := apply(ctx, tx); err != nil {

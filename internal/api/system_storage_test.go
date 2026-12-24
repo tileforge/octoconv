@@ -48,10 +48,10 @@ func (b *retentionBucket) Usage(context.Context) (storage.Usage, error) {
 
 // The policy is installation-wide. Do not reuse (or reset) the caller's
 // singleton, queue or event history, even under go test -count=2.
-func storagePool(t *testing.T) *pgxpool.Pool {
+func isolatedAdminPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	parent := workerAdminPool(t)
-	schema := pgx.Identifier{"storage_" + uuid.NewString()}.Sanitize()
+	schema := pgx.Identifier{"operator_" + uuid.NewString()}.Sanitize()
 	if _, err := parent.Exec(t.Context(), "CREATE SCHEMA "+schema); err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func storagePool(t *testing.T) *pgxpool.Pool {
 
 func TestOperatorStorage(t *testing.T) {
 	ctx := t.Context()
-	pool := storagePool(t)
+	pool := isolatedAdminPool(t)
 	svc := newWorkerAdminServer(pool)
 	svc.SetAuditLog(audit.NewStore(pool))
 	a := adminFixture{Handler: svc.Routes(), token: testClientKey}
