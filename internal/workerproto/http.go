@@ -285,6 +285,7 @@ func (h *Handler) handleHello(w http.ResponseWriter, r *http.Request) {
 	sessionID := uuid.New()
 	if err := h.repo.openSession(r.Context(), newSession{
 		ManifestSHA: approved.digest,
+		CertExpires: &leaf.NotAfter,
 		ID:          sessionID,
 		WorkerID:    certID,
 		TokenHash:   tokenHash,

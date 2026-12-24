@@ -116,6 +116,14 @@ func (s *Server) Routes() chi.Router {
 			r.Put("/{name}", s.handleUpdateSystemPreset)
 			r.Delete("/{name}", s.handleDeactivateSystemPreset)
 		})
+		r.Route("/system/notifications", func(r chi.Router) {
+			r.Use(s.requireOperator)
+			r.Get("/", s.handleNotifications)
+			r.Get("/rules", s.handleNotificationRules)
+			r.Put("/rules", s.handleSaveNotificationRules)
+			r.Post("/read-all", s.handleReadAll)
+			r.Post("/{id}", s.handleNotificationAction)
+		})
 		r.Route("/system/settings", func(r chi.Router) {
 			r.Use(s.requireOperator)
 			r.Get("/", s.handleServerSettings)

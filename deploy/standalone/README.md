@@ -411,6 +411,14 @@ Multiple UUIDs are comma-separated. This grants access to all operator
 routes, including system presets, usage and workflows. Remove the UUID and
 recreate Core to withdraw these privileges.
 
+### Notification center
+
+Clients in `OPERATOR_CLIENT_IDS` have access to the [built-in inbox](../../docs/API.md#operator-notifications).
+Core checks worker availability, queue delays, failures, CPU, the object
+store and optional certificate expiry. Alerts and shared thresholds are
+stored in PostgreSQL. No external notification account is needed.
+Use an independent health check to detect a complete Core or database outage.
+
 ### Operator audit log
 
 Open **Журнал** to review committed changes to client access, keys, quotas,

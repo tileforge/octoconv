@@ -25,6 +25,9 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.repo.(queueAdmin); ok && s.isOperator(r) {
 		w.Header().Set("X-Octoconv-Queue", "v1")
 	}
+	if s.notifications != nil && s.isOperator(r) {
+		w.Header().Set("X-Octoconv-Notifications", "v1")
+	}
 	if s.settings != nil && s.isOperator(r) {
 		w.Header().Set("X-Octoconv-Settings", "v1")
 	}

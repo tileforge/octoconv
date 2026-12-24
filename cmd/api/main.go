@@ -34,6 +34,7 @@ import (
 	"github.com/tileforge/octoconv/internal/envcfg"
 	"github.com/tileforge/octoconv/internal/jobs"
 	"github.com/tileforge/octoconv/internal/metrics"
+	"github.com/tileforge/octoconv/internal/notifications"
 	"github.com/tileforge/octoconv/internal/presets"
 	"github.com/tileforge/octoconv/internal/queue"
 	"github.com/tileforge/octoconv/internal/settings"
@@ -328,6 +329,11 @@ func main() {
 	srv.SetAuditLog(audit.NewStore(pool))
 	srv.SetStorageAdmin(storageAdmin)
 	srv.SetServerSettings(settings.NewStore(pool))
+	if len(operatorIDs) > 0 {
+		inbox := notifications.New(pool)
+		srv.SetNotifications(inbox)
+		go inbox.Run(ctx, store)
+	}
 	srv.SetCapabilityCatalog(workerCatalog)
 	srv.SetWorkerAdmin(workerCatalog)
 	wfStore := workflow.NewStore(pool)

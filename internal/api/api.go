@@ -191,6 +191,7 @@ type Server struct {
 	operators     map[uuid.UUID]struct{}
 	auditLog      auditLog
 	storageAdmin  storageAdmin
+	notifications notificationAdmin
 	settings      settingsStore
 	clientAdmin   ClientAdmin
 	clientKeySalt []byte
