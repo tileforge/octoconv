@@ -16,9 +16,11 @@ the `age` and `age-keygen` tools and make them available on PATH. Generate
 an identity on a **separate recovery machine** and keep a protected copy.
 
 ```sh
-umask 077
-age-keygen -o recovery.key
-age-keygen -y recovery.key > recipients.txt
+(
+  umask 077
+  age-keygen -o recovery.key
+  age-keygen -y recovery.key > recipients.txt
+)
 ```
 
 Copy only `recipients.txt` to the server. Check the recipients and protect
@@ -83,6 +85,9 @@ Use archives from a trusted source with independent access controls.
 
 Use a fresh checkout at the recorded revision, the same CPU architecture,
 the bundled PostgreSQL major version and a dedicated Docker project.
+The container user must be able to read the public launcher at
+`deploy/standalone/launch.sh`. Use the normal checkout permissions (0644
+for this script). Keep private keys and `.env` restricted to their owner.
 A restore of the original project name requires an empty Docker context for
 that project. Use `--project` for a separate recovery project. Do not
 reuse a working installation's checkout or point restore at existing data.

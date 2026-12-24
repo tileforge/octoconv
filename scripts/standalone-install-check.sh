@@ -116,7 +116,10 @@ test "${#archives[@]}" = 1
 python3 -I scripts/standalone_backup.py verify "${archives[0]}"
 api "$base/v1/jobs/$job" > "$tmp/result"
 dc down --timeout 30
-git clone --quiet --no-hardlinks "$upstream" "$recovery"
+# The public launcher is bind-mounted and read by the unprivileged
+# configure container. Keep umask 077 for keys and all recovery data.
+(umask 022 && git clone --quiet --no-hardlinks "$upstream" "$recovery")
+test -n "$(find "$recovery/deploy/standalone/launch.sh" -perm -004 -print)"
 (
     cd "$recovery"
     export COMPOSE_PROJECT_NAME="octoconv-recovery-$suffix"
