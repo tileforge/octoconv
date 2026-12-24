@@ -423,6 +423,14 @@ remain in PostgreSQL across restarts. Migration 0040 creates the log with
 no earlier history. Upgrade the management commands along with Core.
 The default released UI v0.4.0 does not have the audit tab.
 
+### Server settings
+
+All clients in `OPERATOR_CLIENT_IDS` can [manage server settings](../../docs/API.md#server-settings).
+The initial policy accepts jobs and inherits the host limits. A pause blocks
+new submissions and repeats across clients. Existing jobs continue and the
+pause survives restarts, updates and backup recovery. Check the policy
+after restoring a backup. Keep operator access available to resume admission.
+
 ### Queue controls
 
 Open **Очередь** with an operator key in the [pinned UI](#build-the-operator-ui-locally).

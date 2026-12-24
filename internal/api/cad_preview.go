@@ -41,8 +41,12 @@ func (s *Server) emitCADPreview(ctx context.Context, rc *http.ResponseController
 	if err != nil || p == nil {
 		return nil
 	}
+	policy, err := s.serverPolicy(ctx)
+	if err != nil {
+		return nil
+	}
 	now := time.Now()
-	ttl := min(p.ExpiresAt.Sub(now), s.presignTTL).Truncate(time.Second)
+	ttl := min(p.ExpiresAt.Sub(now), s.linkLifetime(policy)).Truncate(time.Second)
 	if ttl < time.Second {
 		return nil
 	}

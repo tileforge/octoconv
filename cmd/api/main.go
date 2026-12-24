@@ -36,6 +36,7 @@ import (
 	"github.com/tileforge/octoconv/internal/metrics"
 	"github.com/tileforge/octoconv/internal/presets"
 	"github.com/tileforge/octoconv/internal/queue"
+	"github.com/tileforge/octoconv/internal/settings"
 	"github.com/tileforge/octoconv/internal/storage"
 	"github.com/tileforge/octoconv/internal/webhook"
 	"github.com/tileforge/octoconv/internal/workerproto"
@@ -326,6 +327,7 @@ func main() {
 	srv.SetClientAdmin(clientRepo, salt)
 	srv.SetAuditLog(audit.NewStore(pool))
 	srv.SetStorageAdmin(storageAdmin)
+	srv.SetServerSettings(settings.NewStore(pool))
 	srv.SetCapabilityCatalog(workerCatalog)
 	srv.SetWorkerAdmin(workerCatalog)
 	wfStore := workflow.NewStore(pool)

@@ -16,6 +16,7 @@ really pings Postgres, Redis and S3.
 | `GET /v1/formats` | Supported operations and format pairs, from the live registry |
 | `/v1/presets` | Named conversion presets: create, list, show, update, deactivate |
 | `/v1/system/presets`, `/v1/system/usage` | Operator-only; non-operators get `404`, never `403` |
+| `/v1/system/settings` | Operator settings for job submission, upload size, download links and history |
 | `/v1/system/queue` | Operator queue, priorities and dispatch controls |
 | `/v1/system/storage` | Operator file lifetimes, automatic cleanup and object counts |
 | `GET /v1/system/audit` | Operator log of committed administrative changes |
@@ -23,6 +24,50 @@ really pings Postgres, Redis and S3.
 | `POST /v1/system/workers/{worker_id}/disable` | Pause new assignments for every replica |
 | `POST /v1/system/workers/{worker_id}/enable` | Resume a paused worker |
 | `POST /v1/system/workers/{worker_id}/drain` | Drain sessions that are currently open |
+
+## Server settings
+
+Operators see `X-Octoconv-Settings: v1` on `GET /v1/formats`.
+`GET /v1/system/settings` returns four sections. `policy` contains the
+saved switches and revision. `maximum` limits what can be saved.
+`effective` shows current request size, link lifetime and default page
+length. `host` shows selected startup values on the responding Core,
+including engine ceilings and timeouts. Byte counts are decimal strings.
+No environment dump, keys, connection strings or operator IDs are returned.
+Other authenticated callers receive `404`.
+
+To save, send the entire `policy` object to `PUT /v1/system/settings`.
+Use the revision from the latest read in place of the example UUID below.
+
+```json
+{
+  "revision": "95d3a49c-a18b-4257-882a-028d2f796fde",
+  "accept_jobs": true,
+  "upload_mib": 512,
+  "link_minutes": 5,
+  "page_size": 25
+}
+```
+
+| Field | Behavior |
+|---|---|
+| `accept_jobs` | Defaults to true. False rejects new `POST /v1/jobs` requests including workflows and repeats with `503 admission_paused` and `Retry-After: 60`. Previously accepted work continues. |
+| `upload_mib` | Whole MiB for the complete multipart request, including attachments and form overhead. Cannot exceed `MAX_UPLOAD_BYTES`. Engine, format, proxy and repeat limits can be stricter. Inspection uses its own limit. |
+| `link_minutes` | Whole minutes for newly signed result, preview and thumbnail URLs, up to 15 or the configured lifetime if shorter. CAD drafts also respect their own expiry. Previously signed URLs and worker file access are unchanged. |
+| `page_size` | Default for `GET /v1/jobs`, from 1 to the smaller of 100 and `JOBS_LIST_MAX_PAGE_SIZE`. An explicit `limit` still takes precedence and is clamped by the host. |
+
+Set any numeric field to `null` to follow its startup default. Send
+`accept_jobs: true` and three nulls to restore all defaults. A successful
+save returns `200` with the latest view. Refresh on `409` before editing
+again. Malformed requests return `400`, values outside the permitted
+range return `422`. Effective changes and their before/after values commit
+together in PostgreSQL and appear under `category=settings` in the journal.
+
+A pause leaves inspection, downloads, status, cancellation and operator
+access available. Requests that already passed the admission check may
+finish. Keep all Core replicas on a compatible version and use matching
+startup settings. Each replica reads the committed policy on demand and
+clamps overrides to its own ceilings. Older versions ignore the policy.
 
 ## Operator queue
 
@@ -134,7 +179,7 @@ Operators see `X-Octoconv-Audit: v1` on `GET /v1/formats` and can read
 The API has no edit or delete operation for these records.
 
 Use `?category=limits&period=7d` to review recent quota changes. Filter
-by `client`, `key`, `limits`, `worker`, `storage`, `preset`, `workflow` or `job`.
+by `client`, `key`, `limits`, `worker`, `storage`, `settings`, `preset`, `workflow` or `job`.
 Optional `source` is `api` or `cli`. Periods are `today`, `7d` or `30d` in
 UTC, including today. Omit the period for all available history. Search
 actor and target names or UUIDs with `q` (up to 256 UTF-8 bytes), or use

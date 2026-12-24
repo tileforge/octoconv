@@ -24,7 +24,7 @@ func auditFilters(raw string) (audit.Filter, bool) {
 		switch key {
 		case "category":
 			switch value {
-			case "client", "key", "limits", "worker", "preset", "workflow", "job", "storage":
+			case "client", "key", "limits", "worker", "preset", "workflow", "job", "storage", "settings":
 				f.Category = value
 			default:
 				return f, false

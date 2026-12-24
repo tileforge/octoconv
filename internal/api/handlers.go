@@ -186,7 +186,11 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		<-s.createIntakeSem
 	}()
 
-	r.Body = s.newIntakeReader(w, r.Body, rc, start, s.maxUploadByte)
+	uploadLimit, allowed := s.jobAdmission(w, ctx)
+	if !allowed {
+		return
+	}
+	r.Body = s.newIntakeReader(w, r.Body, rc, start, uploadLimit)
 	err := parseIntakeForm(r)
 	if err != nil {
 		if errors.Is(err, errFormFieldsTooLarge) {
@@ -2030,7 +2034,7 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(outs) > 0 {
 			// ROLE-02/D-11/D-12/D-13 (57-06): every output is presigned
-			// eager, in one pass, with the same s.presignTTL as before --
+			// eager, in one pass, with the same lifetime for all outputs --
 			// D-12, this only happens inside case jobs.StatusDone, so
 			// polling an active job still makes zero PresignGet calls.
 			// D-11: this single outputs[] shape covers any number of
@@ -2040,11 +2044,17 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 			// carrying both a flat field AND outputs[] was rejected as two
 			// representations of the same data that could silently drift
 			// apart from each other.
+			policy, err := s.serverPolicy(ctx)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, errcode.InternalError, "download settings unavailable")
+				return
+			}
+			ttl := s.linkLifetime(policy)
 			items := make([]map[string]any, 0, len(outs))
 			var downloadURL string
 			var hasPrimary bool
 			for _, o := range outs {
-				url, err := s.storage.PresignGet(ctx, o.ObjectKey, s.presignTTL)
+				url, err := s.storage.PresignGet(ctx, o.ObjectKey, ttl)
 				if err != nil {
 					if o.Role == jobs.OutputRolePreview || o.Role == jobs.OutputRoleThumbnail {
 						continue
