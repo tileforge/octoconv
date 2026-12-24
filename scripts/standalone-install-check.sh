@@ -109,6 +109,13 @@ export OCTOCONV_BACKUP_IDENTITY="$tmp/identity"
 export OCTOCONV_BACKUP_RECIPIENTS="$tmp/recipients"
 age-keygen -o "$OCTOCONV_BACKUP_IDENTITY" 2>/dev/null
 age-keygen -y "$OCTOCONV_BACKUP_IDENTITY" > "$OCTOCONV_BACKUP_RECIPIENTS"
+# Simulate an interruption between symlink and rename in ensureLeaf.
+dc exec -T renew /bin/sh -ec '
+    cd /provision/archive
+    pending=65d313e8-bd21-47fb-b631-115f544ac964
+    ln -s "$pending" "current-$pending"
+    test -L current
+'
 python3 -I scripts/standalone_backup.py create
 python3 -I scripts/standalone_backup.py list
 archives=("$OCTOCONV_BACKUP_DIR"/*.tar.gz.age)
@@ -129,6 +136,10 @@ test -n "$(find "$recovery/deploy/standalone/launch.sh" -perm -004 -print)"
     cd deploy/standalone
     docker compose exec -T core cat /identity/ca.crt | cmp - "$tmp/ca.crt"
     docker compose exec -T core cat /identity/archive.id | cmp - "$tmp/archive.id"
+    docker compose exec -T renew /bin/sh -ec '
+        cd /provision/archive
+        test -L current && test ! -L current-65d313e8-bd21-47fb-b631-115f544ac964
+    '
 )
 api "$base/v1/jobs/$job" > "$tmp/result"
 python3 - "$tmp/result" "$FILES_PORT" <<'PY' |

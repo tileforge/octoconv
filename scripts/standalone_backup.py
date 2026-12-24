@@ -36,11 +36,13 @@ MAX_META = 65536
 
 
 def output(*args):
-    return install.output("docker", *args)
+    return subprocess.check_output(["docker", *args], text=True, start_new_session=True).strip()
 
 
 def docker(*args):
-    subprocess.run(["docker", *args], check=True, stdout=subprocess.DEVNULL)
+    # A terminal interrupt also reaches children in the foreground group.
+    # Let each state transition finish before checking for interruption.
+    subprocess.run(["docker", *args], check=True, stdout=subprocess.DEVNULL, start_new_session=True)
 
 
 def project_name(value):
@@ -135,6 +137,34 @@ def wait_ready(ids, timeout=120):
         time.sleep(2)
 
 
+def progress(text):
+    # Progress is optional. A closed log pipe must never prevent a restart.
+    with contextlib.suppress(OSError, ValueError):
+        print(text, file=sys.stderr, flush=True)
+
+
+@contextlib.contextmanager
+def defer_interrupts():
+    """Only interrupt at a safe point, never inside the restart sequence."""
+    pending = False
+
+    def defer(*_):
+        nonlocal pending
+        pending = True
+
+    def check():
+        if pending:
+            raise KeyboardInterrupt
+
+    previous = {sig: signal.signal(sig, defer) for sig in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        yield check
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+    check()
+
+
 @contextlib.contextmanager
 def stopped(services, volumes):
     """Stop writers before PostgreSQL. Restart only the originally running IDs."""
@@ -142,27 +172,30 @@ def stopped(services, volumes):
     writers = [cid for name, cid in services.items() if name not in data]
     databases = [services[key] for key in data]
     install.check_idle()
-    try:
-        print("Stopping Standalone for a consistent volume snapshot…", flush=True)
-        docker("stop", "-t", "60", *writers)
-        if output("exec", services["postgres"], "psql", "-XAt", "-U", "octo", "-d", "octo_db",
-                  "-c", "SELECT EXISTS (SELECT 1 FROM jobs WHERE status='active')") != "f":
-            raise Error("Active jobs remain. Drain workers before retrying.")
-        docker("stop", "-t", "60", *databases)
-        if output("inspect", "--format", "{{.State.ExitCode}}", services["postgres"]) != "0":
-            raise Error("PostgreSQL did not shut down cleanly.")
-        filters = [arg for v in volumes.values() for arg in ("--filter", "volume=" + v)]
-        if output("ps", "-q", *filters):
-            raise Error("Another running container still mounts installation volumes.")
-        yield
-    finally:
-        print("Restarting Standalone…", flush=True)
+    with defer_interrupts() as check:
         try:
-            docker("start", *databases)
-            wait_ready(databases)
+            progress("Stopping Standalone for a consistent volume snapshot…")
+            docker("stop", "-t", "60", *writers)
+            check()
+            if output("exec", services["postgres"], "psql", "-XAt", "-U", "octo", "-d", "octo_db",
+                      "-c", "SELECT EXISTS (SELECT 1 FROM jobs WHERE status='active')") != "f":
+                raise Error("Active jobs remain. Drain workers before retrying.")
+            docker("stop", "-t", "60", *databases)
+            if output("inspect", "--format", "{{.State.ExitCode}}", services["postgres"]) != "0":
+                raise Error("PostgreSQL did not shut down cleanly.")
+            filters = [arg for v in volumes.values() for arg in ("--filter", "volume=" + v)]
+            if output("ps", "-q", *filters):
+                raise Error("Another running container still mounts installation volumes.")
+            check()
+            yield check
         finally:
-            docker("start", *writers)
-        wait_ready(list(services.values()))
+            progress("Restarting Standalone…")
+            try:
+                docker("start", *databases)
+                wait_ready(databases)
+            finally:
+                docker("start", *writers)
+            wait_ready(list(services.values()))
 
 
 def helper(volumes, *, restore=False):
@@ -182,13 +215,37 @@ def helper(volumes, *, restore=False):
                   'test -s objects/.minio.sys/format.json; test -s authority/authority.pem; '
                   'test -s api-secret/salt; test -s db-secret/password; test -s object-secret/password; '
                   'cat > /meta/manifest.json && exec tar --format=posix --numeric-owner -czf - '
+                  # Renewal may leave an unpublished current-UUID link on interruption.
+                  '--anchored --no-wildcards-match-slash '
+                  '--exclude="tls-*/current-????????-????-????-????-????????????" '
                   '-C /meta manifest.json -C /snapshot "$@"', "backup", *sorted(volumes)]
 
 
-def encrypt(volumes, meta, recipients, dest):
+class SnapshotStream:
+    """Mirror exactly the compressed bytes being checked into age."""
+
+    def __init__(self, source, dest, check):
+        self.source = source
+        self.dest = dest
+        self.check = check
+
+    def read(self, size):
+        self.check()
+        chunk = self.source.read(size)
+        self.dest.write(chunk)
+        return chunk
+
+
+def encrypt(volumes, meta, recipients, dest, check):
     with subprocess.Popen(["age", "-e", "-R", recipients], stdin=subprocess.PIPE, stdout=dest) as age:
         try:
-            subprocess.run(helper(volumes), input=json.dumps(meta).encode(), stdout=age.stdin, check=True)
+            with subprocess.Popen(helper(volumes), stdin=subprocess.PIPE, stdout=subprocess.PIPE) as tar:
+                with tar.stdin:
+                    tar.stdin.write(json.dumps(meta).encode())
+                with tar.stdout:
+                    read_snapshot(SnapshotStream(tar.stdout, age.stdin, check), expected=meta)
+                if tar.wait():
+                    raise Error("Volume snapshot failed.")
         finally:
             age.stdin.close()
         if age.wait():
@@ -209,12 +266,13 @@ def create(args, state_path):
     name = f"octoconv-{meta['project']}-{stamp}-{secrets.token_hex(4)}.tar.gz.age"
     final = directory / name
     with tempfile.NamedTemporaryFile(dir=directory, prefix=".partial-") as dest:
-        with stopped(services, volumes):
-            encrypt(volumes, meta, recipients, dest)
+        with stopped(services, volumes) as check:
+            encrypt(volumes, meta, recipients, dest, check)
             dest.flush()
             os.fsync(dest.fileno())
+            check()
             os.link(dest.name, final)
-            print(final, flush=True)
+    print(final, flush=True)
 
 
 def validate_meta(meta):

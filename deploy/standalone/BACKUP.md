@@ -44,7 +44,9 @@ mise run backup:list
 The command checks the running project and the local volume names, stops
 the writers, checks for active jobs and stops the data services. It uses
 GNU tar from the installed `postgres:18` image with read-only volume
-mounts and no network. Compressed data goes directly to `age`. Only the
+mounts and no network. The writer checks the archive structure while
+streaming compressed data into `age`. Only the active certificate link is
+used. Unpublished temporary rotation links are excluded. Only the
 encrypted file is staged, on the destination filesystem. The destination
 must support hard links. A successful write publishes a private
 `octoconv-…tar.gz.age` file with a UTC timestamp. Check the exit status
@@ -129,7 +131,11 @@ of the backup dependencies.
 
 The example [user service](systemd/octoconv-backup.service) and
 [timer](systemd/octoconv-backup.timer) run daily at 03:00 local time.
-Missed runs are skipped to avoid unexpected daytime downtime. Adjust
+Runs missed while the host is powered off are skipped. A timer that falls
+during suspend can run on resume. Keep the host awake through the window
+or leave this timer disabled on hosts that suspend. The user service runs
+the same Python command directly so it can finish restarting the stack
+before exiting on a stop request. Adjust
 `WorkingDirectory`, PATH, key and destination paths, and `OnCalendar`
 before enabling them. Use the same Docker account as the installation.
 For unattended operation the user service manager must remain active.

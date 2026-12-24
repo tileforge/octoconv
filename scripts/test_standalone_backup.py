@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tarfile
 import tempfile
@@ -126,6 +127,40 @@ class Safeguards(unittest.TestCase):
                     raise app.Error("disk full")
         started = [name for args, _ in docker.call_args_list if args[0] == "start" for name in args[1:]]
         self.assertCountEqual(started, self.services)
+
+    def test_closed_progress_pipe_does_not_skip_restart(self):
+        with patch.object(app.install, "check_idle"), patch.object(app, "docker") as docker, \
+                patch.object(app, "output", side_effect=["f", "0", ""]), patch.object(app, "wait_ready"), \
+                patch("builtins.print", side_effect=BrokenPipeError):
+            with app.stopped(self.services, {}):
+                pass
+        self.assertEqual([args[0] for args, _ in docker.call_args_list], ["stop", "stop", "start", "start"])
+
+    def test_repeated_termination_is_deferred_through_restart(self):
+        def restart(*args):
+            if args[0] == "start":
+                signal.raise_signal(signal.SIGTERM)
+                signal.raise_signal(signal.SIGTERM)
+                signal.raise_signal(signal.SIGINT)
+
+        previous = signal.getsignal(signal.SIGTERM)
+        with patch.object(app.install, "check_idle"), patch.object(app, "docker", side_effect=restart) as docker, \
+                patch.object(app, "output", side_effect=["f", "0", ""]), patch.object(app, "wait_ready") as ready:
+            with self.assertRaises(KeyboardInterrupt), app.stopped(self.services, {}):
+                pass
+        self.assertEqual([args[0] for args, _ in docker.call_args_list], ["stop", "stop", "start", "start"])
+        self.assertEqual(ready.call_count, 2)
+        self.assertEqual(signal.getsignal(signal.SIGTERM), previous)
+
+    def test_stream_checks_same_bytes_that_are_encrypted(self):
+        source = fixture(metadata())
+        encrypted_input = io.BytesIO()
+        stream = app.SnapshotStream(source, encrypted_input, lambda: None)
+        app.read_snapshot(stream, expected=metadata())
+        self.assertEqual(source.getvalue(), encrypted_input.getvalue())
+        invalid = fixture(metadata(), "tls-core/current")
+        with self.assertRaises(app.Error):
+            app.read_snapshot(app.SnapshotStream(invalid, io.BytesIO(), lambda: None), expected=metadata())
 
     def test_active_work_refuses_before_stop(self):
         with patch.object(app.install, "check_idle", side_effect=app.Error("busy")), patch.object(app, "docker") as docker:
