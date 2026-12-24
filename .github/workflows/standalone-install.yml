@@ -7,6 +7,9 @@ on:
     paths:
       - octoconv
       - deploy/standalone/**
+      - mise.toml
+      - scripts/standalone_backup.py
+      - scripts/test_standalone_backup.py
       - scripts/test_standalone_install.py
       - scripts/standalone-install-check.sh
       - .github/workflows/standalone-install.yml
@@ -30,7 +33,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Check installer safeguards
-        run: python3 -B scripts/test_standalone_install.py
-      - name: Install, update and verify persisted jobs and identities
+      - name: Install age for encrypted backup checks
+        run: sudo apt-get update && sudo apt-get install -y age
+      - name: Check installer and backup safeguards
+        run: |
+          python3 -B scripts/test_standalone_install.py
+          python3 -B scripts/test_standalone_backup.py
+      - name: Install, update, back up and restore a job with its original identity
         run: bash scripts/standalone-install-check.sh

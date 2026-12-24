@@ -1,0 +1,12 @@
+[Unit]
+Description=Encrypted cold backup of OctoConv Standalone
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/octoconv
+Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
+Environment="OCTOCONV_BACKUP_RECIPIENTS=%h/.config/octoconv/recipients.txt"
+Environment="OCTOCONV_BACKUP_DIR=%h/.local/share/octoconv/backups"
+UMask=0077
+ExecStart=/usr/bin/env mise run backup
+TimeoutStopSec=5min

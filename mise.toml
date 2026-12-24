@@ -22,6 +22,22 @@ run = "./octoconv update"
 description = "Show containers and worker sessions"
 run = "./octoconv status"
 
+[tasks.backup]
+description = "Create an encrypted cold backup and restart Standalone"
+run = "python3 -I scripts/standalone_backup.py create"
+
+[tasks."backup:list"]
+description = "List local encrypted backups"
+run = "python3 -I scripts/standalone_backup.py list"
+
+[tasks."backup:verify"]
+description = "Authenticate and validate a backup without writing to Docker"
+run = "python3 -I scripts/standalone_backup.py verify"
+
+[tasks.restore]
+description = "Restore a verified snapshot into a fresh Standalone project"
+run = "python3 -I scripts/standalone_backup.py restore"
+
 [tasks.build]
 description = "Build the Core commands into bin/"
 run = "go build -o ./bin/ ./cmd/..."
