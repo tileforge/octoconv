@@ -381,11 +381,7 @@ func (h *Handler) handleFail(w http.ResponseWriter, r *http.Request) {
 	if req.EngineCode == "timeout" {
 		err = h.requeueLiveAttempt(r.Context(), sess.ID, attemptID, req.Message)
 	} else {
-		code := "engine_error"
-		if _, ok := terminalEngineCodes[req.EngineCode]; ok {
-			code = req.EngineCode
-		}
-		err = h.failLiveAttempt(r.Context(), sess.ID, attemptID, code, req.Message)
+		err = h.failLiveAttempt(r.Context(), sess.ID, attemptID, req.EngineCode, req.Message)
 	}
 	if errors.Is(err, errAttemptInactive) {
 		writeCode(w, http.StatusConflict, "attempt_not_active")
@@ -1425,7 +1421,12 @@ func (h *Handler) storeProgress(ctx context.Context, sessionID, attemptID uuid.U
 }
 
 func (h *Handler) failLiveAttempt(ctx context.Context, sessionID, attemptID uuid.UUID, code, message string) error {
-	return pgx.BeginTxFunc(ctx, h.repo.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	clientCode := code
+	if _, ok := terminalEngineCodes[code]; !ok {
+		clientCode = "engine_error"
+	}
+	var engine, capability string
+	err := pgx.BeginTxFunc(ctx, h.repo.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		jobID, err := lockReportingJob(ctx, tx, attemptID, sessionID)
 		if err != nil {
 			return err
@@ -1434,18 +1435,26 @@ func (h *Handler) failLiveAttempt(ctx context.Context, sessionID, attemptID uuid
 			return err
 		}
 		var status string
-		if err := tx.QueryRow(ctx, `SELECT status FROM jobs WHERE id = $1`, jobID).Scan(&status); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT status, engine, coalesce(capability_id, '') FROM jobs WHERE id = $1`, jobID).Scan(&status, &engine, &capability); err != nil {
 			return err
 		}
 		if status != jobs.StatusQueued && status != jobs.StatusActive {
 			return errAttemptInactive
 		}
-		return h.jobsRepo.FailProtocolIn(ctx, tx, jobID, code, message)
+		return h.jobsRepo.FailProtocolIn(ctx, tx, jobID, clientCode, message)
 	})
+	if err == nil && h.observe != nil {
+		if reason := failureReason(capability, code, message); reason != "" {
+			h.observe(engine, capability, reason)
+		}
+	}
+	return err
 }
 
 func (h *Handler) requeueLiveAttempt(ctx context.Context, sessionID, attemptID uuid.UUID, message string) error {
-	return pgx.BeginTxFunc(ctx, h.repo.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	exhausted := false
+	var engine, capability string
+	err := pgx.BeginTxFunc(ctx, h.repo.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		jobID, err := lockReportingJob(ctx, tx, attemptID, sessionID)
 		if err != nil {
 			return err
@@ -1454,7 +1463,7 @@ func (h *Handler) requeueLiveAttempt(ctx context.Context, sessionID, attemptID u
 			return err
 		}
 		var status string
-		if err := tx.QueryRow(ctx, `SELECT status FROM jobs WHERE id = $1`, jobID).Scan(&status); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT status, engine, coalesce(capability_id, '') FROM jobs WHERE id = $1`, jobID).Scan(&status, &engine, &capability); err != nil {
 			return err
 		}
 		if status != jobs.StatusActive {
@@ -1471,10 +1480,15 @@ func (h *Handler) requeueLiveAttempt(ctx context.Context, sessionID, attemptID u
 			return time.Now().Add(time.Duration(delay) * time.Second), nil
 		})
 		if errors.Is(err, jobs.ErrProtocolBudget) {
+			exhausted = true
 			return h.jobsRepo.FailProtocolIn(ctx, tx, jobID, "reconciler_exhausted", message)
 		}
 		return err
 	})
+	if err == nil && exhausted && h.observe != nil {
+		h.observe(engine, capability, "timeout_exhausted")
+	}
+	return err
 }
 
 func lockReportingJob(ctx context.Context, tx pgx.Tx, attemptID, sessionID uuid.UUID) (uuid.UUID, error) {

@@ -37,6 +37,7 @@ const (
 
 // Handler serves worker session routes.
 type Handler struct {
+	observe                     WorkerObserver
 	diagnostics                 func(http.Handler) http.Handler
 	renewalTransport            http.RoundTripper
 	rotationDir                 string

@@ -102,13 +102,13 @@ type current struct {
 
 // Pending rows are private until the configured duration has elapsed.
 // Refresh facts in place. Only a new incident or closure bumps the inbox.
-func update(ctx context.Context, tx pgx.Tx, prev map[key]current, c condition) error {
+func update(ctx context.Context, tx pgx.Tx, prev map[key]current, c condition) (bool, error) {
 	k := key{c.worker, c.kind}
 	p, found := prev[k]
 	delete(prev, k)
 	if c.threshold == 0 || c.unknown || !c.breach {
 		if !found {
-			return nil
+			return false, nil
 		}
 		reason := "recovered"
 		switch {
@@ -117,24 +117,24 @@ func update(ctx context.Context, tx pgx.Tx, prev map[key]current, c condition) e
 		case c.unknown:
 			reason = "no_data"
 		}
-		return closeIncident(ctx, tx, p, reason)
+		return false, closeIncident(ctx, tx, p, reason)
 	}
 	if !found {
 		err := tx.QueryRow(ctx, `INSERT INTO notification_incidents(worker_id,kind,capability,engine,source,threshold,initial,sample)
         VALUES($1,$2,$3,$4,$5,$6,$7,$7) RETURNING id`, c.worker, c.kind, c.capability, c.engine, c.source, c.threshold, c.sample).Scan(&p.ID)
 		if err != nil {
-			return err
+			return false, err
 		}
 	}
 	if !p.Open {
-		_, err := tx.Exec(ctx, `UPDATE notification_incidents SET opened_at=now(),changed_at=now(),
+		result, err := tx.Exec(ctx, `UPDATE notification_incidents SET opened_at=now(),changed_at=now(),
        version=nextval('notification_version'),sample=$2,threshold=$3
        WHERE id=$1 AND started_at<=now()-make_interval(mins=>$4)`, p.ID, c.sample, c.threshold, c.delay)
-		return err
+		return result.RowsAffected() == 1, err
 	}
 	_, err := tx.Exec(ctx, `UPDATE notification_incidents SET changed_at=now(),sample=$2,threshold=$3
     WHERE id=$1 AND (sample<>$2 OR threshold<>$3)`, p.ID, c.sample, c.threshold)
-	return err
+	return false, err
 }
 
 func closeIncident(ctx context.Context, tx pgx.Tx, p current, reason string) error {
@@ -152,7 +152,8 @@ func closeIncident(ctx context.Context, tx pgx.Tx, p current, reason string) err
 func (s *Store) Scan(parent context.Context, storage Storage) error {
 	ctx, cancel := context.WithTimeout(parent, 6*time.Second)
 	defer cancel()
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	var offline []condition
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		r, err := scanRules(tx.QueryRow(ctx, ruleSQL+` AND (checked_at IS NULL OR checked_at<=now()-interval '12 seconds')
      FOR UPDATE SKIP LOCKED`))
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -187,8 +188,12 @@ func (s *Store) Scan(parent context.Context, storage Storage) error {
 			return err
 		}
 		for _, c := range conditions(now, r, roles) {
-			if err = update(ctx, tx, prev, c); err != nil {
+			opened, err := update(ctx, tx, prev, c)
+			if err != nil {
 				return err
+			}
+			if opened && c.kind == "offline" && s.offline != nil {
+				offline = append(offline, c)
 			}
 		}
 		failed := false
@@ -197,7 +202,7 @@ func (s *Store) Scan(parent context.Context, storage Storage) error {
 			failed = storage.CheckBucket(probe) != nil
 			stop()
 		}
-		if err = update(ctx, tx, prev, condition{kind: "storage", source: "storage", threshold: r.Storage, delay: r.Storage, breach: failed}); err != nil {
+		if _, err = update(ctx, tx, prev, condition{kind: "storage", source: "storage", threshold: r.Storage, delay: r.Storage, breach: failed}); err != nil {
 			return err
 		}
 		for _, p := range prev {
@@ -207,6 +212,12 @@ func (s *Store) Scan(parent context.Context, storage Storage) error {
 		}
 		return nil
 	})
+	if err == nil {
+		for _, c := range offline {
+			s.offline(c.engine, c.capability)
+		}
+	}
+	return err
 }
 
 // Expire runs independently of monitoring so a disabled operator workspace

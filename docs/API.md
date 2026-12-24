@@ -43,6 +43,7 @@ cover enabling and disabling delivery.
 | `SENTRY_ENVIRONMENT` | `production` | Deployment label |
 | `SENTRY_RELEASE` | unset | Optional deployment version, e.g. `octoconv@2.11` |
 | `SENTRY_UI_ENABLED` | `false` | Accept workspace reports when a DSN is set |
+| `SENTRY_WORKERS_ENABLED` | `false` | Report operational worker incidents observed by Core when a DSN is set |
 | `SENTRY_TRACES_SAMPLE_RATE` | `0` | Fraction of successful HTTP requests timed as transactions, from 0 to 1 |
 
 Use short, public build and environment labels (up to 64 characters, starting
@@ -52,8 +53,9 @@ panics, compiled Go code locations. Health probes, 4xx responses, intentional
 submission pauses and the diagnostics endpoint are excluded. Request bodies,
 raw errors, paths with IDs, signed URLs, credentials, uploaded filenames and
 client identities are excluded. The receiver sees Core's network address.
-Core uses a bounded in-memory queue. An outage can drop events. Separate
-worker processes and background tasks are outside this reporting scope.
+Core uses a bounded in-memory queue. An outage can drop events.
+Individual worker processes do not connect to Sentry. Core can report the
+[worker events](#worker-diagnostics) below when enabled.
 
 When both options are enabled, authenticated `GET /v1/formats` returns
 `X-Octoconv-Diagnostics: v1`. `POST /v1/diagnostics/ui` requires the normal
@@ -70,6 +72,40 @@ The [schema](openapi.yaml) lists the accepted labels and integer ranges.
 A `204` means accepted for asynchronous delivery. Disabled hosts return
 `404`. Invalid JSON shape returns `400` and invalid field values return `422`.
 UI reports are client supplied. Treat them as untrusted observations.
+
+### Worker diagnostics
+
+Set `SENTRY_WORKERS_ENABLED=true` alongside `SENTRY_DSN` on Core to enable
+reports for local and remote Worker Protocol v2 workers. No worker credentials,
+new requests or protocol changes are required. This option is independent of
+UI diagnostics and request timing. HTTP 5xx responses and panics on Core's
+worker listener remain part of Core reporting.
+
+| Reason | When Core reports it |
+|---|---|
+| `assignment_rejected` | A worker rejected the assignment or capability. |
+| `sandbox_unavailable` | The worker reported failure to establish its sandbox. |
+| `transfer_failed` | An upstream error, rejected file origin or native image-PDF transfer failure was reported. |
+| `timeout_exhausted` | A worker timeout or an attempt deadline ended the job without another retry. |
+| `lease_expired` | Core reclaimed a live attempt after its lease expired **before** its attempt deadline. Recovery can still succeed. |
+| `offline` | The [notification center](#operator-notifications) opened an offline incident. Requires configured operators and an enabled offline rule. |
+
+A lost lease can result from a process exit, a network interruption or a
+stalled worker. It cannot confirm a crash. Core skips lease reports for
+closed or draining sessions and paused, disabled or revoked roles. A worker
+reporting `stopped` for cancellation, termination or a lost lease is excluded.
+
+Events use `component=worker`, a known engine label (including `imagepdf`)
+and the reason. Each Core process sends at most one event per engine and
+reason per minute, after the corresponding database commit. Retries keep
+their usual scheduling and accounting. The receiver gets no raw worker
+messages, capability IDs, job IDs, credentials, files or client data.
+
+Workers can use `engine_error` for both infrastructure problems and invalid
+files. Only exact operational markers are recognized. Unclassified errors,
+input validation, output limits and unsupported options stay local. Check
+the job history for those failures. There are no process stack traces in
+worker reports.
 
 ## Operator notifications
 

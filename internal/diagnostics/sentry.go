@@ -22,6 +22,7 @@ type Reporter struct {
 	environment, release string
 	rate                 float64
 	ui                   bool
+	workers              *workerReports
 }
 
 var label = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_@.+-]{0,63}$`)
@@ -56,6 +57,15 @@ func New(getenv func(string) string) (*Reporter, error) {
 			return nil, errors.New("invalid SENTRY_UI_ENABLED")
 		}
 		r.ui = enabled
+	}
+	if v := getenv("SENTRY_WORKERS_ENABLED"); v != "" {
+		enabled, err := strconv.ParseBool(v)
+		if err != nil {
+			return nil, errors.New("invalid SENTRY_WORKERS_ENABLED")
+		}
+		if enabled {
+			r.workers = &workerReports{last: make(map[string]time.Time)}
+		}
 	}
 	// Use only the SDK's bounded asynchronous envelope transport. No global hub,
 	// automatic context, hostname, source snippets, breadcrumbs or integrations.

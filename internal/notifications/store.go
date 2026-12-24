@@ -16,9 +16,14 @@ import (
 )
 
 type Store struct {
+	offline   func(engine, capability string)
 	pool      *pgxpool.Pool
 	operators map[uuid.UUID]struct{}
 }
+
+// SetOfflineObserver registers a callback for newly opened incidents.
+// Configure it before the scanner starts.
+func (s *Store) SetOfflineObserver(fn func(engine, capability string)) { s.offline = fn }
 
 func New(pool *pgxpool.Pool, operators map[uuid.UUID]struct{}) *Store {
 	return &Store{pool: pool, operators: operators}

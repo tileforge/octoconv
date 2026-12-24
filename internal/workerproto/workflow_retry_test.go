@@ -133,21 +133,21 @@ func TestWorkflowSweepRemovesTerminalResults(t *testing.T) {
 	insertSweepResult(t, pool, doneID, doneKey)
 	insertSweepResult(t, pool, queuedID, queuedKey)
 	repo := jobs.NewRepo(pool)
-	if err := protocolPass(ctx, pool, repo, nil); err != nil {
+	if err := protocolPass(ctx, pool, repo, nil, nil); err != nil {
 		t.Fatalf("nil store: %v", err)
 	}
 	if countResults(t, pool, doneID) != 1 || countResults(t, pool, queuedID) != 1 {
 		t.Fatal("nil store removed a row")
 	}
 	store := newMemStore()
-	if err := protocolPass(ctx, pool, repo, store); err != nil {
+	if err := protocolPass(ctx, pool, repo, store, nil); err != nil {
 		t.Fatalf("sweep: %v", err)
 	}
 	if countResults(t, pool, doneID) != 0 || countResults(t, pool, queuedID) != 1 || !keyRemoved(store, doneKey) {
 		t.Fatalf("removed %v queued %d", store.removedKeys(), countResults(t, pool, queuedID))
 	}
 	store.resetRemoves()
-	if err := protocolPass(ctx, pool, repo, store); err != nil {
+	if err := protocolPass(ctx, pool, repo, store, nil); err != nil {
 		t.Fatalf("second sweep: %v", err)
 	}
 	if keyRemoved(store, doneKey) {
@@ -157,21 +157,21 @@ func TestWorkflowSweepRemovesTerminalResults(t *testing.T) {
 	errKey := "results/" + errID.String() + "/mid"
 	insertSweepResult(t, pool, errID, errKey)
 	store.setRemoveErr(errors.New("remove failed"))
-	if err := protocolPass(ctx, pool, repo, store); err != nil {
+	if err := protocolPass(ctx, pool, repo, store, nil); err != nil {
 		t.Fatalf("remove error: %v", err)
 	}
 	if countResults(t, pool, errID) != 1 || countResults(t, pool, queuedID) != 1 {
 		t.Fatal("remove error deleted a row")
 	}
 	store.setRemoveErr(nil)
-	if err := protocolPass(ctx, pool, repo, store); err != nil {
+	if err := protocolPass(ctx, pool, repo, store, nil); err != nil {
 		t.Fatalf("retry sweep: %v", err)
 	}
 	if countResults(t, pool, errID) != 0 {
 		t.Fatal("row stayed after remove succeeded")
 	}
 	store.resetRemoves()
-	if err := protocolPass(ctx, pool, repo, store); err != nil {
+	if err := protocolPass(ctx, pool, repo, store, nil); err != nil {
 		t.Fatalf("final sweep: %v", err)
 	}
 	if keyRemoved(store, errKey) || countResults(t, pool, queuedID) != 1 {
@@ -210,7 +210,7 @@ func TestWorkflowKeepsRetryableResult(t *testing.T) {
 	insertSweepResult(t, pool, kept, keptKey)
 	insertSweepResult(t, pool, expired, expiredKey)
 	store := newMemStore()
-	if err := protocolPass(ctx, pool, jobs.NewRepo(pool), store); err != nil {
+	if err := protocolPass(ctx, pool, jobs.NewRepo(pool), store, nil); err != nil {
 		t.Fatalf("sweep: %v", err)
 	}
 	if countResults(t, pool, kept) != 1 || keyRemoved(store, keptKey) || countResults(t, pool, expired) != 0 || !keyRemoved(store, expiredKey) {
@@ -221,7 +221,7 @@ func TestWorkflowKeepsRetryableResult(t *testing.T) {
 		t.Fatalf("expire kept: %v", err)
 	}
 	store.resetRemoves()
-	if err := protocolPass(ctx, pool, jobs.NewRepo(pool), store); err != nil {
+	if err := protocolPass(ctx, pool, jobs.NewRepo(pool), store, nil); err != nil {
 		t.Fatalf("expire sweep: %v", err)
 	}
 	if countResults(t, pool, kept) != 0 || !keyRemoved(store, keptKey) {

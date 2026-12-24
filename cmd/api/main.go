@@ -354,6 +354,10 @@ func main() {
 	})
 
 	workerCatalog := workerproto.NewRepo(pool)
+	var observeWorker workerproto.WorkerObserver
+	if reporter.WorkersEnabled() {
+		observeWorker = reporter.ReportWorker
+	}
 	if err := clientRepo.ProtectOperators(ctx, operatorIDs); err != nil {
 		log.Fatalf("protect operator accounts: %v", err)
 	}
@@ -364,6 +368,9 @@ func main() {
 	inbox := notifications.New(pool, operatorIDs)
 	if len(operatorIDs) > 0 {
 		srv.SetNotifications(inbox)
+		if observeWorker != nil {
+			inbox.SetOfflineObserver(func(engine, capability string) { observeWorker(engine, capability, "offline") })
+		}
 	}
 	go runNotifications(ctx, inbox, store, len(operatorIDs) > 0)
 	srv.SetCapabilityCatalog(workerCatalog)
@@ -386,7 +393,7 @@ func main() {
 	go func() {
 		defer close(reconcileDone)
 		log.Printf("protocol reconciler starting")
-		err := workerproto.StartProtocolReconciler(ctx, pool, jobsRepo, store, engineTimeoutsFromEnv()[convert.EngineImage], 0x70726F74)
+		err := workerproto.StartProtocolReconciler(ctx, pool, jobsRepo, store, engineTimeoutsFromEnv()[convert.EngineImage], 0x70726F74, observeWorker)
 		if err != nil && ctx.Err() == nil {
 			log.Printf("protocol reconciler: %v", err)
 		}
@@ -431,6 +438,7 @@ func main() {
 		if reporter != nil {
 			workerHandler.SetDiagnostics(reporter.Middleware)
 		}
+		workerHandler.SetWorkerObserver(observeWorker)
 		workerHandler.SetRotationDir(listenerEnv.ManifestDir)
 		if socket := os.Getenv("WORKER_RENEW_SOCKET"); socket != "" {
 			workerHandler.SetRenewalSocket(socket)
