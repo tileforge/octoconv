@@ -4566,7 +4566,7 @@ func TestReleasedHoldSweepDeletesStaging(t *testing.T) {
 func passProtocol(t *testing.T, live liveSession) {
 	t.Helper()
 	restoreJitter(t)
-	if err := protocolPass(context.Background(), live.pool, jobs.NewRepo(live.pool), live.store); err != nil {
+	if err := protocolPass(context.Background(), live.pool, jobs.NewRepo(live.pool), live.store, nil); err != nil {
 		t.Fatalf("protocol pass: %v", err)
 	}
 }

@@ -262,6 +262,7 @@ COMPOSE_FILE=compose.yaml:sentry.yaml
 SENTRY_DSN=https://publickey@sentry.example.org/42
 SENTRY_ENVIRONMENT=production
 SENTRY_UI_ENABLED=false
+SENTRY_WORKERS_ENABLED=false
 SENTRY_TRACES_SAMPLE_RATE=0
 ```
 
@@ -269,6 +270,11 @@ Use your own public project DSN. Keep the file private and out of version
 control. Anyone with access to the resolved Compose model can see the DSN.
 For a local UI build keep `compose.yaml:ui-source.yaml:sentry.yaml`.
 Set `SENTRY_UI_ENABLED=true` to also accept sanitized workspace errors.
+Set `SENTRY_WORKERS_ENABLED=true` for known operational failures from
+Worker Protocol v2. Core handles delivery for local and remote workers.
+Only Core needs the DSN and outbound access to Sentry. If the notification
+center runs, a newly opened offline incident also sends a report. See
+[worker events and exclusions](../../docs/API.md#worker-diagnostics).
 Set `SENTRY_TRACES_SAMPLE_RATE=0.1` to time about one in ten successful
 requests. See [reported data and limits](../../docs/API.md#optional-sentry-diagnostics).
 

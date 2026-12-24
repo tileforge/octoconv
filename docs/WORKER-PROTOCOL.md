@@ -427,6 +427,11 @@ Workers dial out. The core never opens a connection to the worker. Wakeup means 
 
 `POST /worker/v1/attempts/{id}/fail` uses `failRequest`. It requires `engine_code` and `message`. `engine_code` is an engine-failure string. It is not a protocol error code. `fail` is an engine failure and the core decides retry.
 
+With [worker diagnostics](API.md#worker-diagnostics) enabled on Core, a
+committed failure can produce a sanitized Sentry event. The existing
+`engine_code`, `message`, response and retry semantics are unchanged.
+Workers do not need a DSN or direct access to the reporting system.
+
 ### Stopped and cancel
 
 `POST /worker/v1/attempts/{id}/stopped` uses `stoppedRequest`. `reason` is `cancel`, `terminate`, or `lease_lost`. `stopped` means the worker obeyed cancel, terminate, or lost the lease, and it is not an engine failure. The core MUST NOT burn the attempt budget for `stopped`.

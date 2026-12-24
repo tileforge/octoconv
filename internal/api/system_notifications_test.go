@@ -51,6 +51,15 @@ func TestNotificationLifecycle(t *testing.T) {
 		t.Fatal("discovery")
 	}
 	id, capability := insertListedWorker(t, pool)
+	var offline int
+	store.SetOfflineObserver(func(engine, cap string) {
+		offline++
+		var committed bool
+		err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM notification_incidents WHERE worker_id=$1 AND kind='offline' AND opened_at IS NOT NULL AND closed_at IS NULL)`, id).Scan(&committed)
+		if err != nil || !committed || engine != "image" || cap != capability {
+			t.Fatalf("offline callback before commit or for wrong engine: %v", err)
+		}
+	})
 	bucket := &notificationStorage{}
 	scan := func() {
 		t.Helper()
@@ -69,13 +78,13 @@ func TestNotificationLifecycle(t *testing.T) {
 		return p
 	}
 	scan()
-	if p := page(""); p.All != 0 || p.Checked == nil {
+	if p := page(""); p.All != 0 || p.Checked == nil || offline != 0 {
 		t.Fatal("pending period missing")
 	}
 	exec(`UPDATE notification_incidents SET started_at=now()-interval '2 minutes'`)
 	scan()
 	open := page("")
-	if open.Active != 1 || open.Unread != 1 || open.Items[0].Kind != "offline" {
+	if open.Active != 1 || open.Unread != 1 || open.Items[0].Kind != "offline" || offline != 1 {
 		t.Fatalf("wrong incident %+v", open)
 	}
 	first := open.Items[0]
@@ -89,7 +98,7 @@ func TestNotificationLifecycle(t *testing.T) {
   VALUES('convert','image','queued',$1,1,'protocol',now()+interval '1 hour')`, capability)
 	scan()
 	p := page("")
-	if p.All != 1 || p.Unread != 0 || p.Items[0].Sample.Queued != 1 || !p.Items[0].Mine || p.Items[0].Owner != "First" || p.Items[0].Version != first.Version {
+	if p.All != 1 || p.Unread != 0 || p.Items[0].Sample.Queued != 1 || !p.Items[0].Mine || p.Items[0].Owner != "First" || p.Items[0].Version != first.Version || offline != 1 {
 		t.Fatalf("did not group %+v", p)
 	}
 	otherPage, err := store.List(ctx, other, notifications.Filter{Limit: 25})
