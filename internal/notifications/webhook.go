@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"io"
-	"log"
 	"net/url"
 	"os"
 	"strconv"
@@ -81,22 +80,40 @@ func NewWebhook(getenv func(string) string, sender Sender) (*Webhook, error) {
 // SetWebhook must be called before the scanner and dispatcher start.
 func (s *Store) SetWebhook(h *Webhook) { s.hook = h }
 
-// The singleton rule lock serializes the only writer of incident versions.
-// Snapshot only the newly published versions. Pending signals, later changes
-// to samples, reads and assignments cannot create deliveries.
-func (h *Webhook) enqueue(ctx context.Context, tx pgx.Tx, after int64) error {
-	_, err := tx.Exec(ctx, `INSERT INTO notification_outbox(version,incident_id,destination,body)
- SELECT version,id,$1,convert_to(jsonb_build_object(
+// The scanner only writes the incident row. Each incident can publish at
+// most two snapshots. Keep a random event identity inside each snapshot so
+// replay after restore is distinct from a new transition at a reused version.
+func (h *Webhook) capture(ctx context.Context, tx pgx.Tx, after int64) error {
+	_, err := tx.Exec(ctx, `UPDATE notification_incidents
+ SET webhook_pending=coalesce(webhook_pending,'[]'::jsonb) || jsonb_build_array(
+   jsonb_build_object('destination',encode($1::bytea,'hex'),'body',jsonb_build_object(
+    'event_id',gen_random_uuid(),
     'event', CASE WHEN closed_at IS NULL THEN 'incident.opened' ELSE 'incident.closed' END,
     'incident_id', id, 'version', version::text, 'occurred_at', coalesce(closed_at,opened_at),
     'kind', kind, 'source', source, 'threshold', threshold,
     'engine', CASE WHEN kind='storage' THEN ''
                    WHEN capability='octoconv.convert.imagepdf' THEN 'imagepdf'
                    WHEN engine='' THEN 'custom' ELSE engine END,
-    'reason',reason)::text,'UTF8')
- FROM notification_incidents WHERE version>$2`, h.destination[:], after)
+    'reason',reason)))
+ WHERE version>$2`, h.destination[:], after)
 	return err
 }
+
+// Transfer and clear in one statement, separately from scanning. If the
+// outbox insert fails, the pending snapshots survive on committed incidents.
+// Each replica can transfer any destination. Only its owner can claim it.
+const stageWebhooks = `WITH pending AS MATERIALIZED (
+ SELECT id,webhook_pending FROM notification_incidents
+ WHERE webhook_pending IS NOT NULL ORDER BY version LIMIT 100 FOR UPDATE SKIP LOCKED
+), queued AS (
+ INSERT INTO notification_outbox(version,incident_id,destination,body,expires_at)
+ SELECT (entry->'body'->>'version')::bigint, p.id,
+        decode(entry->>'destination','hex'),convert_to((entry->'body')::text,'UTF8'),
+        (entry->'body'->>'occurred_at')::timestamptz + interval '24 hours'
+ FROM pending p CROSS JOIN LATERAL jsonb_array_elements(p.webhook_pending) AS entries(entry)
+ WHERE (entry->'body'->>'occurred_at')::timestamptz>now()-interval '24 hours'
+)
+UPDATE notification_incidents i SET webhook_pending=NULL FROM pending p WHERE i.id=p.id`
 
 // Claim one attempt without holding a connection during HTTP. An expired
 // claim can be retried after a crash. The attempt number fences late ACKs.
@@ -115,6 +132,14 @@ UPDATE notification_outbox target SET attempts=target.attempts+1,due_at=now()+in
 FROM due WHERE target.version=due.version
 RETURNING target.version,target.attempts,target.body`
 
+// DeliveryExhausted contains only safe metadata for the application logger.
+type DeliveryExhausted struct {
+	Version int64
+	Status  int
+}
+
+func (e *DeliveryExhausted) Error() string { return "incident webhook attempts exhausted" }
+
 // DeliverNext returns false when no event is ready. Failed HTTP requests
 // are rescheduled here. Never log or propagate transport errors containing
 // endpoint URLs or response content.
@@ -127,6 +152,10 @@ func (s *Store) DeliverNext(parent context.Context) (bool, error) {
 	var attempt int
 	var body []byte
 	claim, cancel := context.WithTimeout(parent, 3*time.Second)
+	if _, err := s.pool.Exec(claim, stageWebhooks); err != nil {
+		cancel()
+		return false, err
+	}
 	err := s.pool.QueryRow(claim, claimWebhook, h.destination[:]).Scan(&version, &attempt, &body)
 	cancel()
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -145,41 +174,18 @@ func (s *Store) DeliverNext(parent context.Context) (bool, error) {
 	}
 	ack, cancel := context.WithTimeout(parent, 3*time.Second)
 	defer cancel()
-	if sendErr != nil || status < 200 || status >= 300 {
+	failed := sendErr != nil || status < 200 || status >= 300
+	if failed {
 		if attempt < 5 {
 			delay := [...]int{15, 60, 300, 900}[attempt-1]
 			_, err = s.pool.Exec(ack, `UPDATE notification_outbox SET due_at=now()+make_interval(secs=>$3)
      WHERE version=$1 AND attempts=$2`, version, attempt, delay)
 			return true, err
 		}
-		log.Printf("incident webhook exhausted attempts version=%d status=%d", version, status)
 	}
-	_, err = s.pool.Exec(ack, `DELETE FROM notification_outbox WHERE version=$1 AND attempts=$2`, version, attempt)
+	removed, err := s.pool.Exec(ack, `DELETE FROM notification_outbox WHERE version=$1 AND attempts=$2`, version, attempt)
+	if failed && err == nil && removed.RowsAffected() == 1 {
+		return true, &DeliveryExhausted{Version: version, Status: status}
+	}
 	return true, err
-}
-
-// RunWebhooks uses a dedicated loop, independent of the notification scan,
-// the conversion queue and the Sentry transport.
-func (s *Store) RunWebhooks(ctx context.Context) {
-	if s.hook == nil {
-		return
-	}
-	timer := time.NewTimer(0)
-	defer timer.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-timer.C:
-			sent, err := s.DeliverNext(ctx)
-			if err != nil && ctx.Err() == nil {
-				log.Print("incident webhook queue unavailable")
-			}
-			delay := 2 * time.Second
-			if sent && err == nil {
-				delay = 100 * time.Millisecond
-			}
-			timer.Reset(delay)
-		}
-	}
 }

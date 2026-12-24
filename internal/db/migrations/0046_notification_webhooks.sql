@@ -1,5 +1,9 @@
--- The scanner publishes each transition in its existing transaction. Only
--- a destination digest and the exact public payload survive a restart.
+-- Only the opening and closing snapshots can be pending. Delivery workers
+-- transfer them separately so a queue error cannot roll back the inbox.
+ALTER TABLE notification_incidents ADD COLUMN webhook_pending jsonb;
+CREATE INDEX notification_pending_hooks ON notification_incidents(version)
+    WHERE webhook_pending IS NOT NULL;
+
 CREATE TABLE notification_outbox (
     version bigint PRIMARY KEY,
     incident_id uuid NOT NULL REFERENCES notification_incidents(id) ON DELETE CASCADE,

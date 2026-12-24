@@ -176,6 +176,7 @@ A delivery uses `Content-Type: application/json`. An example opening follows.
 
 ```json
 {
+  "event_id": "8b951661-9568-4d33-ae02-a972a656be1a",
   "event": "incident.opened",
   "incident_id": "3261c889-8575-47ef-9637-25da747de97b",
   "version": "42",
@@ -203,12 +204,16 @@ and file data, links, raw errors and secrets.
    literal period and the exact request bytes. Compare its lowercase hex
    digest to `X-OctoConv-Signature` using a constant-time comparison before
    parsing JSON. Re-serializing JSON changes the signed bytes.
-3. Deduplicate on `(incident_id, version)` and accept a closure even if the
-   opening never arrived. Acknowledge accepted events and duplicates with
-   HTTP 2xx within ten seconds.
+3. Deduplicate on `event_id` and accept a closure even if the opening never
+   arrived. Acknowledge accepted events and duplicates with HTTP 2xx within
+   ten seconds. Retries and restored snapshots keep the same `event_id`.
+   A new transition after restoring an older database can reuse an incident
+   ID and version, but receives a fresh `event_id`.
 
-Core stores each event in PostgreSQL with the incident transition. Delivery
-runs asynchronously. Network errors, timeouts and non-2xx responses allow
+Core saves up to two pending snapshots on each incident in PostgreSQL.
+A separate dispatcher moves them to the delivery queue. If the queue write
+fails, the incident and its pending snapshots remain available. The dispatcher
+retries the transfer until the snapshots expire. Delivery runs asynchronously. Network errors, timeouts and non-2xx responses allow
 up to five attempts with delays of 15 seconds, 1 minute, 5 minutes and
 15 minutes. Each attempt has a fresh timestamp and signature. A crash
 can cause redelivery after the 30-second claim expires. An opening takes

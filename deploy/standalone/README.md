@@ -503,8 +503,9 @@ NOTIFICATION_WEBHOOK_URL=https://alerts.example.org/octoconv
 NOTIFICATION_WEBHOOK_SECRET_FILE=/absolute/path/to/incident-hook/signing-key
 ```
 
-The [delivery contract](../../docs/API.md#incident-webhook) describes
-signature verification, event fields, ordering and retries. The host controls
+Deduplicate deliveries using `event_id`. The
+[delivery contract](../../docs/API.md#incident-webhook) describes signature
+verification, event fields, ordering and retries. The host controls
 the destination. Choose an HTTPS URL with a trusted certificate and no
 credentials, query or fragment.
 

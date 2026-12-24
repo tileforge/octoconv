@@ -167,7 +167,7 @@ func (s *Store) Scan(parent context.Context, storage Storage) error {
 			return err
 		}
 		// Scan holds the rule lock until commit. No other scanner can
-		// publish a version between this watermark and the outbox insert.
+		// publish a version between this watermark and event capture.
 		var before int64
 		if s.hook != nil {
 			if err = tx.QueryRow(ctx, `SELECT coalesce(max(version),0) FROM notification_incidents`).Scan(&before); err != nil {
@@ -219,7 +219,7 @@ func (s *Store) Scan(parent context.Context, storage Storage) error {
 			}
 		}
 		if s.hook != nil {
-			return s.hook.enqueue(ctx, tx, before)
+			return s.hook.capture(ctx, tx, before)
 		}
 		return nil
 	})

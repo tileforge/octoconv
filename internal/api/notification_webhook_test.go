@@ -9,6 +9,9 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tileforge/octoconv/internal/notifications"
 	"github.com/tileforge/octoconv/internal/webhook"
@@ -82,24 +85,24 @@ func TestNotificationWebhookLifecycle(t *testing.T) {
 	scan()
 	deliver(false)
 	exec(`UPDATE notification_incidents SET started_at=now()-interval '2 minutes'`)
-	// Simulate a failed enqueue. Opening the incident without also logging
-	// its delivery would permanently lose the transition.
-	exec(`UPDATE notification_rules SET checked_at=NULL;
- ALTER TABLE notification_outbox ADD CONSTRAINT reject_enqueue CHECK(false)`)
-	if err := store.Scan(ctx, &notificationStorage{}); err == nil {
-		t.Fatal("expected enqueue rollback")
+	// An unavailable delivery table must not block opening the incident,
+	// notifying the offline observer or later closing the same incident.
+	opened := 0
+	store.SetOfflineObserver(func(string, string) { opened++ })
+	exec(`ALTER TABLE notification_outbox ADD CONSTRAINT reject_enqueue CHECK(false)`)
+	scan()
+	if sent, err := store.DeliverNext(ctx); err == nil || sent || opened != 1 {
+		t.Fatal("queue failure did not preserve offline alert")
 	}
-	var opened bool
-	if err := pool.QueryRow(ctx, `SELECT opened_at IS NOT NULL FROM notification_incidents WHERE worker_id=$1`, id).Scan(&opened); err != nil || opened {
-		t.Fatal("opening escaped rollback")
+	exec(`UPDATE worker_identities SET operator_paused=true WHERE worker_id=$1`, id)
+	scan()
+	var closed bool
+	if err := pool.QueryRow(ctx, `SELECT closed_at IS NOT NULL AND jsonb_array_length(webhook_pending)=2 FROM notification_incidents WHERE worker_id=$1`, id).Scan(&closed); err != nil || !closed || opened != 1 {
+		t.Fatal("missing committed lifecycle during queue outage")
 	}
 	exec(`ALTER TABLE notification_outbox DROP CONSTRAINT reject_enqueue`)
 	scan()
-	scan()
 	deliver(true)
-	deliver(false)
-	exec(`UPDATE worker_identities SET operator_paused=true WHERE worker_id=$1`, id)
-	scan()
 	deliver(false)
 	// No transport runs while disabled, nor may another destination inherit
 	// pending traffic when an administrator changes the URL.
@@ -124,6 +127,22 @@ func TestNotificationWebhookLifecycle(t *testing.T) {
 		close["event"] != "incident.closed" || close["reason"] != "inactive" || close["incident_id"] != open["incident_id"] || close["version"] == open["version"] {
 		t.Fatal("wrong lifecycle")
 	}
+	if open["event_id"] == nil || close["event_id"] == nil || open["event_id"] == close["event_id"] {
+		t.Fatal("missing unique event identities")
+	}
+	// Simulate restoring an open incident and its previous sequence position.
+	// The same version may be reissued for a different subsequent closure.
+	exec(`UPDATE notification_incidents SET closed_at=NULL,reason='',version=$1::text::bigint WHERE worker_id=$2`, open["version"], id)
+	exec(`SELECT setval('notification_version',$1::text::bigint,false)`, close["version"])
+	exec(`UPDATE notification_rules SET offline_minutes=0`)
+	exec(`UPDATE worker_identities SET operator_paused=false WHERE worker_id=$1`, id)
+	scan()
+	deliver(true)
+	var restored map[string]any
+	if len(bodies) != 4 || json.Unmarshal([]byte(bodies[3]), &restored) != nil || restored["version"] != close["version"] || restored["incident_id"] != close["incident_id"] || restored["event_id"] == close["event_id"] || restored["reason"] != "rule" {
+		t.Fatal("new closure reused the pre-restore event identity")
+	}
+
 }
 
 func TestNotificationWebhookFencingAndExpiry(t *testing.T) {
@@ -180,8 +199,10 @@ func TestNotificationWebhookFencingAndExpiry(t *testing.T) {
 	scan()
 	for _, seconds := range []int{60, 300, 900, 0} {
 		exec(`UPDATE notification_outbox SET due_at=now()`)
-		if ok, err := store.DeliverNext(ctx); !ok || err != nil {
-			t.Fatalf("delivery: %v", err)
+		ok, err := store.DeliverNext(ctx)
+		var exhausted *notifications.DeliveryExhausted
+		if !ok || seconds != 0 && err != nil || seconds == 0 && (!errors.As(err, &exhausted) || exhausted.Status != 500) {
+			t.Fatalf("unexpected delivery result: %v", err)
 		}
 		if seconds != 0 {
 			var delay float64
@@ -197,6 +218,9 @@ func TestNotificationWebhookFencingAndExpiry(t *testing.T) {
 	scan()
 	exec(`UPDATE notification_incidents SET started_at=now()-interval '2 minutes' WHERE closed_at IS NULL`)
 	scan()
+	if ok, err := store.DeliverNext(ctx); !ok || err != nil {
+		t.Fatal("missing delivery for expiry test")
+	}
 	exec(`UPDATE notification_outbox SET expires_at=now()-interval '1 second'`)
 	if ready, err := store.DeliverNext(ctx); ready || err != nil {
 		t.Fatal("expired event replayed")
@@ -207,5 +231,92 @@ func TestNotificationWebhookFencingAndExpiry(t *testing.T) {
 	var n int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM notification_outbox`).Scan(&n); err != nil || n != 0 {
 		t.Fatal("outbox did not drain")
+	}
+}
+
+func TestNotificationWebhookConcurrentClaim(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	pool := isolatedAdminPool(t)
+	other, err := pgxpool.NewWithConfig(ctx, pool.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	first := notifications.New(pool, nil)
+	second := notifications.New(other, nil)
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+	sender := incidentSender(func(ctx context.Context, _ string, _ []byte, _ int64, _ string) (int, error) {
+		started <- struct{}{}
+		select {
+		case <-release:
+			return 204, nil
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		}
+	})
+	env := map[string]string{"NOTIFICATION_WEBHOOK_URL": "https://notify.invalid/events", "NOTIFICATION_WEBHOOK_SECRET": incidentSecret}
+	hook, err := notifications.NewWebhook(func(k string) string { return env[k] }, sender)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.SetWebhook(hook)
+	second.SetWebhook(hook)
+	bucket := &notificationStorage{down: true}
+	if err = first.Scan(ctx, bucket); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, `UPDATE notification_incidents SET started_at=now()-interval '2 minutes';
+ UPDATE notification_rules SET checked_at=NULL`); err != nil {
+		t.Fatal(err)
+	}
+	if err = first.Scan(ctx, bucket); err != nil {
+		t.Fatal(err)
+	}
+	// Stage the due event without claiming it using a different destination.
+	env["NOTIFICATION_WEBHOOK_URL"] = "https://notify.invalid/other"
+	otherHook, err := notifications.NewWebhook(func(k string) string { return env[k] }, sender)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staging := notifications.New(pool, nil)
+	staging.SetWebhook(otherHook)
+	if ok, err := staging.DeliverNext(ctx); ok || err != nil {
+		t.Fatalf("unexpected staging result: %v", err)
+	}
+	type result struct {
+		sent bool
+		err  error
+	}
+	done := make(chan result, 2)
+	start := make(chan struct{})
+	for _, store := range []*notifications.Store{first, second} {
+		go func() {
+			<-start
+			ok, err := store.DeliverNext(ctx)
+			done <- result{ok, err}
+		}()
+	}
+	close(start)
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("no sender")
+	}
+	select {
+	case <-started:
+		close(release)
+		t.Fatal("two simultaneous sends for one event")
+	case r := <-done:
+		close(release)
+		if r.sent || r.err != nil {
+			t.Fatal("expected one idle dispatcher")
+		}
+	case <-ctx.Done():
+		t.Fatal("claim remained locked during HTTP")
+	}
+	if r := <-done; !r.sent || r.err != nil {
+		t.Fatalf("missing successful delivery: %v", r.err)
 	}
 }
