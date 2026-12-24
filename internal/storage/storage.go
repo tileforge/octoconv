@@ -243,6 +243,14 @@ func (c *Client) SetRetention(ctx context.Context, uploads, results int) error {
 // Ping is a lightweight, read-only probe of the configured bucket for the
 // health endpoint (D-16). It never writes or reads object data.
 func (c *Client) Ping(ctx context.Context) error {
+	if _, err := c.mc.BucketExists(ctx, c.bucket); err != nil {
+		return fmt.Errorf("ping bucket %q: %w", c.bucket, err)
+	}
+	return nil
+}
+
+// CheckBucket additionally checks presence without changing existing liveness probes.
+func (c *Client) CheckBucket(ctx context.Context) error {
 	exists, err := c.mc.BucketExists(ctx, c.bucket)
 	if err != nil {
 		return fmt.Errorf("ping bucket %q: %w", c.bucket, err)

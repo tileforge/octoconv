@@ -55,6 +55,22 @@ func (p redisPinger) Ping(ctx context.Context) error {
 	return p.client.Ping(ctx).Err()
 }
 
+// Do not put alert evaluation on the worker heartbeat or assignment path.
+func runNotifications(ctx context.Context, s *notifications.Store, bucket notifications.Storage) {
+	timer := time.NewTicker(15 * time.Second)
+	defer timer.Stop()
+	for {
+		if err := s.Scan(ctx, bucket); err != nil && ctx.Err() == nil {
+			log.Printf("notification scan failed: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+	}
+}
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -330,9 +346,9 @@ func main() {
 	srv.SetStorageAdmin(storageAdmin)
 	srv.SetServerSettings(settings.NewStore(pool))
 	if len(operatorIDs) > 0 {
-		inbox := notifications.New(pool)
+		inbox := notifications.New(pool, operatorIDs)
 		srv.SetNotifications(inbox)
-		go inbox.Run(ctx, store)
+		go runNotifications(ctx, inbox, store)
 	}
 	srv.SetCapabilityCatalog(workerCatalog)
 	srv.SetWorkerAdmin(workerCatalog)

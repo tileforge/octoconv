@@ -25,7 +25,7 @@ func TestObjectExistsDistinguishesMissingFromFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 			client := &Client{mc: mc, bucket: "test-bucket"}
-			if err := client.Ping(t.Context()); (err == nil) != (status == 200) {
+			if err := client.CheckBucket(t.Context()); (err == nil) != (status == 200) {
 				t.Fatalf("bucket probe for %d: %v", status, err)
 			}
 			exists, err := client.ObjectExists(context.Background(), "uploads/source")

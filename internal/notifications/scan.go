@@ -3,32 +3,13 @@ package notifications
 import (
 	"context"
 	"errors"
-	"log"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
-type Storage interface{ Ping(context.Context) error }
-
-const interval = 15 * time.Second
-
-// Do not put alert evaluation on the worker heartbeat or assignment path.
-func (s *Store) Run(ctx context.Context, storage Storage) {
-	timer := time.NewTicker(interval)
-	defer timer.Stop()
-	for {
-		if err := s.Scan(ctx, storage); err != nil && ctx.Err() == nil {
-			log.Printf("notification scan failed: %v", err)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-timer.C:
-		}
-	}
-}
+type Storage interface{ CheckBucket(context.Context) error }
 
 type observation struct {
 	Worker             uuid.UUID
@@ -213,7 +194,7 @@ func (s *Store) Scan(parent context.Context, storage Storage) error {
 		failed := false
 		if r.Storage > 0 {
 			probe, stop := context.WithTimeout(ctx, 2*time.Second)
-			failed = storage.Ping(probe) != nil
+			failed = storage.CheckBucket(probe) != nil
 			stop()
 		}
 		if err = update(ctx, tx, prev, condition{kind: "storage", source: "storage", threshold: r.Storage, delay: r.Storage, breach: failed}); err != nil {

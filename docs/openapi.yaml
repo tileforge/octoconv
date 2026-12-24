@@ -125,10 +125,12 @@ components:
         expires: {type: [string, "null"], format: date-time}
     Notification:
       type: object
-      required: [id, version, worker_id, capability, engine, kind, source, threshold, started_at, opened_at, changed_at, closed_at, reason, initial, sample, acknowledged_at, owner, mine, read]
+      required: [id, version, assignment, claimable, worker_id, capability, engine, kind, source, threshold, started_at, opened_at, changed_at, closed_at, reason, initial, sample, acknowledged_at, owner, mine, read]
       properties:
         id: {type: string, format: uuid}
         version: {type: string, pattern: '^[1-9][0-9]*$'}
+        assignment: {type: string, format: uuid, description: Changes every time ownership changes.}
+        claimable: {type: boolean, description: Open incident without a current operator owner.}
         worker_id: {type: string, format: uuid, description: Zero UUID for storage.}
         capability: {type: string}
         engine: {type: string}
@@ -3803,8 +3805,9 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [action, version]
+              required: [action, version, assignment]
               properties:
+                assignment: {type: string, format: uuid}
                 action: {type: string, enum: [read, unread, claim, release]}
                 version: {type: string, pattern: '^[1-9][0-9]*$'}
       responses:
@@ -4202,6 +4205,7 @@ paths:
       summary: Read committed administrative changes
       description: Operator-only. Latest event IDs first. Use next_cursor to continue with the same filters.
       parameters:
+        - {name: include, in: query, description: Include notification events in the combined audit stream., schema: {type: string, enum: [notifications]}}
         - {name: category, in: query, schema: {type: string, enum: [client, key, limits, worker, preset, workflow, job, storage, settings, notifications]}}
         - {name: source, in: query, schema: {type: string, enum: [api, cli]}}
         - {name: period, in: query, description: Inclusive UTC days ending today. Omit for all time., schema: {type: string, enum: [today, 7d, 30d]}}

@@ -15,9 +15,14 @@ import (
 	"github.com/tileforge/octoconv/internal/audit"
 )
 
-type Store struct{ pool *pgxpool.Pool }
+type Store struct {
+	pool      *pgxpool.Pool
+	operators map[uuid.UUID]struct{}
+}
 
-func New(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
+func New(pool *pgxpool.Pool, operators map[uuid.UUID]struct{}) *Store {
+	return &Store{pool: pool, operators: operators}
+}
 
 var (
 	ErrChanged = errors.New("notification changed")
@@ -98,6 +103,8 @@ type Sample struct {
 }
 
 type Incident struct {
+	Assignment   uuid.UUID  `json:"assignment"`
+	Claimable    bool       `json:"claimable"`
 	ID           uuid.UUID  `json:"id"`
 	Version      string     `json:"version"`
 	Worker       uuid.UUID  `json:"worker_id"`
@@ -153,14 +160,20 @@ func (s *Store) List(ctx context.Context, actor uuid.UUID, f Filter) (Page, erro
 		if err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT i.id,i.version::text,i.worker_id,i.capability,i.engine,i.kind,i.source,i.threshold,
+		ids := make([]uuid.UUID, 0, len(s.operators))
+		for id := range s.operators {
+			ids = append(ids, id)
+		}
+		rows, err := tx.Query(ctx, `SELECT i.assignment,
+          i.closed_at IS NULL AND (i.acknowledged_by IS NULL OR NOT (i.acknowledged_by=ANY($6::uuid[]))),
+          i.id,i.version::text,i.worker_id,i.capability,i.engine,i.kind,i.source,i.threshold,
    i.started_at,i.opened_at,i.changed_at,i.closed_at,i.reason,i.initial,i.sample,i.acknowledged_at,
    COALESCE((SELECT name FROM clients WHERE id=i.acknowledged_by),''),
    COALESCE(i.acknowledged_by=$1,false),r.version IS NOT DISTINCT FROM i.version`+inbox+`
    AND ($2::text='' OR i.source=$2) AND ($3::bigint=0 OR i.version<$3)
    AND ($4::text='' OR ($4='unread' AND r.version IS DISTINCT FROM i.version)
     OR ($4='active' AND i.closed_at IS NULL) OR ($4='closed' AND i.closed_at IS NOT NULL))
-   ORDER BY i.version DESC LIMIT $5`, actor, f.Source, f.Before, f.State, f.Limit+1)
+   ORDER BY i.version DESC LIMIT $5`, actor, f.Source, f.Before, f.State, f.Limit+1, ids)
 		if err != nil {
 			return err
 		}
@@ -186,15 +199,16 @@ func (s *Store) ReadAll(ctx context.Context, actor uuid.UUID, through int64) err
 	return err
 }
 
-func (s *Store) Act(ctx context.Context, actor, id uuid.UUID, version int64, action string) error {
+func (s *Store) Act(ctx context.Context, actor, id uuid.UUID, version int64, action string, assignment uuid.UUID) error {
 	if actor == uuid.Nil || id == uuid.Nil || version <= 0 {
 		return ErrInvalid
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var open bool
 		var owner *uuid.UUID
-		err := tx.QueryRow(ctx, `SELECT closed_at IS NULL,acknowledged_by FROM notification_incidents
-        WHERE id=$1 AND version=$2 FOR UPDATE`, id, version).Scan(&open, &owner)
+		var generation uuid.UUID
+		err := tx.QueryRow(ctx, `SELECT closed_at IS NULL,acknowledged_by,assignment FROM notification_incidents
+        WHERE id=$1 AND version=$2 FOR UPDATE`, id, version).Scan(&open, &owner, &generation)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrChanged
 		}
@@ -206,22 +220,28 @@ func (s *Store) Act(ctx context.Context, actor, id uuid.UUID, version int64, act
 			_, err = tx.Exec(ctx, `DELETE FROM notification_reads WHERE incident_id=$1 AND client_id=$2`, id, actor)
 			return err
 		case "claim", "release":
-			if !open || owner != nil && *owner != actor {
+			if !open || generation != assignment {
 				return ErrChanged
 			}
-			if (action == "claim") != (owner != nil) {
-				_, err = tx.Exec(ctx, `UPDATE notification_incidents SET
-           acknowledged_by=CASE WHEN $3 THEN $2::uuid END,acknowledged_at=CASE WHEN $3 THEN clock_timestamp() END WHERE id=$1`, id, actor, action == "claim")
-				if err != nil {
-					return err
+			if action == "release" && (owner == nil || *owner != actor) {
+				return ErrChanged
+			}
+			if action == "claim" && owner != nil {
+				if _, active := s.operators[*owner]; active {
+					return ErrChanged
 				}
-				name := "notifications.claimed"
-				if action == "release" {
-					name = "notifications.released"
-				}
-				if err = audit.Record(ctx, tx, audit.Event{Action: name, TargetID: &id}); err != nil {
-					return err
-				}
+			}
+			_, err = tx.Exec(ctx, `UPDATE notification_incidents SET assignment=gen_random_uuid(),
+              acknowledged_by=CASE WHEN $3 THEN $2::uuid END,acknowledged_at=CASE WHEN $3 THEN clock_timestamp() END WHERE id=$1`, id, actor, action == "claim")
+			if err != nil {
+				return err
+			}
+			name := "notifications.claimed"
+			if action == "release" {
+				name = "notifications.released"
+			}
+			if err = audit.Record(ctx, tx, audit.Event{Action: name, TargetID: &id}); err != nil {
+				return err
 			}
 		case "read":
 		default:

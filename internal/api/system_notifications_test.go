@@ -18,7 +18,7 @@ import (
 
 type notificationStorage struct{ down bool }
 
-func (p *notificationStorage) Ping(ctx context.Context) error {
+func (p *notificationStorage) CheckBucket(ctx context.Context) error {
 	if p.down {
 		return errors.New("hidden storage error")
 	}
@@ -30,12 +30,13 @@ const inboxPath = "/v1/system/notifications"
 func TestNotificationLifecycle(t *testing.T) {
 	ctx := t.Context()
 	pool := isolatedAdminPool(t)
-	store := notifications.New(pool)
 	server := newWorkerAdminServer(pool)
 	server.SetAuditLog(audit.NewStore(pool))
 	a := adminFixture{Handler: server.Routes(), token: testClientKey}
 	actor := server.resolver.(*fakeResolver).client.ID
 	other := uuid.New()
+	operators := map[uuid.UUID]struct{}{actor: {}, other: {}}
+	store := notifications.New(pool, operators)
 	exec := func(sql string, args ...any) {
 		t.Helper()
 		if _, err := pool.Exec(ctx, sql, args...); err != nil {
@@ -80,10 +81,10 @@ func TestNotificationLifecycle(t *testing.T) {
 	first := open.Items[0]
 	act := func(action string, item notifications.Incident, code int) {
 		t.Helper()
-		a.call(t, a.token, "POST", inboxPath+"/"+item.ID.String(), fmt.Sprintf(`{"action":"%s","version":"%s"}`, action, item.Version), code)
+		a.call(t, a.token, "POST", inboxPath+"/"+item.ID.String(), fmt.Sprintf(`{"action":"%s","version":"%s","assignment":"%s"}`, action, item.Version, item.Assignment), code)
 	}
 	act("claim", first, 204)
-	act("claim", first, 204)
+	act("claim", first, 409)
 	exec(`INSERT INTO jobs(operation,engine,status,capability_id,capability_version,dispatch_owner,protocol_deadline)
   VALUES('convert','image','queued',$1,1,'protocol',now()+interval '1 hour')`, capability)
 	scan()
@@ -96,10 +97,22 @@ func TestNotificationLifecycle(t *testing.T) {
 		t.Fatal("read state leaked")
 	}
 	num, _ := strconv.ParseInt(first.Version, 10, 64)
-	if err = store.Act(ctx, other, first.ID, num, "release"); !errors.Is(err, notifications.ErrChanged) {
+	if err = store.Act(ctx, other, first.ID, num, "release", p.Items[0].Assignment); !errors.Is(err, notifications.ErrChanged) {
 		t.Fatal("another operator released the claim")
 	}
-	act("release", first, 204)
+	act("release", p.Items[0], 204)
+	act("claim", page("").Items[0], 204)
+	act("release", p.Items[0], 409)
+	// Recreating Core without the old operator grant allows takeover.
+	replacement := notifications.New(pool, map[uuid.UUID]struct{}{other: {}})
+	next, err := replacement.List(ctx, other, notifications.Filter{Limit: 25})
+	if err != nil || !next.Items[0].Claimable {
+		t.Fatal("lost owner blocks takeover")
+	}
+	if err = replacement.Act(audit.Operator(ctx, other, "Other"), other, first.ID, num, "claim", next.Items[0].Assignment); err != nil {
+		t.Fatal(err)
+	}
+	act("release", page("").Items[0], 409)
 	act("unread", first, 204)
 	if len(page("?state=unread").Items) != 1 {
 		t.Fatal("missing unread")
@@ -144,7 +157,10 @@ func TestNotificationLifecycle(t *testing.T) {
 	changed := strings.Replace(body, `"offline_minutes":1`, `"offline_minutes":3`, 1)
 	a.call(t, a.token, "PUT", ruleURL, changed, 200)
 	a.call(t, a.token, "PUT", ruleURL, body, 409)
-	if events := a.events(t, "category=notifications").Events; len(events) != 3 || events[0].Action != "notifications.rules" {
+	if len(a.events(t, "").Events) != 0 || len(a.events(t, "include=notifications").Events) != 5 {
+		t.Fatal("notification audit needs explicit opt-in")
+	}
+	if events := a.events(t, "category=notifications").Events; len(events) != 5 || events[0].Action != "notifications.rules" {
 		t.Fatalf("bad audit %+v", events)
 	}
 	server.operators = nil
@@ -160,7 +176,7 @@ func TestNotificationLifecycle(t *testing.T) {
 func TestNotificationSignals(t *testing.T) {
 	pool := isolatedAdminPool(t)
 	ctx := t.Context()
-	store := notifications.New(pool)
+	store := notifications.New(pool, nil)
 	id, capability := insertListedWorker(t, pool)
 	insertListedSession(t, pool, id, "10 minutes", "1 second")
 	exec := func(sql string, args ...any) {

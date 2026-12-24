@@ -17,7 +17,7 @@ import (
 
 type notificationAdmin interface {
 	List(context.Context, uuid.UUID, notifications.Filter) (notifications.Page, error)
-	Act(context.Context, uuid.UUID, uuid.UUID, int64, string) error
+	Act(context.Context, uuid.UUID, uuid.UUID, int64, string, uuid.UUID) error
 	ReadAll(context.Context, uuid.UUID, int64) error
 	Rules(context.Context) (notifications.Rules, error)
 	Save(context.Context, notifications.Rules) (notifications.Rules, error)
@@ -167,16 +167,17 @@ func (s *Server) handleNotificationAction(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var raw, action string
-	if !clientField(w, r, map[string]any{"version": &raw, "action": &action}) {
+	var assignment uuid.UUID
+	if !clientField(w, r, map[string]any{"version": &raw, "action": &action, "assignment": &assignment}) {
 		return
 	}
 	version, ok := notificationNumber(raw)
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
-	if !ok || err != nil || id == uuid.Nil {
+	if !ok || err != nil || id == uuid.Nil || assignment == uuid.Nil {
 		notificationError(w, notifications.ErrInvalid)
 		return
 	}
-	if err := s.notifications.Act(r.Context(), actor, id, version, action); err != nil {
+	if err := s.notifications.Act(r.Context(), actor, id, version, action, assignment); err != nil {
 		notificationError(w, err)
 		return
 	}

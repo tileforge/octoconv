@@ -48,6 +48,7 @@ CREATE TABLE notification_incidents (
     version bigint UNIQUE,
     initial jsonb NOT NULL,
     sample jsonb NOT NULL,
+    assignment uuid NOT NULL DEFAULT gen_random_uuid(),
     acknowledged_by uuid,
     acknowledged_at timestamptz
 );
@@ -60,12 +61,11 @@ CREATE TABLE notification_reads (
     PRIMARY KEY (incident_id,client_id)
 );
 
-ALTER TABLE operator_events DROP CONSTRAINT operator_events_action_check;
-ALTER TABLE operator_events ADD CONSTRAINT operator_events_action_check CHECK (action IN (
-    'client.created', 'client.enabled', 'client.disabled', 'key.issued', 'key.revoked',
-    'limits.changed', 'limits.mode', 'worker.paused', 'worker.resumed', 'worker.drained',
-    'worker.revoked', 'worker.certificate_revoked', 'worker.invitation_issued', 'worker.invitation_canceled',
-    'preset.created', 'preset.updated', 'preset.deactivated', 'workflow.published', 'job.canceled',
-    'storage.retention_changed', 'job.priority_changed', 'job.paused', 'job.resumed', 'settings.changed',
-    'notifications.rules', 'notifications.claimed', 'notifications.released'
-)) NOT VALID;
+-- Older binaries read all rows of operator_events and use a closed action enum.
+-- Keep new actions separate and share the sequence for opt-in keyset pagination.
+CREATE TABLE notification_events (LIKE operator_events INCLUDING DEFAULTS);
+ALTER TABLE notification_events
+    ALTER COLUMN id SET DEFAULT nextval(pg_get_serial_sequence('operator_events','id')::regclass),
+    ADD PRIMARY KEY(id),
+    ADD CHECK (action IN ('notifications.rules','notifications.claimed','notifications.released')),
+    ADD CHECK (source = 'api' AND actor_id IS NOT NULL);

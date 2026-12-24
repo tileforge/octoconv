@@ -22,6 +22,11 @@ func auditFilters(raw string) (audit.Filter, bool) {
 		}
 		value := values[0]
 		switch key {
+		case "include":
+			if value != "notifications" {
+				return f, false
+			}
+			f.IncludeNotifications = true
 		case "category":
 			switch value {
 			case "client", "key", "limits", "worker", "preset", "workflow", "job", "storage", "settings", "notifications":

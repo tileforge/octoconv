@@ -63,7 +63,12 @@ func Record(ctx context.Context, tx pgx.Tx, event Event) error {
 	if !ok {
 		return nil
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO operator_events
+	table := "operator_events"
+	switch event.Action {
+	case "notifications.rules", "notifications.claimed", "notifications.released":
+		table = "notification_events"
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO `+table+`
    (source,actor_id,actor_name,action,target_id,target_name,details)
    VALUES($1,$2,$3,$4,$5,COALESCE(
       CASE split_part($4::text,'.',1)

@@ -37,7 +37,7 @@ service. Core and PostgreSQL must themselves be running to detect events.
 | Route under `/v1/system/notifications` | Behavior |
 |---|---|
 | `GET /` | Newest first. Filter by `source` (workers, queue, monitoring, storage) or `state` (active, closed, unread). Use `limit` from 1 to 50 and `next_cursor` as `cursor`. |
-| `POST /{id}` | Send `{"version":"42","action":"claim"}` using the observed version. Actions are `read`, `unread`, `claim` and `release`. |
+| `POST /{id}` | Send `{"version":"42","action":"claim","assignment":"613570f2-1be9-440b-89bf-da5a53656b73"}` with the observed version and assignment UUID. Actions are `read`, `unread`, `claim` and `release`. |
 | `POST /read-all` | Send `{"through":"42"}` using `latest` from the last page response. Later openings or closures remain unread. |
 | `GET /rules`, `PUT /rules` | Read or replace all six shared thresholds with the current revision UUID. Set a threshold to zero to disable it. |
 
@@ -45,9 +45,15 @@ Counters and `latest` cover the entire inbox, independently of filtering.
 Versions are decimal strings. A repeated signal updates the sample in the
 existing incident. Opening or closing it publishes a new version.
 Read state is private to an operator client, shared across that client's
-keys. Only the claiming operator can release a claim. A claim does not
+keys. Only the claiming operator can release a claim. Each change renews
+the assignment UUID to protect against stale tabs. If the operator loses
+their grant, another operator can claim the incident when `claimable`
+is true. Keep `OPERATOR_CLIENT_IDS` consistent across replicas. A claim does not
 resolve the incident. Refresh after `409`. Rule edits and ownership changes
-are recorded in the audit log. Closed incidents are retained for 30 days.
+are recorded in the audit log. Use `/v1/system/audit?include=notifications`
+for the combined log, or `?category=notifications` for these events alone.
+The legacy feed excludes new actions, even on binary rollback.
+Closed incidents are retained for 30 days.
 
 | Rule | Initial behavior |
 |---|---|
