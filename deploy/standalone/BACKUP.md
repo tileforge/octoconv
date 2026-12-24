@@ -64,6 +64,10 @@ The restored `.env` uses the supported effective settings. Comments,
 unrelated environment variables, custom overlays, external volume drivers,
 Redis cache, IPC sockets and remote machines' own files are outside this
 snapshot. Keep separate copies of integrations and remote worker settings.
+The Sentry and incident webhook overlays are omitted from the restored
+settings. Keep the webhook signing key separately. PostgreSQL includes
+pending deliveries. Re-enabling the same receiver can resume unexpired
+events, so the receiver should deduplicate on the stored `event_id`.
 No backup is automatically deleted or uploaded.
 
 ## Verify without Docker

@@ -81,6 +81,35 @@ func runNotifications(ctx context.Context, s *notifications.Store, bucket notifi
 	}
 }
 
+// runIncidentWebhooks uses a dedicated loop, independent of the notification scan,
+// the conversion queue and the Sentry transport.
+func runIncidentWebhooks(ctx context.Context, s *notifications.Store, enabled bool) {
+	if !enabled {
+		return
+	}
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			sent, err := s.DeliverNext(ctx)
+			var exhausted *notifications.DeliveryExhausted
+			if errors.As(err, &exhausted) {
+				log.Printf("incident webhook exhausted attempts version=%d status=%d", exhausted.Version, exhausted.Status)
+			} else if err != nil && ctx.Err() == nil {
+				log.Print("incident webhook queue unavailable")
+			}
+			delay := 2 * time.Second
+			if sent && err == nil {
+				delay = 100 * time.Millisecond
+			}
+			timer.Reset(delay)
+		}
+	}
+}
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -90,6 +119,11 @@ func main() {
 		log.Fatalf("diagnostics: %v", err)
 	}
 	defer reporter.Close()
+
+	incidentHook, err := notifications.NewWebhook(os.Getenv, webhook.NewDeliverer())
+	if err != nil {
+		log.Fatalf("incident webhook: %v", err)
+	}
 
 	spillDir := os.TempDir()
 	if removed, err := sweepMultipartSpill(spillDir); err != nil {
@@ -372,7 +406,13 @@ func main() {
 			inbox.SetOfflineObserver(func(engine, capability string) { observeWorker(engine, capability, "offline") })
 		}
 	}
-	go runNotifications(ctx, inbox, store, len(operatorIDs) > 0)
+	inbox.SetWebhook(incidentHook)
+	go runNotifications(ctx, inbox, store, len(operatorIDs) > 0 || incidentHook != nil)
+	hookDone := make(chan struct{})
+	go func() {
+		defer close(hookDone)
+		runIncidentWebhooks(ctx, inbox, incidentHook != nil)
+	}()
 	srv.SetCapabilityCatalog(workerCatalog)
 	srv.SetWorkerAdmin(workerCatalog)
 	wfStore := workflow.NewStore(pool)
@@ -532,6 +572,10 @@ func main() {
 	defer cancel()
 	select {
 	case <-reconcileDone:
+	case <-shutdownCtx.Done():
+	}
+	select {
+	case <-hookDone:
 	case <-shutdownCtx.Done():
 	}
 	if workerSrv != nil {

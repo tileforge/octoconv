@@ -16,6 +16,7 @@ import (
 )
 
 type Store struct {
+	hook      *Webhook
 	offline   func(engine, capability string)
 	pool      *pgxpool.Pool
 	operators map[uuid.UUID]struct{}

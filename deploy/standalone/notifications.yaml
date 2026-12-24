@@ -1,0 +1,11 @@
+# Opt in by appending :notifications.yaml to the Standalone Compose files.
+services:
+  core:
+    environment:
+      NOTIFICATION_WEBHOOK_URL: "${NOTIFICATION_WEBHOOK_URL:?Set the incident receiver URL}"
+      NOTIFICATION_WEBHOOK_SECRET_FILE: /run/secrets/incident-signing-key
+    secrets:
+      - incident-signing-key
+secrets:
+  incident-signing-key:
+    file: "${NOTIFICATION_WEBHOOK_SECRET_FILE:?Set the path of the incident signing key}"

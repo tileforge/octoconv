@@ -52,9 +52,8 @@ def project_name(value):
 
 
 def backup_files(files):
-    # Diagnostics are a host decision. Restore with external delivery off
-    # even if the target host has a different SENTRY_DSN in its environment.
-    return [name for name in files if name != "sentry.yaml"]
+    # External delivery is a host decision. Restore with both integrations off.
+    return [name for name in files if name not in {"sentry.yaml", "notifications.yaml"}]
 
 
 def settings_text(meta, project):

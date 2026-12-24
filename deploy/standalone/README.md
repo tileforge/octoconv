@@ -470,6 +470,55 @@ store and optional certificate expiry. Alerts and shared thresholds are
 stored in PostgreSQL. No external notification account is needed.
 Use an independent health check to detect a complete Core or database outage.
 
+### Incident webhook
+
+To send opening and closing events to a trusted HTTPS service, configure
+Core on the host. No extra worker, operator login or browser tab is needed.
+The feature is off by default. Use a dedicated signing key, separate from
+client webhooks and API keys. Make it readable by Core's unprivileged user.
+Keep it outside the checkout in a private host directory. For example,
+create a new key once on the Docker host.
+
+```sh
+(
+  set -eC
+  umask 077
+  dir="$HOME/.config/octoconv/incident-hook"
+  mkdir -p "$dir"
+  chmod 700 "$dir"
+  openssl rand -hex 32 > "$dir/signing-key"
+  chmod 444 "$dir/signing-key"
+)
+```
+
+The directory restricts access on the host. Compose mounts only the file
+read-only in Core. Share the line of text securely with your receiver.
+Append `:notifications.yaml` to the existing `COMPOSE_FILE` in
+`deploy/standalone/.env`. Keep all existing overlays. A base installation
+would use the following settings with its own endpoint and absolute key path.
+
+```dotenv
+COMPOSE_FILE=compose.yaml:notifications.yaml
+NOTIFICATION_WEBHOOK_URL=https://alerts.example.org/octoconv
+NOTIFICATION_WEBHOOK_SECRET_FILE=/absolute/path/to/incident-hook/signing-key
+```
+
+Deduplicate deliveries using `event_id`. The
+[delivery contract](../../docs/API.md#incident-webhook) describes signature
+verification, event fields, ordering and retries. The host controls
+the destination. Choose an HTTPS URL with a trusted certificate and no
+credentials, query or fragment.
+
+After upgrading Core, use a maintenance window for enabling, disabling or
+changing the webhook. Stop new submissions, [pause affected roles](#pause-for-maintenance)
+and wait for `ACTIVE` to reach zero. From `deploy/standalone` run
+`docker compose up -d --no-deps --force-recreate --wait core`. If the workspace
+is running, run `docker compose restart ui` and check `GET /v1/formats` on the
+workspace origin. Verify worker sessions and resume only the roles you paused.
+To disable, remove `:notifications.yaml` and both variables before this procedure.
+Restores omit external delivery settings. Keep the key and receiver configuration
+separately. Unexpired deliveries can resume if the same URL is re-enabled.
+
 ### Operator audit log
 
 Open **Журнал** to review committed changes to client access, keys, quotas,

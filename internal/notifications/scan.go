@@ -166,6 +166,14 @@ func (s *Store) Scan(parent context.Context, storage Storage) error {
 		if err = tx.QueryRow(ctx, `UPDATE notification_rules SET checked_at=now() WHERE singleton RETURNING checked_at`).Scan(&now); err != nil {
 			return err
 		}
+		// Scan holds the rule lock until commit. No other scanner can
+		// publish a version between this watermark and event capture.
+		var before int64
+		if s.hook != nil {
+			if err = tx.QueryRow(ctx, `SELECT coalesce(max(version),0) FROM notification_incidents`).Scan(&before); err != nil {
+				return err
+			}
+		}
 		prev := map[key]current{}
 		rows, err := tx.Query(ctx, `SELECT worker_id,kind,id,opened_at IS NOT NULL,threshold
     FROM notification_incidents WHERE closed_at IS NULL`)
@@ -210,6 +218,9 @@ func (s *Store) Scan(parent context.Context, storage Storage) error {
 				return err
 			}
 		}
+		if s.hook != nil {
+			return s.hook.capture(ctx, tx, before)
+		}
 		return nil
 	})
 	if err == nil {
@@ -228,5 +239,10 @@ func (s *Store) Expire(parent context.Context) error {
 	_, err := s.pool.Exec(ctx, `DELETE FROM notification_incidents WHERE id IN
        (SELECT id FROM notification_incidents WHERE closed_at<now()-interval '30 days'
        ORDER BY closed_at LIMIT 200 FOR UPDATE SKIP LOCKED)`)
+	if err != nil {
+		return err
+	}
+	_, err = s.pool.Exec(ctx, `DELETE FROM notification_outbox WHERE version IN
+     (SELECT version FROM notification_outbox WHERE expires_at<=now() ORDER BY expires_at LIMIT 200 FOR UPDATE SKIP LOCKED)`)
 	return err
 }
