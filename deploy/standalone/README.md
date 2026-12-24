@@ -135,8 +135,8 @@ The default installation runs without the UI.
 ### Build the operator UI locally
 
 For monitoring charts, client administration, limits, usage reports,
-active jobs, the audit log, storage management, optional remote enrollment
-and conversion previews, use the [pinned UI source](ui-source.yaml).
+active jobs, queue controls, the audit log, storage management, optional
+remote enrollment and conversion previews, use the [pinned UI source](ui-source.yaml).
 In a new dedicated Core checkout run
 
 ```sh
@@ -424,6 +424,11 @@ no earlier history. Upgrade the management commands along with Core.
 The default released UI v0.4.0 does not have the audit tab.
 
 ### Queue controls
+
+Open **Очередь** with an operator key in the [pinned UI](#build-the-operator-ui-locally).
+Search by client or job ID and filter by engine, priority and state.
+Use the history icon to check changes for a particular job. The released
+UI v0.4.0 does not include this section.
 
 The [operator queue](../../docs/API.md#operator-queue) controls waiting
 Worker Protocol jobs across clients. Operators can change priority, pause,
