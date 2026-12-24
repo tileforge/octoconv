@@ -57,7 +57,9 @@ worker processes and background tasks are outside this reporting scope.
 
 When both options are enabled, authenticated `GET /v1/formats` returns
 `X-Octoconv-Diagnostics: v1`. `POST /v1/diagnostics/ui` requires the normal
-API key and has an additional limit of 10 attempts per client per minute.
+API key. Enabled reports have separate limits of 20 attempts per IP and 10 per
+client per minute, capped at the configured API rates. They do not spend the
+ordinary IP or client budgets. Disabled hosts retain the shared API limits.
 Send all six fields exactly once in a JSON object of at most 8 KiB.
 
 ```json

@@ -87,7 +87,7 @@ func main() {
 
 	reporter, err := diagnostics.New(os.Getenv)
 	if err != nil {
-		log.Fatal(err)
+		log.Fatalf("diagnostics: %v", err)
 	}
 	defer reporter.Close()
 

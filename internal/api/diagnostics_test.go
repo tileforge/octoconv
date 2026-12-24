@@ -38,6 +38,10 @@ func TestDiagnosticsUI(t *testing.T) {
 			}
 			s := newWorkerAdminServer(nil)
 			s.SetDiagnostics(reporter)
+			s.ipRateRPM, s.clientRateRPM = 20, 10
+			if mode != "ui" {
+				s.ipRateRPM = 3
+			}
 			a := adminFixture{Handler: s.Routes(), token: testClientKey}
 			a.call(t, "", "POST", path, body, 401)
 			flag := a.call(t, a.token, "GET", "/v1/formats", "", 200).Header().Get(header)
@@ -46,6 +50,7 @@ func TestDiagnosticsUI(t *testing.T) {
 					t.Fatal("advertised when disabled")
 				}
 				a.call(t, a.token, "POST", path, body, 404)
+				a.call(t, a.token, "GET", "/v1/formats", "", 429)
 				reporter.Close()
 				if len(events) != 0 {
 					t.Fatal("disabled endpoint emitted an event")
@@ -65,6 +70,16 @@ func TestDiagnosticsUI(t *testing.T) {
 				a.call(t, a.token, "POST", path, body, 204)
 			}
 			a.call(t, a.token, "POST", path, body, 429)
+			// Twelve report attempts so far. Exhaust the proxy-IP bucket too.
+			for range 8 {
+				a.call(t, "", "POST", path, body, 401)
+			}
+			a.call(t, "", "POST", path, body, 429)
+			// Normal API traffic has used only one of its ten client slots.
+			for range 9 {
+				a.call(t, a.token, "GET", "/v1/formats", "", 200)
+			}
+			a.call(t, a.token, "GET", "/v1/formats", "", 429)
 			reporter.Close()
 			if len(events) != 2 {
 				t.Fatalf("got %d events", len(events))

@@ -220,7 +220,7 @@ no worker credentials, database access or signing volumes.
 For the **Воркеры** tab, follow [Web access for operators](#web-access-for-operators).
 Use a dedicated operator client. Ordinary keys retain the task and format views.
 
-This profile is for a local workspace. Core counts `/v1` requests from one
+This profile is for a local workspace. Core counts regular `/v1` requests from one
 UI proxy together before authentication (60 requests per minute by default).
 A busy tab can cause HTTP 429 in other tabs or clients using that proxy.
 Wait for the interval in `Retry-After` before retrying. Core ignores
@@ -272,10 +272,22 @@ Set `SENTRY_UI_ENABLED=true` to also accept sanitized workspace errors.
 Set `SENTRY_TRACES_SAMPLE_RATE=0.1` to time about one in ten successful
 requests. See [reported data and limits](../../docs/API.md#optional-sentry-diagnostics).
 
-After installing the updated Core, run `docker compose up -d --no-deps core`
-from `deploy/standalone` and reload the workspace. To stop reporting, remove
-`:sentry.yaml` and the Sentry variables and repeat that command. Backups omit
-the overlay and its settings. Enable them explicitly again after a restore.
+To disable reporting, remove `:sentry.yaml` and the Sentry variables.
+Use the same procedure for either change after installing the updated Core.
+
+1. Schedule a maintenance window. Stop new submissions,
+   [pause the affected roles](#pause-for-maintenance) and check that
+   `ACTIVE` is zero for each role before replacing Core.
+2. From `deploy/standalone` run `docker compose up -d --no-deps --wait core`.
+3. If the workspace is running, run `docker compose restart ui` so its proxy
+   resolves Core again. Reload the workspace and verify that `GET /v1/formats`
+   through the workspace origin succeeds. The `X-Octoconv-Diagnostics: v1`
+   header appears only when browser reports are enabled.
+4. Check worker sessions and resume only the roles you paused.
+
+Enabled UI reporting has separate per-IP and per-client request limits.
+Backups omit the overlay and its settings. Enable them explicitly again
+after a restore.
 
 ## Choose more workers
 

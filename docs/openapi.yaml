@@ -2849,7 +2849,7 @@ paths:
     post:
       operationId: reportUIError
       summary: Report an unhandled workspace error when the host enables UI diagnostics
-      description: Authenticated. Limited to 10 attempts per client per minute in addition to API limits. Accepts no custom text, URLs or attachments.
+      description: Authenticated. When enabled, separate budgets allow up to 20 attempts per IP and 10 per client per minute, capped at the configured API rates. Accepts no custom text, URLs or attachments.
       requestBody:
         required: true
         content:

@@ -9,7 +9,7 @@ import (
 )
 
 // Routes builds the chi router for the API. /healthz stays outside the /v1
-// group and requires no API key (D-09); every /v1 route requires a valid key
+// routes and requires no API key (D-09); every /v1 route requires a valid key
 // via auth.Middleware — hard cutover (D-08), no unauthenticated path.
 //
 // The /v1 middleware order is deliberate: ratelimit.ByIP runs FIRST as a
@@ -45,10 +45,19 @@ func (s *Server) Routes() chi.Router {
 	}
 
 	r.Get("/healthz", s.handleHealth)
+	// Isolate optional error bursts from jobs, including when multiple clients
+	// share one proxy IP. Disabled hosts retain the original shared budget.
+	budget := func(ip, client int) chi.Middlewares {
+		return chi.Middlewares{ratelimit.ByIP(ip), auth.Middleware(s.resolver), ratelimit.PerClient(client)}
+	}
+	ordinary := budget(s.ipRateRPM, s.clientRateRPM)
+	reports := ordinary
+	if s.diagnostics.UIEnabled() {
+		reports = budget(min(20, s.ipRateRPM), min(10, s.clientRateRPM))
+	}
+	r.With(reports...).Post("/v1/diagnostics/ui", s.handleUIDiagnostics)
 	r.Route("/v1", func(r chi.Router) {
-		r.Use(ratelimit.ByIP(s.ipRateRPM))
-		r.Use(auth.Middleware(s.resolver))
-		r.Use(ratelimit.PerClient(s.clientRateRPM))
+		r.Use(ordinary...)
 		r.Post("/jobs", s.handleCreateJob)
 		r.Post("/jobs/archive", s.handleArchive)
 		// POST /v1/inspect (Plan 58-07, INSP-01..INSP-06): a dedicated
@@ -92,10 +101,6 @@ func (s *Server) Routes() chi.Router {
 		r.Get("/jobs/{id}/events", s.handleJobEvents)
 		r.Post("/jobs/{id}/cancel", s.handleCancelJob)
 		r.Get("/formats", s.handleListFormats)
-		r.Group(func(r chi.Router) {
-			r.Use(ratelimit.PerClient(10))
-			r.Post("/diagnostics/ui", s.handleUIDiagnostics)
-		})
 		r.Route("/presets", func(r chi.Router) {
 			r.Post("/", s.handleCreatePreset)
 			r.Get("/", s.handleListPresets)
