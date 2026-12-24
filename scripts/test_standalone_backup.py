@@ -91,7 +91,9 @@ class Archive(unittest.TestCase):
     def test_diagnostics_remain_host_local(self):
         for files in (["compose.yaml"], app.FILES):
             self.assertEqual(app.backup_files([*files, "sentry.yaml"]), files)
+            self.assertEqual(app.backup_files([*files, "notifications.yaml", "sentry.yaml"]), files)
         self.assertNotIn("SENTRY_DSN", app.ENV_KEYS)
+        self.assertFalse(any(k.startswith("NOTIFICATION_WEBHOOK_") for k in app.ENV_KEYS))
         with self.assertRaises(app.Error):
             app.settings_text(dict(files=app.backup_files(["compose.yaml", "custom.yaml"]),
                                    settings={}), "test")

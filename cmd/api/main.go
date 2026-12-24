@@ -91,6 +91,11 @@ func main() {
 	}
 	defer reporter.Close()
 
+	incidentHook, err := notifications.NewWebhook(os.Getenv, webhook.NewDeliverer())
+	if err != nil {
+		log.Fatalf("incident webhook: %v", err)
+	}
+
 	spillDir := os.TempDir()
 	if removed, err := sweepMultipartSpill(spillDir); err != nil {
 		log.Printf("⚠️  multipart spill sweep of %s removed %d files: %v", spillDir, removed, err)
@@ -372,7 +377,10 @@ func main() {
 			inbox.SetOfflineObserver(func(engine, capability string) { observeWorker(engine, capability, "offline") })
 		}
 	}
-	go runNotifications(ctx, inbox, store, len(operatorIDs) > 0)
+	inbox.SetWebhook(incidentHook)
+	go runNotifications(ctx, inbox, store, len(operatorIDs) > 0 || incidentHook != nil)
+	hookDone := make(chan struct{})
+	go func() { defer close(hookDone); inbox.RunWebhooks(ctx) }()
 	srv.SetCapabilityCatalog(workerCatalog)
 	srv.SetWorkerAdmin(workerCatalog)
 	wfStore := workflow.NewStore(pool)
@@ -532,6 +540,10 @@ func main() {
 	defer cancel()
 	select {
 	case <-reconcileDone:
+	case <-shutdownCtx.Done():
+	}
+	select {
+	case <-hookDone:
 	case <-shutdownCtx.Done():
 	}
 	if workerSrv != nil {

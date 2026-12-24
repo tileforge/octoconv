@@ -112,10 +112,10 @@ worker reports.
 ## Operator notifications
 
 `GET /v1/formats` advertises `X-Octoconv-Notifications: v1` for authorized
-operators. Installations with operator IDs configured run a background
-check every 15 seconds. PostgreSQL serializes scans across Core replicas.
-Alerts work while the browser is closed. They use no external delivery
-service. Core and PostgreSQL must themselves be running to detect events.
+operators. Configuring operator IDs or the optional [incident webhook](#incident-webhook)
+enables a background check every 15 seconds. PostgreSQL serializes scans
+across Core replicas. The inbox works with the browser closed and external
+delivery disabled. Core and PostgreSQL must be running to detect events.
 
 | Route under `/v1/system/notifications` | Behavior |
 |---|---|
@@ -154,6 +154,72 @@ Missing metrics do not prove recovery. The snapshot includes `checked_at`
 for detecting stale monitoring. Existing queued jobs initially use their
 creation time and retry boundary. After migration, resuming or requeuing
 starts a new waiting interval.
+
+### Incident webhook
+
+Core can POST openings and closures for all six rules to **one host-configured
+HTTPS receiver**. Delivery is off by default and independent of Sentry and
+per-job callbacks. Read markers, claims, rule edits and refreshed samples do
+not produce deliveries. A rule edit that closes an incident sends the closure.
+
+Set `NOTIFICATION_WEBHOOK_URL` to the receiver's absolute HTTPS URL without
+user information, a query or a fragment. Core must trust its TLS certificate.
+Private receivers are supported. Redirects are never followed. Set exactly
+one of `NOTIFICATION_WEBHOOK_SECRET_FILE` or `NOTIFICATION_WEBHOOK_SECRET`.
+Use a dedicated random key of 32–4096 bytes on a single line. The file may
+end in a newline. Missing or malformed settings stop startup. Keep the same
+configuration on every Core replica. Enabling the webhook also runs the
+scanner without operator accounts and grants no API access. See the
+[Standalone setup](../deploy/standalone/README.md#incident-webhook).
+
+A delivery uses `Content-Type: application/json`. An example opening follows.
+
+```json
+{
+  "event": "incident.opened",
+  "incident_id": "3261c889-8575-47ef-9637-25da747de97b",
+  "version": "42",
+  "occurred_at": "2026-12-25T03:40:00+00:00",
+  "kind": "offline",
+  "source": "workers",
+  "engine": "archive",
+  "threshold": 1,
+  "reason": ""
+}
+```
+
+An `incident.closed` event has the same incident ID, a newer decimal version
+and a reason of `recovered`, `inactive`, `rule` or `no_data`. Only `recovered`
+confirms recovery. The threshold uses the rule's units. Storage has an empty
+engine. Native image-to-PDF uses `imagepdf` and unmapped roles use `custom`.
+The payload excludes worker IDs, capability names, operator identities, job
+and file data, links, raw errors and secrets.
+
+**Receiver checks**
+
+1. Read `X-OctoConv-Timestamp` as Unix seconds. Reject stale requests using
+   a short clock tolerance, for example five minutes.
+2. Compute HMAC-SHA256 with the dedicated key over the ASCII timestamp, a
+   literal period and the exact request bytes. Compare its lowercase hex
+   digest to `X-OctoConv-Signature` using a constant-time comparison before
+   parsing JSON. Re-serializing JSON changes the signed bytes.
+3. Deduplicate on `(incident_id, version)` and accept a closure even if the
+   opening never arrived. Acknowledge accepted events and duplicates with
+   HTTP 2xx within ten seconds.
+
+Core stores each event in PostgreSQL with the incident transition. Delivery
+runs asynchronously. Network errors, timeouts and non-2xx responses allow
+up to five attempts with delays of 15 seconds, 1 minute, 5 minutes and
+15 minutes. Each attempt has a fresh timestamp and signature. A crash
+can cause redelivery after the 30-second claim expires. An opening takes
+precedence over its closure for the same destination. Failed deliveries
+are dropped after the final attempt or 24 hours. The queue is best effort.
+
+Newly enabled receivers get future transitions only. Changing the URL
+never forwards the previous destination's queued events. Re-enabling the
+same URL within 24 hours can resume its unexpired queue, including after a
+restore. Rotating the signing key at a fixed URL signs pending deliveries
+with the current key.
 
 ## Server settings
 
