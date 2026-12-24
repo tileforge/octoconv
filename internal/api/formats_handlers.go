@@ -22,6 +22,9 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 	// client login. Each worker route still authorizes the current request.
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Octoconv-Previews", "v1")
+	if _, ok := s.repo.(queueAdmin); ok && s.isOperator(r) {
+		w.Header().Set("X-Octoconv-Queue", "v1")
+	}
 	if s.storageAdmin != nil && s.isOperator(r) {
 		w.Header().Set("X-Octoconv-Storage", "v1")
 	}

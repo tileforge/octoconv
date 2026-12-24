@@ -423,6 +423,14 @@ remain in PostgreSQL across restarts. Migration 0040 creates the log with
 no earlier history. Upgrade the management commands along with Core.
 The default released UI v0.4.0 does not have the audit tab.
 
+### Queue controls
+
+The [operator queue](../../docs/API.md#operator-queue) controls waiting
+Worker Protocol jobs across clients. Operators can change priority, pause,
+resume or cancel a queued job. A pause keeps the job's deadline and counts
+toward client limits. Upgrade all Core instances before pausing work.
+Older Core versions ignore the pause flag and may assign the job.
+
 ### File storage and cleanup
 
 Use the [pinned UI](#build-the-operator-ui-locally) and an operator key.

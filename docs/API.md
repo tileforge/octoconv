@@ -16,12 +16,60 @@ really pings Postgres, Redis and S3.
 | `GET /v1/formats` | Supported operations and format pairs, from the live registry |
 | `/v1/presets` | Named conversion presets: create, list, show, update, deactivate |
 | `/v1/system/presets`, `/v1/system/usage` | Operator-only; non-operators get `404`, never `403` |
+| `/v1/system/queue` | Operator queue, priorities and dispatch controls |
 | `/v1/system/storage` | Operator file lifetimes, automatic cleanup and object counts |
 | `GET /v1/system/audit` | Operator log of committed administrative changes |
 | `GET /v1/system/workers?include=dispatch` | Operator list of workers, dispatch state and open sessions |
 | `POST /v1/system/workers/{worker_id}/disable` | Pause new assignments for every replica |
 | `POST /v1/system/workers/{worker_id}/enable` | Resume a paused worker |
 | `POST /v1/system/workers/{worker_id}/drain` | Drain sessions that are currently open |
+
+## Operator queue
+
+`GET /v1/formats` advertises `X-Octoconv-Queue: v1` to operators.
+All queue routes use `Authorization: ApiKey …`. Other authenticated clients
+get `404`. An operator can inspect routing metadata and act on queued
+protocol jobs across clients. This does not grant access to client files,
+options, callbacks or download links. Existing job-owner routes keep their
+access rules.
+
+`GET /v1/system/queue` lists unexpired queued jobs, including paused jobs
+and delayed retries. Filter by `engine`, `priority`, `state` or `q` (literal
+client name substring or job or client UUID prefix, up to 128 bytes).
+Use `limit` from 1 to 100 and pass `next_cursor` as `cursor` with the same
+filters. Each page is a live snapshot. Refresh from the first page after
+changes, since a priority change can move a row across a page boundary.
+
+- `waiting` means no per-job pause or retry delay. Dispatch still requires
+  a matching worker, a free slot, sufficient time and available quota.
+- `delayed` means the retry time `not_before` has not arrived.
+- `paused` takes precedence over a delay. A pause keeps the public
+  `queued` status, quota reservation, original deadline and retry time.
+  Expired jobs can fail while paused.
+
+The three counts cover all pages matching the engine, priority and search
+filters, before the state filter. Within each capability and version,
+eligible jobs run by descending priority, then creation time and UUID.
+Priority is a preference for the next assignment. New jobs default to
+normal (0). Changing priority does not interrupt active attempts. The
+setting follows a job across retries and workflow steps.
+
+Use the row's opaque `revision` exactly as returned, including the quotes
+for a JSON string. All writes return `204` on success. Refresh after a
+`409` because the job may have changed or already started.
+
+| Route under `/v1/system/queue/{job_id}` | JSON example |
+|---|---|
+| `PUT /priority` | `{"revision":"1234","priority":1}` |
+| `POST /pause` | `{"revision":"1234"}` |
+| `POST /resume` | `{"revision":"1234"}` |
+| `POST /cancel` | `{"revision":"1234"}` |
+
+Use -1 for low, 0 for normal and 1 for high. Only operators can change
+the order. Cancellations use the standard transition and accounting path.
+All effective changes are recorded under `category=job` in the audit log.
+Upgrade all Core replicas before using the controls. Older schedulers
+ignore both pause and priority. Resume paused work before a downgrade.
 
 ## Storage and file expiration
 
