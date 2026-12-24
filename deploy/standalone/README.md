@@ -135,8 +135,8 @@ The default installation runs without the UI.
 ### Build the operator UI locally
 
 For monitoring charts, client administration, limits, usage reports,
-active jobs, queue controls, the audit log, storage and server settings,
-optional remote enrollment and conversion previews, use the
+active jobs, queue controls, notifications, the audit log, storage and
+server settings, optional remote enrollment and conversion previews, use the
 [pinned UI source](ui-source.yaml).
 In a new dedicated Core checkout run
 
@@ -412,6 +412,13 @@ routes, including system presets, usage and workflows. Remove the UUID and
 recreate Core to withdraw these privileges.
 
 ### Notification center
+
+Select the bell in the [pinned workspace](#build-the-operator-ui-locally).
+**Все уведомления** shows open incidents and recovery history. **Правила**
+configures shared thresholds. Operators can mark notifications read or
+take ownership of an incident. The workspace polls while visible, and
+Core continues to check services when the browser is closed.
+The released UI v0.4.0 does not include the notification center.
 
 Clients in `OPERATOR_CLIENT_IDS` have access to the [built-in inbox](../../docs/API.md#operator-notifications).
 Core checks worker availability, queue delays, failures, CPU, the object
