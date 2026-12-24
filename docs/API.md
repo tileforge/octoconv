@@ -95,8 +95,10 @@ stalled worker. It cannot confirm a crash. Core skips lease reports for
 closed or draining sessions and paused, disabled or revoked roles. A worker
 reporting `stopped` for cancellation, termination or a lost lease is excluded.
 
-Events use `component=worker`, a known engine label (including `imagepdf`)
-and the reason. Each Core process sends at most one event per engine and
+Events use `component=worker`, a fixed engine label and the reason.
+The native PNG-to-PDF worker uses `imagepdf`. Other offline roles without
+a standard engine mapping share the `custom` label and its rate limit.
+Each Core process sends at most one event per engine and
 reason per minute, after the corresponding database commit. Retries keep
 their usual scheduling and accounting. The receiver gets no raw worker
 messages, capability IDs, job IDs, credentials, files or client data.

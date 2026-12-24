@@ -52,9 +52,15 @@ func TestWorkerEnvelope(t *testing.T) {
 	if !r.WorkersEnabled() || r.UIEnabled() {
 		t.Fatal("independent opt-in expected")
 	}
-	engines := append(convert.AllEngines(), "imagepdf")
+	engines := append(convert.AllEngines(), "imagepdf", "custom")
 	for _, engine := range engines {
-		if engine == "imagepdf" {
+		if engine == "custom" {
+			// The notification scanner returns an empty engine for native roles
+			// without a legacy mapping. Never export their arbitrary identifiers.
+			r.ReportWorker("", "private.customer.first", "offline")
+			r.ReportWorker("", "private.customer.second", "offline")
+			r.ReportWorker("", "private.customer.first", "lease_expired")
+		} else if engine == "imagepdf" {
 			r.ReportWorker(convert.EngineImage, "octoconv.convert.imagepdf", "offline")
 		} else {
 			r.ReportWorker(engine, "private.customer.capability", "offline")

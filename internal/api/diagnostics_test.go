@@ -10,7 +10,54 @@ import (
 	"testing"
 
 	"github.com/tileforge/octoconv/internal/diagnostics"
+	"github.com/tileforge/octoconv/internal/notifications"
 )
+
+func TestDiagnosticsCustomOffline(t *testing.T) {
+	ctx := t.Context()
+	pool := isolatedAdminPool(t)
+	id, capability := insertListedWorker(t, pool)
+	if _, err := pool.Exec(ctx, `UPDATE worker_capabilities SET legacy_engine=NULL, legacy_operation=NULL WHERE worker_id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	events := make(chan string, 4)
+	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		data, _ := io.ReadAll(req.Body)
+		events <- string(data)
+	}))
+	defer sink.Close()
+	env := map[string]string{
+		"SENTRY_DSN":             strings.Replace(sink.URL, "http://", "http://public@", 1) + "/1",
+		"SENTRY_WORKERS_ENABLED": "true",
+	}
+	reporter, err := diagnostics.New(func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	inbox := notifications.New(pool, nil)
+	inbox.SetOfflineObserver(func(engine, cap string) { reporter.ReportWorker(engine, cap, "offline") })
+	scan := func() {
+		t.Helper()
+		if err := inbox.Scan(ctx, &notificationStorage{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scan()
+	if _, err := pool.Exec(ctx, `UPDATE notification_incidents SET started_at=now()-interval '2 minutes';
+ UPDATE notification_rules SET checked_at=NULL`); err != nil {
+		t.Fatal(err)
+	}
+	scan()
+	reporter.Close()
+	if len(events) != 1 {
+		t.Fatalf("got %d reports", len(events))
+	}
+	raw := <-events
+	if !strings.Contains(raw, `"engine":"custom"`) || !strings.Contains(raw, `"reason":"offline"`) ||
+		strings.Contains(raw, capability) || strings.Contains(raw, id.String()) {
+		t.Fatal("unexpected custom role envelope")
+	}
+}
 
 func TestDiagnosticsUI(t *testing.T) {
 	const path = "/v1/diagnostics/ui"

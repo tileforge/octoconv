@@ -28,15 +28,20 @@ func (w *workerReports) allow(key string, now time.Time) bool {
 
 func (r *Reporter) WorkersEnabled() bool { return r != nil && r.workers != nil }
 
-// ReportWorker accepts only a known engine and a fixed reason. The capability
-// is used locally to distinguish the native image-to-PDF worker. It is never
-// exported, even for custom workers. There is no message or payload argument.
+// ReportWorker uses only fixed engine and reason labels. The capability
+// stays local, even for custom roles. There is no message or payload argument.
 func (r *Reporter) ReportWorker(engine, capability, reason string) {
-	if !r.WorkersEnabled() || !convert.IsKnownEngine(engine) {
+	if !r.WorkersEnabled() {
 		return
 	}
-	if engine == convert.EngineImage && capability == "octoconv.convert.imagepdf" {
+	switch {
+	case engine == convert.EngineImage && capability == "octoconv.convert.imagepdf":
 		engine = "imagepdf"
+	case reason == "offline" && engine == "" && capability != "":
+		// The inbox also monitors roles without a legacy engine mapping.
+		engine = "custom"
+	case !convert.IsKnownEngine(engine):
+		return
 	}
 	var description string
 	switch reason {
