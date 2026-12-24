@@ -13,6 +13,7 @@ import (
 	"github.com/tileforge/octoconv/internal/auth"
 	"github.com/tileforge/octoconv/internal/clients"
 	"github.com/tileforge/octoconv/internal/convert"
+	"github.com/tileforge/octoconv/internal/diagnostics"
 	"github.com/tileforge/octoconv/internal/jobs"
 	"github.com/tileforge/octoconv/internal/presets"
 	"github.com/tileforge/octoconv/internal/workerproto"
@@ -142,6 +143,7 @@ type HealthDeps struct {
 
 // Server holds the API dependencies and configuration.
 type Server struct {
+	diagnostics *diagnostics.Reporter
 	repo        Repo
 	storage     Storage
 	queue       Enqueuer

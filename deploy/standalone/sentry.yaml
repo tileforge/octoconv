@@ -1,0 +1,10 @@
+# Opt in explicitly by appending :sentry.yaml to COMPOSE_FILE.
+# Only the API process needs access to the public project DSN.
+services:
+  core:
+    environment:
+      SENTRY_DSN: "${SENTRY_DSN:-}"
+      SENTRY_ENVIRONMENT: "${SENTRY_ENVIRONMENT:-production}"
+      SENTRY_RELEASE: "${SENTRY_RELEASE:-}"
+      SENTRY_UI_ENABLED: "${SENTRY_UI_ENABLED:-false}"
+      SENTRY_TRACES_SAMPLE_RATE: "${SENTRY_TRACES_SAMPLE_RATE:-0}"

@@ -13,6 +13,7 @@ really pings Postgres, Redis and S3.
 | `GET /v1/jobs/{id}/events` | Server-sent progress and optional [CAD draft events](CAD.md#optional-progressive-preview) for one job |
 | `POST /v1/jobs/{id}/cancel` | Cancel a `queued` or `active` job |
 | `POST /v1/inspect` | Inspect a file synchronously — no job, no storage write |
+| `POST /v1/diagnostics/ui` | Optional authenticated workspace error report |
 | `GET /v1/formats` | Supported operations and format pairs, from the live registry |
 | `/v1/presets` | Named conversion presets: create, list, show, update, deactivate |
 | `/v1/system/presets`, `/v1/system/usage` | Operator-only; non-operators get `404`, never `403` |
@@ -25,6 +26,50 @@ really pings Postgres, Redis and S3.
 | `POST /v1/system/workers/{worker_id}/disable` | Pause new assignments for every replica |
 | `POST /v1/system/workers/{worker_id}/enable` | Resume a paused worker |
 | `POST /v1/system/workers/{worker_id}/drain` | Drain sessions that are currently open |
+
+## Optional Sentry diagnostics
+
+Core sends nothing by default. Set `SENTRY_DSN` in the API process to a public
+project DSN for Sentry Cloud or a self-hosted installation. Use HTTPS with a
+trusted certificate. HTTP is accepted only for a literal loopback IP, for
+local testing. Private DSNs, redirects, query parameters and fragments are
+unsupported. Invalid configuration with a nonempty DSN stops startup.
+[Standalone instructions](../deploy/standalone/README.md#optional-sentry-diagnostics)
+cover enabling and disabling delivery.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SENTRY_DSN` | empty | Enables reports of Core request panics and HTTP 5xx responses on the API and worker protocol listeners |
+| `SENTRY_ENVIRONMENT` | `production` | Deployment label |
+| `SENTRY_RELEASE` | unset | Optional deployment version, e.g. `octoconv@2.11` |
+| `SENTRY_UI_ENABLED` | `false` | Accept workspace reports when a DSN is set |
+| `SENTRY_TRACES_SAMPLE_RATE` | `0` | Fraction of successful HTTP requests timed as transactions, from 0 to 1 |
+
+Use short, public build and environment labels (up to 64 characters, starting
+with a letter or digit, then letters, digits, `_@.+-`). Avoid `None` for the
+environment. Server events use HTTP method, route template, status and, for
+panics, compiled Go code locations. Health probes, 4xx responses, intentional
+submission pauses and the diagnostics endpoint are excluded. Request bodies,
+raw errors, paths with IDs, signed URLs, credentials, uploaded filenames and
+client identities are excluded. The receiver sees Core's network address.
+Core uses a bounded in-memory queue. An outage can drop events. Separate
+worker processes and background tasks are outside this reporting scope.
+
+When both options are enabled, authenticated `GET /v1/formats` returns
+`X-Octoconv-Diagnostics: v1`. `POST /v1/diagnostics/ui` requires the normal
+API key. Enabled reports have separate limits of 20 attempts per IP and 10 per
+client per minute, capped at the configured API rates. They do not spend the
+ordinary IP or client budgets. Disabled hosts retain the shared API limits.
+Send all six fields exactly once in a JSON object of at most 8 KiB.
+
+```json
+{"kind":"error","name":"TypeError","view":"jobs","bundle":"index","line":12,"column":34}
+```
+
+The [schema](openapi.yaml) lists the accepted labels and integer ranges.
+A `204` means accepted for asynchronous delivery. Disabled hosts return
+`404`. Invalid JSON shape returns `400` and invalid field values return `422`.
+UI reports are client supplied. Treat them as untrusted observations.
 
 ## Operator notifications
 

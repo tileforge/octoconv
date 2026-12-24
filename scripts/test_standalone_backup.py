@@ -88,6 +88,14 @@ class Archive(unittest.TestCase):
             with self.assertRaises(app.Error):
                 app.validate_meta({**metadata(), **changes})
 
+    def test_diagnostics_remain_host_local(self):
+        for files in (["compose.yaml"], app.FILES):
+            self.assertEqual(app.backup_files([*files, "sentry.yaml"]), files)
+        self.assertNotIn("SENTRY_DSN", app.ENV_KEYS)
+        with self.assertRaises(app.Error):
+            app.settings_text(dict(files=app.backup_files(["compose.yaml", "custom.yaml"]),
+                                   settings={}), "test")
+
     def test_remote_config_and_dormant_identities(self):
         meta = metadata()
         meta["volumes"] = sorted(meta["volumes"] + list(app.REMOTE))

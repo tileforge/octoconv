@@ -30,6 +30,7 @@ import (
 	"github.com/tileforge/octoconv/internal/clients"
 	"github.com/tileforge/octoconv/internal/convert"
 	"github.com/tileforge/octoconv/internal/db"
+	"github.com/tileforge/octoconv/internal/diagnostics"
 	"github.com/tileforge/octoconv/internal/enrollment"
 	"github.com/tileforge/octoconv/internal/envcfg"
 	"github.com/tileforge/octoconv/internal/jobs"
@@ -83,6 +84,12 @@ func runNotifications(ctx context.Context, s *notifications.Store, bucket notifi
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	reporter, err := diagnostics.New(os.Getenv)
+	if err != nil {
+		log.Fatalf("diagnostics: %v", err)
+	}
+	defer reporter.Close()
 
 	spillDir := os.TempDir()
 	if removed, err := sweepMultipartSpill(spillDir); err != nil {
@@ -389,6 +396,7 @@ func main() {
 	if addr == "" {
 		addr = ":8090"
 	}
+	srv.SetDiagnostics(reporter)
 	httpSrv := api.NewHTTPServer(addr, srv.Routes())
 
 	enabled, listenerEnv, err := workerproto.ParseListenerEnv(os.Getenv)
@@ -420,6 +428,9 @@ func main() {
 		}
 		tlsCfg.ClientCAs = clientCAs
 		workerHandler := workerproto.NewHandler(workerCatalog, jobsRepo, store, engineTimeoutsFromEnv()[convert.EngineImage])
+		if reporter != nil {
+			workerHandler.SetDiagnostics(reporter.Middleware)
+		}
 		workerHandler.SetRotationDir(listenerEnv.ManifestDir)
 		if socket := os.Getenv("WORKER_RENEW_SOCKET"); socket != "" {
 			workerHandler.SetRenewalSocket(socket)
