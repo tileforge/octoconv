@@ -236,6 +236,8 @@ def wait_workers(services, timeout):
 
 
 def deploy(args, state_path):
+    if state_path.with_suffix(".restore").exists():
+        raise InstallError("Incomplete restore. Inspect the recovery checkout before starting Standalone.")
     compose("version")
     model = settings(args.profiles, ui_source=args.ui_source)
     updating = args.command == "update"

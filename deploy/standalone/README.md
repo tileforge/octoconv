@@ -62,7 +62,8 @@ with status 0. Check `docker compose logs bootstrap configure` if either fails.
 
 ## Update
 
-Back up the [installation volumes](#trust-and-lifecycle) together. Use a
+Use [encrypted backups and recovery](BACKUP.md) to save the
+[installation volumes](#trust-and-lifecycle) together. Use a
 maintenance window, stop submitting new work and let running jobs finish.
 From the dedicated checkout, run
 

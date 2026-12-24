@@ -6,6 +6,7 @@ root=$(git rev-parse --show-toplevel)
 tmp=$(mktemp -d)
 upstream="$tmp/upstream"
 app="$tmp/octoconv"
+recovery="$tmp/recovery"
 unset COMPOSE_PROFILES COMPOSE_FILE COMPOSE_ENV_FILES OPERATOR_CLIENT_IDS OCTOCONV_UI_IMAGE
 suffix=$(openssl rand -hex 8)
 export COMPOSE_PROJECT_NAME="octoconv-test-$suffix"
@@ -15,6 +16,9 @@ cleanup() {
     local rc=$?
     if [[ -f "$app/deploy/standalone/compose.yaml" ]]; then
         dc down --volumes --timeout 15 || rc=1
+    fi
+    if [[ -f "$recovery/deploy/standalone/.env" ]]; then
+        (cd "$recovery/deploy/standalone" && COMPOSE_PROJECT_NAME="octoconv-recovery-$suffix" docker compose down --volumes --timeout 15) || rc=1
     fi
     rm -rf "$tmp"
     exit "$rc"
@@ -97,6 +101,46 @@ assert workers["imagepdf"]["ready_sessions"] >= 1
 assert workers["archive"]["dispatch"] == "disabled"
 '
 dc exec -T core octoconv worker enable archive
+
+# Use a fresh project and the original client key to read the original ZIP.
+# The source and recovery installations must never serve the same identities.
+export OCTOCONV_BACKUP_DIR="$tmp/backups"
+export OCTOCONV_BACKUP_IDENTITY="$tmp/identity"
+export OCTOCONV_BACKUP_RECIPIENTS="$tmp/recipients"
+age-keygen -o "$OCTOCONV_BACKUP_IDENTITY" 2>/dev/null
+age-keygen -y "$OCTOCONV_BACKUP_IDENTITY" > "$OCTOCONV_BACKUP_RECIPIENTS"
+# Simulate an interruption between symlink and rename in ensureLeaf.
+dc exec -T renew /bin/sh -ec '
+    cd /provision/archive
+    pending=65d313e8-bd21-47fb-b631-115f544ac964
+    ln -s "$pending" "current-$pending"
+    test -L current
+'
+python3 -I scripts/standalone_backup.py create
+python3 -I scripts/standalone_backup.py list
+archives=("$OCTOCONV_BACKUP_DIR"/*.tar.gz.age)
+test "${#archives[@]}" = 1
+python3 -I scripts/standalone_backup.py verify "${archives[0]}"
+api "$base/v1/jobs/$job" > "$tmp/result"
+dc down --timeout 30
+# The public launcher is bind-mounted and read by the unprivileged
+# configure container. Keep umask 077 for keys and all recovery data.
+(umask 022 && git clone --quiet --no-hardlinks "$upstream" "$recovery")
+test -n "$(find "$recovery/deploy/standalone/launch.sh" -perm -004 -print)"
+(
+    cd "$recovery"
+    export COMPOSE_PROJECT_NAME="octoconv-recovery-$suffix"
+    python3 -I scripts/standalone_backup.py restore "${archives[0]}" --project "$COMPOSE_PROJECT_NAME"
+    test -z "$(cd deploy/standalone && docker compose ps -q)"
+    ./octoconv install
+    cd deploy/standalone
+    docker compose exec -T core cat /identity/ca.crt | cmp - "$tmp/ca.crt"
+    docker compose exec -T core cat /identity/archive.id | cmp - "$tmp/archive.id"
+    docker compose exec -T renew /bin/sh -ec '
+        cd /provision/archive
+        test -L current && test ! -L current-65d313e8-bd21-47fb-b631-115f544ac964
+    '
+)
 api "$base/v1/jobs/$job" > "$tmp/result"
 python3 - "$tmp/result" "$FILES_PORT" <<'PY' |
 import json, sys
@@ -115,4 +159,4 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
     assert archive.read("second.txt") == b"test"
 PY
 echo "Verified retained settings, CA, worker UUID, pause, client key, job and both ZIP members"
-(cd deploy/standalone && bash smoke.sh)
+(cd "$recovery/deploy/standalone" && COMPOSE_PROJECT_NAME="octoconv-recovery-$suffix" bash smoke.sh)

@@ -20,6 +20,7 @@ fi
 go -C workertelemetry test ./...
 go -C workerpreview test ./...
 python3 -B scripts/test_standalone_install.py
+python3 -B scripts/test_standalone_backup.py
 python3 -B scripts/test_release_images.py
 
 POSTGRES_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_hex(24))')

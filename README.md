@@ -155,6 +155,10 @@ mise from a dedicated checkout. They use the same Docker volumes and
 | `mise run up:ui` | Build and start the pinned UI locally. Add engines with `mise run up:ui -- --profiles image,av,cad` on first install. |
 | `mise run smoke:ui` | Check the UI and a ZIP conversion on a disposable installation |
 | `mise run status` | List containers and worker sessions |
+| `mise run backup` | [Stop the stack, encrypt a snapshot and restart](deploy/standalone/BACKUP.md) |
+| `mise run backup:list` | List encrypted snapshots |
+| `mise run backup:verify -- FILE` | Check a snapshot offline |
+| `mise run restore -- FILE` | Restore to a fresh checkout and empty volumes, leaving services stopped |
 | `mise run update` | Fast-forward the dedicated `main` checkout and update the installation |
 
 For direct Go checks use Go 1.27.3 or later. Some tests reset protocol
