@@ -70,6 +70,7 @@ var cadCodesSync = map[string]bool{
 	"rate_limited":           false,
 	"inspect_busy":           false,
 	"intake_busy":            false,
+	"admission_paused":       false,
 	"unsupported_package":    false,
 	"truncated_cad_file":     true,
 	"ambiguous_stl":          true,

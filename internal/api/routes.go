@@ -116,6 +116,11 @@ func (s *Server) Routes() chi.Router {
 			r.Put("/{name}", s.handleUpdateSystemPreset)
 			r.Delete("/{name}", s.handleDeactivateSystemPreset)
 		})
+		r.Route("/system/settings", func(r chi.Router) {
+			r.Use(s.requireOperator)
+			r.Get("/", s.handleServerSettings)
+			r.Put("/", s.handleSaveServerSettings)
+		})
 		r.Route("/system/queue", func(r chi.Router) {
 			r.Use(s.requireOperator)
 			r.Get("/", s.handleQueue)

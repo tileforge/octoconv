@@ -49,19 +49,6 @@ func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	limit := s.jobsListDefaultPageSize
-	if v := q.Get("limit"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			limit = n
-		}
-	}
-	if limit < 1 {
-		limit = 1
-	}
-	if limit > s.jobsListMaxPageSize {
-		limit = s.jobsListMaxPageSize // D-06: above-MAX clamps, never a 422
-	}
-
 	filter, err := jobs.NormalizeListFilter(jobs.ListFilter{Status: status, Engine: engine, Query: q.Get("q"), Sort: q.Get("sort")})
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, errcode.InvalidRequest, err.Error())
@@ -81,6 +68,16 @@ func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 		cursor = &c
 	}
 
+	limit, parseErr := strconv.Atoi(q.Get("limit"))
+	if parseErr != nil {
+		policy, err := s.serverPolicy(ctx)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, errcode.InternalError, "history settings unavailable")
+			return
+		}
+		limit = s.pageSize(policy)
+	}
+	limit = min(max(1, limit), s.jobsListMaxPageSize)
 	summaries, next, err := s.repo.List(ctx, client.ID, filter, cursor, limit)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, errcode.InternalError, "failed to list jobs")

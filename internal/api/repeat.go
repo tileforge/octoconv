@@ -152,6 +152,10 @@ func (s *Server) handleRepeat(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	uploadLimit, allowed := s.jobAdmission(w, ctx)
+	if !allowed {
+		return
+	}
 	if repeatRefusesFinishedExtraction(source.job) {
 		writeError(w, 422, errcode.InvalidRequest, "extraction result cannot be repeated")
 		return
@@ -185,7 +189,7 @@ func (s *Server) handleRepeat(w http.ResponseWriter, r *http.Request) {
 	}
 	var total int64
 	for index, in := range source.inputs {
-		if in.Ordinal != index || in.SizeBytes < 0 || in.SizeBytes > min(s.maxUploadByte, 100<<20)-total || len(in.Filename) > maxInputFilenameBytes || strings.ContainsAny(in.Filename, "\r\n") {
+		if in.Ordinal != index || in.SizeBytes < 0 || in.SizeBytes > min(uploadLimit, 100<<20)-total || len(in.Filename) > maxInputFilenameBytes || strings.ContainsAny(in.Filename, "\r\n") {
 			writeError(w, 413, errcode.PayloadTooLarge, "original inputs exceed repeat limits; upload replacements")
 			return
 		}

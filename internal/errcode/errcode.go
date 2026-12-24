@@ -13,7 +13,7 @@ package errcode
 // Sync error codes, one per class of 4xx/429 rejection (D-02). Granularity is
 // by failure CLASS, not by call site — do not add a new constant per
 // writeError message string; only per distinguishable client-actionable
-// class. The list is closed at twenty-one codes.
+// class. Keep the list synchronized with the published contracts.
 const (
 	InvalidRequest        = "invalid_request"        // generic request/form validation: missing target, preset+target conflict, unrecognized source format, invalid callback_url, bad job id, invalid status/engine filter, invalid client_id, invalid period filter, invalid JSON body, invalid preset name
 	UnsupportedConversion = "unsupported_conversion" // the (source,target) pair is not served by any engine
@@ -49,8 +49,9 @@ const (
 	// parallel-parsing ceiling right now — your budget is not the issue at
 	// all." Declared directly after RateLimited so the 429 codes read
 	// together in one place.
-	InspectBusy = "inspect_busy"
-	IntakeBusy  = "intake_busy"
+	InspectBusy     = "inspect_busy"
+	IntakeBusy      = "intake_busy"
+	AdmissionPaused = "admission_paused" // 503 before a new job or repeat is admitted
 
 	// UnsupportedPackage is its own class and not InvalidRequest, because it
 	// is the one 422 in this list a client can act on WITHOUT changing what
@@ -96,6 +97,7 @@ var all = []string{
 	RateLimited,
 	InspectBusy,
 	IntakeBusy,
+	AdmissionPaused,
 	UnsupportedPackage,
 	TruncatedCADFile,
 	AmbiguousSTL,
