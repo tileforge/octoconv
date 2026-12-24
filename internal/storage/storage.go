@@ -248,3 +248,15 @@ func (c *Client) Ping(ctx context.Context) error {
 	}
 	return nil
 }
+
+// CheckBucket additionally checks presence without changing existing liveness probes.
+func (c *Client) CheckBucket(ctx context.Context) error {
+	exists, err := c.mc.BucketExists(ctx, c.bucket)
+	if err != nil {
+		return fmt.Errorf("ping bucket %q: %w", c.bucket, err)
+	}
+	if !exists {
+		return errors.New("storage bucket missing")
+	}
+	return nil
+}

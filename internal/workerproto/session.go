@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math/big"
 	"regexp"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -55,6 +56,7 @@ type storedSession struct {
 }
 
 type newSession struct {
+	CertExpires *time.Time
 	Predecessor string
 	ManifestSHA string
 	ID          uuid.UUID
@@ -87,14 +89,14 @@ func (r *Repo) openSession(ctx context.Context, s newSession) error {
 		}
 		tag, err := tx.Exec(ctx, `
         INSERT INTO worker_sessions (
-			id, worker_id, token_hash, cert_serial_decimal, issuer_sha256, free_slots, manifest_sha256, expires_at
+			id, worker_id, token_hash, cert_serial_decimal, issuer_sha256, free_slots, manifest_sha256, expires_at, cert_expires_at
 		)
-		SELECT $1, worker_id, $3, $4, $5, $6, $7, now() + interval '86400 seconds'
+		SELECT $1, worker_id, $3, $4, $5, $6, $7, now() + interval '86400 seconds', $8
 		FROM worker_identities WHERE worker_id = $2 AND revoked_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM worker_certificate_denylist
             WHERE serial_decimal=$4 AND issuer_sha256=$5)
         FOR SHARE`,
-			s.ID, s.WorkerID, s.TokenHash, s.Serial, s.IssuerSHA, s.FreeSlots, s.ManifestSHA,
+			s.ID, s.WorkerID, s.TokenHash, s.Serial, s.IssuerSHA, s.FreeSlots, s.ManifestSHA, s.CertExpires,
 		)
 		if err != nil {
 			return fmt.Errorf("insert session: %w", err)

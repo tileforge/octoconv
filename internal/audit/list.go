@@ -23,6 +23,7 @@ type Entry struct {
 }
 
 type Filter struct {
+	IncludeNotifications    bool
 	Category, Source, Query string
 	Actor, Target           *uuid.UUID
 	Days, Limit             int
@@ -44,9 +45,15 @@ func (s *Store) List(ctx context.Context, f Filter) (Page, error) {
 	if f.Limit < 1 || f.Limit > 100 {
 		return Page{}, fmt.Errorf("invalid audit page size")
 	}
+	source := "operator_events"
+	if f.Category == "notifications" {
+		source = "notification_events"
+	} else if f.IncludeNotifications && f.Category == "" {
+		source = "(SELECT * FROM operator_events UNION ALL SELECT * FROM notification_events)"
+	}
 	rows, err := s.pool.Query(ctx, `
   SELECT id::text,occurred_at,source,actor_id,actor_name,action,target_id,target_name,details
-  FROM operator_events e
+  FROM `+source+` e
   WHERE ($1::bigint=0 OR e.id<$1)
     AND ($2::text='' OR split_part(action,'.',1)=$2)
     AND ($3::text='' OR source=$3)

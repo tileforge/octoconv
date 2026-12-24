@@ -34,6 +34,7 @@ import (
 	"github.com/tileforge/octoconv/internal/envcfg"
 	"github.com/tileforge/octoconv/internal/jobs"
 	"github.com/tileforge/octoconv/internal/metrics"
+	"github.com/tileforge/octoconv/internal/notifications"
 	"github.com/tileforge/octoconv/internal/presets"
 	"github.com/tileforge/octoconv/internal/queue"
 	"github.com/tileforge/octoconv/internal/settings"
@@ -52,6 +53,31 @@ type redisPinger struct {
 
 func (p redisPinger) Ping(ctx context.Context) error {
 	return p.client.Ping(ctx).Err()
+}
+
+// Do not put alert evaluation on the worker heartbeat or assignment path.
+func runNotifications(ctx context.Context, s *notifications.Store, bucket notifications.Storage, enabled bool) {
+	timer := time.NewTicker(15 * time.Second)
+	defer timer.Stop()
+	var nextCleanup time.Time
+	for {
+		if !time.Now().Before(nextCleanup) {
+			if err := s.Expire(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("notification cleanup failed: %v", err)
+			}
+			nextCleanup = time.Now().Add(time.Minute)
+		}
+		if enabled {
+			if err := s.Scan(ctx, bucket); err != nil && ctx.Err() == nil {
+				log.Printf("notification scan failed: %v", err)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+	}
 }
 
 func main() {
@@ -328,6 +354,11 @@ func main() {
 	srv.SetAuditLog(audit.NewStore(pool))
 	srv.SetStorageAdmin(storageAdmin)
 	srv.SetServerSettings(settings.NewStore(pool))
+	inbox := notifications.New(pool, operatorIDs)
+	if len(operatorIDs) > 0 {
+		srv.SetNotifications(inbox)
+	}
+	go runNotifications(ctx, inbox, store, len(operatorIDs) > 0)
 	srv.SetCapabilityCatalog(workerCatalog)
 	srv.SetWorkerAdmin(workerCatalog)
 	wfStore := workflow.NewStore(pool)

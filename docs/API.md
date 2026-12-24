@@ -16,6 +16,7 @@ really pings Postgres, Redis and S3.
 | `GET /v1/formats` | Supported operations and format pairs, from the live registry |
 | `/v1/presets` | Named conversion presets: create, list, show, update, deactivate |
 | `/v1/system/presets`, `/v1/system/usage` | Operator-only; non-operators get `404`, never `403` |
+| `/v1/system/notifications` | Operator inbox, incident assignments and shared alert rules |
 | `/v1/system/settings` | Operator settings for job submission, upload size, download links and history |
 | `/v1/system/queue` | Operator queue, priorities and dispatch controls |
 | `/v1/system/storage` | Operator file lifetimes, automatic cleanup and object counts |
@@ -24,6 +25,52 @@ really pings Postgres, Redis and S3.
 | `POST /v1/system/workers/{worker_id}/disable` | Pause new assignments for every replica |
 | `POST /v1/system/workers/{worker_id}/enable` | Resume a paused worker |
 | `POST /v1/system/workers/{worker_id}/drain` | Drain sessions that are currently open |
+
+## Operator notifications
+
+`GET /v1/formats` advertises `X-Octoconv-Notifications: v1` for authorized
+operators. Installations with operator IDs configured run a background
+check every 15 seconds. PostgreSQL serializes scans across Core replicas.
+Alerts work while the browser is closed. They use no external delivery
+service. Core and PostgreSQL must themselves be running to detect events.
+
+| Route under `/v1/system/notifications` | Behavior |
+|---|---|
+| `GET /` | Newest first. Filter by `source` (workers, queue, monitoring, storage) or `state` (active, closed, unread). Use `limit` from 1 to 50 and `next_cursor` as `cursor`. |
+| `POST /{id}` | Send `{"version":"42","action":"claim","assignment":"613570f2-1be9-440b-89bf-da5a53656b73"}` with the observed version and assignment UUID. Actions are `read`, `unread`, `claim` and `release`. |
+| `POST /read-all` | Send `{"through":"42"}` using `latest` from the last page response. Later openings or closures remain unread. |
+| `GET /rules`, `PUT /rules` | Read or replace all six shared thresholds with the current revision UUID. Set a threshold to zero to disable it. |
+
+Counters and `latest` cover the entire inbox, independently of filtering.
+Versions are decimal strings. A repeated signal updates the sample in the
+existing incident. Opening or closing it publishes a new version.
+Read state is private to an operator client, shared across that client's
+keys. Only the claiming operator can release a claim. Each change renews
+the assignment UUID to protect against stale tabs. If the operator loses
+their grant, another operator can claim the incident when `claimable`
+is true. Keep `OPERATOR_CLIENT_IDS` consistent across replicas. A claim does not
+resolve the incident. Refresh after `409`. Rule edits and ownership changes
+are recorded in the audit log. Use `/v1/system/audit?include=notifications`
+for the combined log, or `?category=notifications` for these events alone.
+The legacy feed excludes new actions, even on binary rollback.
+Closed incidents are retained for 30 days. Batches of up to 200 expired
+incidents are removed independently of the operator allowlist and scans.
+
+| Rule | Initial behavior |
+|---|---|
+| `offline_minutes` | 1 minute without any ready replica after the 30-second heartbeat grace. |
+| `queue_minutes` | 5 minutes waiting for dispatch. Exclude paused work and pending retry delays. |
+| `error_percent` | At least 20% failed out of at least five finished protocol jobs over ten minutes for a capability. Cancellations do not count. |
+| `cpu_percent` | At least 90% averaged over the last five complete minute samples for a role. A multicore process can exceed 100%. |
+| `certificate_days` | Off. When enabled, check the earliest certificate expiry among connected replicas that joined after this upgrade. |
+| `storage_minutes` | 1 minute of failed bucket checks. The check does not read customer files. |
+
+Disabled, revoked or fully draining roles are excluded. Closure reasons
+distinguish recovery from a rule change, inactive role or missing data.
+Missing metrics do not prove recovery. The snapshot includes `checked_at`
+for detecting stale monitoring. Existing queued jobs initially use their
+creation time and retry boundary. After migration, resuming or requeuing
+starts a new waiting interval.
 
 ## Server settings
 
@@ -179,7 +226,7 @@ Operators see `X-Octoconv-Audit: v1` on `GET /v1/formats` and can read
 The API has no edit or delete operation for these records.
 
 Use `?category=limits&period=7d` to review recent quota changes. Filter
-by `client`, `key`, `limits`, `worker`, `storage`, `settings`, `preset`, `workflow` or `job`.
+by `client`, `key`, `limits`, `worker`, `storage`, `settings`, `notifications`, `preset`, `workflow` or `job`.
 Optional `source` is `api` or `cli`. Periods are `today`, `7d` or `30d` in
 UTC, including today. Omit the period for all available history. Search
 actor and target names or UUIDs with `q` (up to 256 UTF-8 bytes), or use
