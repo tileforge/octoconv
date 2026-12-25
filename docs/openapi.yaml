@@ -2928,7 +2928,7 @@ paths:
               properties:
                 kind: {type: string, enum: [error, unhandledrejection]}
                 name: {type: string, enum: [Error, TypeError, RangeError, ReferenceError, SyntaxError, URIError, EvalError, AggregateError]}
-                view: {type: string, enum: [jobs, formats, workers, monitoring, clients, queue, storage, server, notifications, audit, workflows]}
+                view: {type: string, enum: [jobs, formats, workers, monitoring, clients, queue, storage, server, notifications, audit, workflows, users]}
                 bundle: {type: string, enum: [index, NotificationCenter, QueuePanel, ServerPanel, StoragePanel, AuditPanel, ClientsPanel, MonitoringPanel, UsageChart, WorkflowsPanel, WorkflowProgress, shared]}
                 line: {type: integer, minimum: 1, maximum: 10000000}
                 column: {type: integer, minimum: 0, maximum: 10000000}
@@ -3250,6 +3250,45 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /v1/capabilities:
+    get:
+      tags: [Formats]
+      operationId: listCapabilities
+      summary: List format pairs with current worker availability
+      responses:
+        "200":
+          description: Live availability by operation and pair. Only operators get worker identifiers.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accept_jobs, formats]
+                properties:
+                  accept_jobs: {type: boolean}
+                  formats:
+                    type: array
+                    items:
+                      type: object
+                      required: [operation, from, to, engine, status]
+                      properties:
+                        operation: {type: string}
+                        from: {type: string}
+                        to: {type: string}
+                        engine: {type: string}
+                        status: {type: string, enum: [ready, paused, unavailable]}
+                        worker_id: {type: string, format: uuid}
+                        capability_id: {type: string}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /v1/formats:
     get:
       tags: [Formats]
@@ -3259,6 +3298,9 @@ paths:
         "200":
           description: Registry-derived capability map.
           headers:
+            X-Octoconv-Capabilities:
+              description: The authenticated format availability directory is enabled.
+              schema: {type: string, enum: [v1]}
             X-Octoconv-Workflows:
               description: Client workflow access. Only administrators can publish versions and inspect the step catalog.
               schema: {type: string, enum: [view, run, manage]}

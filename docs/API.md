@@ -17,6 +17,7 @@ Only the login endpoint can start a session without a credential.
 | `POST /v1/inspect` | Inspect a file synchronously — no job, no storage write |
 | `POST /v1/diagnostics/ui` | Optional authenticated workspace error report |
 | `GET /v1/formats` | Supported operations and format pairs, from the live registry |
+| `GET /v1/capabilities` | Format availability and operator-only worker links |
 | `GET /v1/workflows` | Workflow versions granted to the current client |
 | `GET /v1/system/workflows/catalog` | Single-file transitions for the administrator's editor |
 | `GET /v1/system/workflows`, `POST /v1/system/workflows` | List and publish immutable definitions and grants |
@@ -32,6 +33,28 @@ Only the login endpoint can start a session without a credential.
 | `POST /v1/system/workers/{worker_id}/disable` | Pause new assignments for every replica |
 | `POST /v1/system/workers/{worker_id}/enable` | Resume a paused worker |
 | `POST /v1/system/workers/{worker_id}/drain` | Drain sessions that are currently open |
+
+## Format availability
+
+When authenticated `GET /v1/formats` advertises `X-Octoconv-Capabilities: v1`,
+request `GET /v1/capabilities` for the directory shown in **Возможности**.
+It includes registered pairs with no assigned worker and matches approved
+workers by operation, source and target. A preview and a conversion of the
+same file can have different owners and different states.
+
+- `ready` means an eligible worker has a current, non-draining open session
+  with a recent heartbeat or opening time. It can still be busy.
+- `paused` means dispatch is paused by an operator.
+- `unavailable` covers missing assignments, disabled profiles, revoked workers,
+  stale or expired sessions and unsupported server settings.
+
+The response contains `accept_jobs` and `formats`. A global intake pause is
+independent of worker status. Each entry carries `operation`, `from`, `to`,
+`engine` and `status`. Clients with operator permissions can also see the
+worker UUID and capability ID for a registered mapping, including inactive
+ones. Other clients never receive worker identifiers or session details.
+Only use the original `/v1/formats` response to populate conversion choices.
+The directory is advisory and does not change admission, quotas or routing.
 
 ## Conversion workflows
 

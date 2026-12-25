@@ -211,13 +211,15 @@ docker compose up -d
 docker compose ps ui
 ```
 
-Open **Настройки**, enter the [client API key](#client-access) and select
+In the released v0.4.0 image, open **Настройки** and enter the
+[client API key](#client-access). In a source build with the grouped
+navigation, use **Профиль → Настройки подключения**. Select
 **Применить настройки**. Keep the key out of Compose and `.env`.
 The browser calls `/v1` on the UI origin. Its proxy forwards requests
 to `http://core:8090` even when the host API port changes. The UI has
 no worker credentials, database access or signing volumes.
 
-For the **Воркеры** tab, follow [Web access for operators](#web-access-for-operators).
+For the **Воркеры** tab in v0.4.0, follow [Web access for operators](#web-access-for-operators).
 Use a dedicated operator client. Ordinary keys retain the task and format views.
 
 This profile is for a local workspace. Core counts regular `/v1` requests from one
@@ -446,14 +448,37 @@ OPERATOR_CLIENT_IDS=<client-uuid>
 
 Run `docker compose up -d --no-deps core` after changing the list. If the
 workspace is running, run `docker compose restart ui` so the proxy resolves
-the new Core address. In the workspace, enter the client's API key under
-**Настройки** and open **Воркеры**. With the [local source build](#build-the-operator-ui-locally)
-you can also open **Мониторинг**, **Клиенты** and **Журнал**. Use **Клиенты** to
-manage [API keys, quotas, usage and active jobs](../../docs/API.md#clients-and-api-keys).
+the new Core address. Enter the operator client's API key using the
+navigation provided by the installed UI.
+
+| UI | Connection | Worker controls |
+|---|---|---|
+| Released v0.4.0 or older source builds with separate tabs | **Настройки** | **Воркеры** |
+| Source build with grouped navigation | **Профиль → Настройки подключения** | **Возможности → Воркеры** |
+
+Use the [local source build](#build-the-operator-ui-locally) for the full
+[workspace navigation](#workspace-navigation), including **Мониторинг**,
+[client management](../../docs/API.md#clients-and-api-keys) and the audit log.
+
 Operator identities are read-only in the workspace. An empty list grants no operator access.
 Multiple UUIDs are comma-separated. This grants access to all operator
 routes, including system presets, usage and workflows. Remove the UUID and
 recreate Core to withdraw these privileges.
+
+### Workspace navigation
+
+The grouped menus below require [UI #46](https://github.com/tileforge/octoconv-ui/pull/46)
+or a newer source revision. If the current pin predates that change, keep
+using the separate tabs. In a compatible [local UI build](#build-the-operator-ui-locally),
+open **Возможности → Форматы** to check the status of each operation and
+format pair. Select a worker to see its sessions, or use its format count
+to return to the filtered table. Worker details are operator-only.
+See [availability](../../docs/API.md#format-availability) for status meanings.
+
+Open **Управление** for queue, storage, client access, users, settings and
+audit. On narrow screens use the side menu. Use **Профиль** for connection
+settings, password changes and sign-out. Older released images may still
+show separate navigation items.
 
 ### Conversion workflows
 
@@ -509,12 +534,12 @@ jobs and presets. Use different clients for separate teams.
    and wait for `ACTIVE` to reach zero. From `deploy/standalone` run
    `docker compose up -d --no-deps --wait core` and `docker compose restart ui`.
    Verify the workspace connection and resume only the roles you paused.
-4. Sign in with the operator key in **Настройки** and open **Клиенты →
+4. Sign in with the operator key in **Профиль → Настройки подключения** and open **Управление →
    Пользователи → Добавить пользователя**. Select the dedicated operator
    client to create the first **Администратор**. Share the initial password
-   privately. The user can change it under **Настройки**.
+   privately. The user can change it under **Профиль**.
 5. For ordinary clients choose **Участник** or **Наблюдатель**. Use
-   **Настройки → Войти по логину** to sign in. See the
+   **Профиль → Настройки подключения → Войти по логину** to sign in. See the
    [role matrix and session rules](../../docs/API.md#local-workspace-accounts).
 
 Remove the accounts overlay and repeat the maintenance procedure to disable
@@ -589,7 +614,7 @@ separately. Unexpired deliveries can resume if the same URL is re-enabled.
 
 ### Operator audit log
 
-Open **Журнал** to review committed changes to client access, keys, quotas,
+Open **Управление → Журнал аудита** to review committed changes to client access, keys, quotas,
 worker dispatch, system presets and workflows. Select the history icon
 on a client's card to filter by that client's ID. Expand a row to compare
 old and new limits or see the public serial used to revoke a replica.
@@ -602,7 +627,7 @@ The default released UI v0.4.0 does not have the audit tab.
 
 ### Server settings
 
-Open **Сервер** in the [pinned UI](#build-the-operator-ui-locally) to change
+Open **Управление → Настройки сервера** in the [pinned UI](#build-the-operator-ui-locally) to change
 admission, upload size, result link lifetime and the default history page
 size. Review the changes and confirm before they take effect. Clear a
 numeric field to inherit its host value. **История изменений** opens the
@@ -616,7 +641,7 @@ after restoring a backup. Keep operator access available to resume admission.
 
 ### Queue controls
 
-Open **Очередь** with an operator key in the [pinned UI](#build-the-operator-ui-locally).
+Open **Управление → Очередь** with an operator key in the [pinned UI](#build-the-operator-ui-locally).
 Search by client or job ID and filter by engine, priority and state.
 Use the history icon to check changes for a particular job. The released
 UI v0.4.0 does not include this section.
@@ -630,7 +655,7 @@ Older Core versions ignore the pause flag and may assign the job.
 ### File storage and cleanup
 
 Use the [pinned UI](#build-the-operator-ui-locally) and an operator key.
-Open **Хранилище** to inspect object usage and change automatic cleanup.
+Open **Управление → Хранилище** to inspect object usage and change automatic cleanup.
 You can disable expiration separately for inputs and results. The released
 UI v0.4.0 does not include this section.
 
@@ -648,7 +673,7 @@ The [optional enrollment controls](REMOTE.md#optional-operator-controls-in-the-w
 require the remote overlay, a role allowlist and explicit
 `WORKER_ENROLLMENT_ADMIN=true` on the host. Adding the UI alone does
 not open a remote listener or give operators invitation privileges.
-Operators can use **Воркеры → Удалённые подключения** to create or cancel
+Operators can use **Возможности → Воркеры → Удалённые подключения** to create or cancel
 a one-time invitation and revoke an individual remote replica. The
 worker's private key is generated on its own host with `worker join`.
 
