@@ -1,0 +1,5 @@
+# Local browser accounts are opt-in. API keys remain independent.
+services:
+  core:
+    environment:
+      WORKSPACE_ORIGIN: "${WORKSPACE_ORIGIN:-http://127.0.0.1:${UI_PORT:-8080}}"

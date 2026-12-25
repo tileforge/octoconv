@@ -23,6 +23,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/tileforge/octoconv/internal/accounts"
 	"github.com/tileforge/octoconv/internal/api"
 	"github.com/tileforge/octoconv/internal/audit"
 	"github.com/tileforge/octoconv/internal/auth"
@@ -394,6 +395,9 @@ func main() {
 	}
 	if err := clientRepo.ProtectOperators(ctx, operatorIDs); err != nil {
 		log.Fatalf("protect operator accounts: %v", err)
+	}
+	if err := srv.SetWorkspace(accounts.New(pool, operatorIDs), os.Getenv("WORKSPACE_ORIGIN")); err != nil {
+		log.Fatalf("workspace: %v", err)
 	}
 	srv.SetClientAdmin(clientRepo, salt)
 	srv.SetAuditLog(audit.NewStore(pool))

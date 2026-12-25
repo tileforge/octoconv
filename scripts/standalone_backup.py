@@ -52,8 +52,8 @@ def project_name(value):
 
 
 def backup_files(files):
-    # External delivery is a host decision. Restore with both integrations off.
-    return [name for name in files if name not in {"sentry.yaml", "notifications.yaml"}]
+    # External delivery and browser access are host decisions. Restore disabled.
+    return [name for name in files if name not in {"sentry.yaml", "notifications.yaml", "accounts.yaml"}]
 
 
 def settings_text(meta, project):

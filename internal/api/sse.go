@@ -254,6 +254,9 @@ func (s *Server) handleJobEvents(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-pollTicker.C:
+			if !s.sessionActive(r) {
+				return
+			}
 			job, err := s.repo.Get(ctx, id)
 			if err != nil {
 				// Transient DB error -- close rather than spin; the

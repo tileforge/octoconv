@@ -46,8 +46,12 @@ servers:
         description: Scheme + host + port the API listens on (API_ADDR).
 security:
   - ApiKeyAuth: []
+  - SessionID: []
+    SessionCookie: []
 
 tags:
+  - name: Accounts
+    description: Optional local browser accounts. Mutations require the configured workspace Origin for browser sessions.
   - name: Health
     description: Unauthenticated liveness/dependency probe.
   - name: Jobs
@@ -70,6 +74,16 @@ tags:
 
 components:
   securitySchemes:
+    SessionID:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: "Session <session_id>, paired with the HttpOnly cookie from login."
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-OctoConv
+      description: Browser cookie for the session ID in Authorization.
     ApiKeyAuth:
       type: apiKey
       in: header
@@ -94,6 +108,34 @@ components:
         type: string
 
   schemas:
+    WorkspaceUser:
+      type: object
+      required: [id, login, client_id, client_name, role, enabled, revision]
+      properties:
+        id: {type: string, format: uuid}
+        client_name: {type: string}
+        login: {type: string, minLength: 3, maxLength: 64}
+        role: {type: string, enum: [admin, operator, member, viewer]}
+        client_id: {type: string, format: uuid}
+        revision: {type: string, format: uuid}
+        enabled: {type: boolean}
+    WorkspaceSession:
+      allOf:
+        - {$ref: "#/components/schemas/WorkspaceUser"}
+        - type: object
+          required: [session_id, expires_at]
+          properties:
+            session_id: {type: string, format: uuid}
+            expires_at: {type: string, format: date-time}
+    WorkspaceDirectory:
+      type: object
+      required: [operator_client_id, self, users]
+      properties:
+        operator_client_id: {type: string, format: uuid}
+        self: {type: string, format: uuid, description: Zero UUID for an integration key.}
+        users:
+          type: array
+          items: {$ref: "#/components/schemas/WorkspaceUser"}
     StorageDays:
       type: integer
       minimum: 0
@@ -1618,14 +1660,24 @@ components:
       additionalProperties: false
 
   responses:
+    AccountConflict:
+      description: Login unavailable, outdated revision, client disabled or prohibited account change.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    InvalidAccount:
+      description: Invalid account or password.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
     Unauthorized:
-      description: Missing/malformed Authorization header, or an unknown/revoked API key.
+      description: Missing or invalid credentials, session or workspace origin.
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
     NotFound:
-      description: Resource does not exist, is owned by a different client, or (for /v1/system/presets) the caller is not an operator.
+      description: Resource does not exist, belongs to another client or is unavailable to this role.
       content:
         application/json:
           schema:
@@ -2042,6 +2094,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "429":
           description: >-
             One of three independent 429 producers rejected this request,
@@ -2300,6 +2354,8 @@ paths:
               example:
                 error: file exceeds size limit
                 code: payload_too_large
+        "404":
+          $ref: "#/components/responses/NotFound"
         "429":
           description: >-
             One of THREE independent 429 producers rejected this request,
@@ -2889,6 +2945,300 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /v1/auth/login:
+    post:
+      tags: [Accounts]
+      operationId: loginWorkspace
+      summary: Sign in with a local workspace account
+      security: []
+      parameters:
+        - {in: header, name: X-Octoconv-Workspace, required: true, schema: {type: string, enum: [v1]}}
+        - {in: header, name: Origin, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [login, password]
+              properties:
+                login: {type: string, minLength: 3, maxLength: 64}
+                password: {type: string, format: password, writeOnly: true}
+      responses:
+        "200":
+          description: Authenticated workspace response.
+          headers:
+            Set-Cookie: {description: Secure HttpOnly session cookie, schema: {type: string}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkspaceSession"}
+        "400":
+          description: Invalid fields. The JSON body has 1250 ms to arrive in full once the server starts reading it. An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/AccountConflict"
+        "422":
+          $ref: "#/components/responses/InvalidAccount"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/auth/session:
+    get:
+      tags: [Accounts]
+      operationId: workspaceSession
+      summary: Get the current browser session
+      security:
+        - SessionID: []
+          SessionCookie: []
+      responses:
+        "200":
+          description: Authenticated workspace response.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkspaceSession"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/AccountConflict"
+        "422":
+          $ref: "#/components/responses/InvalidAccount"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/auth/logout:
+    post:
+      tags: [Accounts]
+      operationId: logoutWorkspace
+      summary: Revoke the current browser session
+      security:
+        - SessionID: []
+          SessionCookie: []
+      responses:
+        "204":
+          description: Change committed.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/AccountConflict"
+        "422":
+          $ref: "#/components/responses/InvalidAccount"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/auth/password:
+    post:
+      tags: [Accounts]
+      operationId: changeWorkspacePassword
+      summary: Change your password and revoke all sessions
+      security:
+        - SessionID: []
+          SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [current_password, password]
+              properties:
+                current_password: {type: string, format: password, writeOnly: true}
+                password: {type: string, format: password, writeOnly: true}
+      responses:
+        "204":
+          description: Change committed.
+        "400":
+          description: Invalid fields. The JSON body has 1250 ms to arrive in full once the server starts reading it. An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/AccountConflict"
+        "422":
+          $ref: "#/components/responses/InvalidAccount"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/users:
+    get:
+      tags: [Accounts]
+      operationId: listWorkspaceUsers
+      summary: List local users visible to this administrator
+      responses:
+        "200":
+          description: Authenticated workspace response.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkspaceDirectory"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/AccountConflict"
+        "422":
+          $ref: "#/components/responses/InvalidAccount"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+    post:
+      tags: [Accounts]
+      operationId: createWorkspaceUser
+      summary: Create an account for one client
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [login, password, client_id, role]
+              properties:
+                login: {type: string, minLength: 3, maxLength: 64}
+                password: {type: string, format: password, writeOnly: true}
+                client_id: {type: string, format: uuid}
+                role: {type: string, enum: [admin, operator, member, viewer]}
+      responses:
+        "204":
+          description: Change committed.
+        "400":
+          description: Invalid fields. The JSON body has 1250 ms to arrive in full once the server starts reading it. An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/AccountConflict"
+        "422":
+          $ref: "#/components/responses/InvalidAccount"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/users/{user_id}/access:
+    put:
+      tags: [Accounts]
+      operationId: changeWorkspaceAccess
+      summary: Change a role or access and revoke sessions
+      parameters:
+        - {in: path, name: user_id, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision, role, enabled]
+              properties:
+                revision: {type: string, format: uuid}
+                role: {type: string, enum: [admin, operator, member, viewer]}
+                enabled: {type: boolean}
+      responses:
+        "204":
+          description: Change committed.
+        "400":
+          description: Invalid fields. The JSON body has 1250 ms to arrive in full once the server starts reading it. An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/AccountConflict"
+        "422":
+          $ref: "#/components/responses/InvalidAccount"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/users/{user_id}/password:
+    post:
+      tags: [Accounts]
+      operationId: resetWorkspacePassword
+      summary: Replace a password and revoke sessions
+      parameters:
+        - {in: path, name: user_id, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision, password]
+              properties:
+                revision: {type: string, format: uuid}
+                password: {type: string, format: password, writeOnly: true}
+      responses:
+        "204":
+          description: Change committed.
+        "400":
+          description: Invalid fields. The JSON body has 1250 ms to arrive in full once the server starts reading it. An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/AccountConflict"
+        "422":
+          $ref: "#/components/responses/InvalidAccount"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /v1/formats:
     get:
       tags: [Formats]
@@ -2924,6 +3274,9 @@ paths:
               schema: {type: string, enum: [v1]}
             X-Octoconv-Client-Limits:
               description: Available to operators on servers with quota management.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Users:
+              description: Administrator can manage workspace users on this installation.
               schema: {type: string, enum: [v1]}
             X-Octoconv-Clients:
               description: Available to operators when client management is configured.
@@ -3054,6 +3407,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "431":
@@ -3302,6 +3657,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "431":

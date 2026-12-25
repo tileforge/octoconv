@@ -455,6 +455,45 @@ Multiple UUIDs are comma-separated. This grants access to all operator
 routes, including system presets, usage and workflows. Remove the UUID and
 recreate Core to withdraw these privileges.
 
+### Local user accounts
+
+The [pinned workspace](#build-the-operator-ui-locally) supports personal
+logins without an external identity provider. Existing API keys still work.
+Each user belongs to one client. Everyone in a client shares its files,
+jobs and presets. Use different clients for separate teams.
+
+1. Use a [dedicated operator client](#web-access-for-operators) created with
+   the CLI. Keep its original key available for administrator recovery.
+2. In `deploy/standalone/.env`, keep the existing profiles, operator IDs
+   and overlays. Append `:accounts.yaml` to `COMPOSE_FILE`. A local source
+   build on the default UI port uses the following settings.
+
+   ```dotenv
+   COMPOSE_PROFILES=ui
+   COMPOSE_FILE=compose.yaml:ui-source.yaml:accounts.yaml
+   WORKSPACE_ORIGIN=http://127.0.0.1:8080
+   ```
+
+   The overlay defaults to `http://127.0.0.1` with the configured UI port.
+   For remote access set the exact public HTTPS origin. Forward the UI and
+   `/v1/` under that origin, including Origin, Authorization, Cookie and
+   Set-Cookie headers. Serve the workspace from a dedicated trusted host.
+3. During maintenance stop new submissions, [pause the affected roles](#pause-for-maintenance)
+   and wait for `ACTIVE` to reach zero. From `deploy/standalone` run
+   `docker compose up -d --no-deps --wait core` and `docker compose restart ui`.
+   Verify the workspace connection and resume only the roles you paused.
+4. Sign in with the operator key in **Настройки** and open **Клиенты →
+   Пользователи → Добавить пользователя**. Select the dedicated operator
+   client to create the first **Администратор**. Share the initial password
+   privately. The user can change it under **Настройки**.
+5. For ordinary clients choose **Участник** or **Наблюдатель**. Use
+   **Настройки → Войти по логину** to sign in. See the
+   [role matrix and session rules](../../docs/API.md#local-workspace-accounts).
+
+Remove the accounts overlay and repeat the maintenance procedure to disable
+browser sessions. The database retains accounts. Backups omit the overlay
+and origin. Review access and invalidate restored sessions before re-enabling.
+
 ### Notification center
 
 Select the bell in the [pinned workspace](#build-the-operator-ui-locally).

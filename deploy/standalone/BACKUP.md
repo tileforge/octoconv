@@ -64,6 +64,10 @@ The restored `.env` uses the supported effective settings. Comments,
 unrelated environment variables, custom overlays, external volume drivers,
 Redis cache, IPC sockets and remote machines' own files are outside this
 snapshot. Keep separate copies of integrations and remote worker settings.
+Browser accounts and session digests are in PostgreSQL. The accounts overlay
+and `WORKSPACE_ORIGIN` are omitted from the restored settings. Before enabling
+browser logins again, review the restored permissions and clear old sessions
+on the recovered installation with `docker compose exec -T postgres psql -U octo -d octo_db -c 'DELETE FROM workspace_sessions'`.
 The Sentry and incident webhook overlays are omitted from the restored
 settings. Keep the webhook signing key separately. PostgreSQL includes
 pending deliveries. Re-enabling the same receiver can resume unexpired

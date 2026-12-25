@@ -2,8 +2,10 @@
 
 [Back to OctoConv](../README.md) · [Documentation](README.md)
 
-Every `/v1/*` route requires `Authorization: ApiKey <raw-key>`. `GET /healthz` is public and
-really pings Postgres, Redis and S3.
+Use `Authorization: ApiKey <raw-key>` for integrations. The optional
+[local workspace](#local-workspace-accounts) also accepts browser sessions.
+Only the login endpoint can start a session without a credential.
+`GET /healthz` is public and checks Postgres, Redis and S3.
 
 | Route | Purpose |
 |---|---|
@@ -26,6 +28,74 @@ really pings Postgres, Redis and S3.
 | `POST /v1/system/workers/{worker_id}/disable` | Pause new assignments for every replica |
 | `POST /v1/system/workers/{worker_id}/enable` | Resume a paused worker |
 | `POST /v1/system/workers/{worker_id}/drain` | Drain sessions that are currently open |
+
+## Local workspace accounts
+
+Local sign-in is disabled until Core has a `WORKSPACE_ORIGIN`. Set it to the
+exact browser origin, including any non-default port, without a trailing slash.
+Use HTTPS, or HTTP on a loopback IP or localhost for local development.
+Use the same configuration on every Core replica. The browser and API
+must share one origin. See [Standalone setup](../deploy/standalone/README.md#local-user-accounts).
+
+Each login belongs to exactly one client. Users under that client share its jobs,
+files, presets, quotas and usage. Create a separate client when results must
+stay private between teams. Access to other clients' job downloads is never
+granted by a workspace role. API keys retain their existing permissions.
+
+| Personal role | Allowed actions |
+|---|---|
+| `viewer` | Read the client's jobs and formats, stream progress, download results and selected results as ZIP |
+| `member` | Viewer actions plus submit, inspect, repeat, cancel and manage the client's presets |
+| `operator` | Member actions plus global queue controls, worker dispatch and draining, monitoring and shared notifications |
+| `admin` | Operator actions plus users, client accounts and keys, worker enrollment, audit, server, storage and system management |
+
+Only dedicated operator clients listed in `OPERATOR_CLIENT_IDS` can have
+`operator` and `admin` logins. A member or viewer of such a client retains
+their personal role. An administrator can manage their own operator client
+and unprotected clients. Other protected clients remain separate. Operators
+share inbox read markers and claims at the client level. Operator audit entries
+use the personal login for browser actions. Account mutations are recorded
+in `workspace_user_events` without passwords or session secrets.
+
+### Browser session
+
+1. `POST /v1/auth/login` with `{"login":"name","password":"..."}`, the
+   configured `Origin` and `X-Octoconv-Workspace: v1`. Use a JSON body. Core
+   limits sign-in to 15 attempts per minute per peer IP or the lower configured
+   API rate. The workspace proxy shares this budget. Unknown, disabled and
+   incorrect credentials return the same 401.
+2. Keep the returned `session_id` for this tab. Send `Authorization: Session <session_id>`
+   on API calls. Core also requires the `__Host-OctoConv` Secure, HttpOnly,
+   SameSite=Strict cookie. A cookie alone is insufficient. Mutating browser
+   requests require the configured Origin. Avoid caching authenticated responses.
+3. `GET /v1/auth/session` returns the current account, client, role and expiry.
+   Sessions expire after eight hours. Each user can have up to eight sessions.
+   Signing in again replaces the previous cookie's session in that browser.
+4. `POST /v1/auth/logout` revokes the current session. `POST /v1/auth/password`
+   takes `current_password` and `password` and ends all of the user's sessions.
+   Role changes, access changes, password resets and client suspension revoke
+   sessions. Existing event streams check access on the next poll. Issued
+   presigned download links keep their original expiry.
+
+An administrator with `X-Octoconv-Users: v1` on `GET /v1/formats` can manage
+accounts. The first administrator signs in with an existing operator API key.
+There is no anonymous registration or built-in password.
+
+| Route | Input |
+|---|---|
+| `GET /v1/system/users` | Returns users, the operator's client ID and the current user ID (zero for an API key) |
+| `POST /v1/system/users` | `login`, `password`, `client_id`, `role` |
+| `PUT /v1/system/users/{user_id}/access` | `revision`, `role`, `enabled` |
+| `POST /v1/system/users/{user_id}/password` | `revision`, `password` |
+
+Logins are case-insensitive and consist of 3–64 ASCII letters, digits, dots,
+underscores or hyphens, starting with a letter or digit. Passwords need at
+least 15 characters, up to 512 UTF-8 bytes. Core stores Argon2id hashes with
+individual salts. Use the latest revision from the directory. A stale edit
+returns 409. Administrators change their own passwords via the personal
+endpoint and cannot edit their own role or suspend themselves. Disable old
+accounts when moving someone between clients. Access outside one's role
+returns 404. An expired session returns 401.
 
 ## Optional Sentry diagnostics
 
@@ -58,8 +128,8 @@ Individual worker processes do not connect to Sentry. Core can report the
 [worker events](#worker-diagnostics) below when enabled.
 
 When both options are enabled, authenticated `GET /v1/formats` returns
-`X-Octoconv-Diagnostics: v1`. `POST /v1/diagnostics/ui` requires the normal
-API key. Enabled reports have separate limits of 20 attempts per IP and 10 per
+`X-Octoconv-Diagnostics: v1`. `POST /v1/diagnostics/ui` requires a valid
+API key or workspace session. Enabled reports have separate limits of 20 attempts per IP and 10 per
 client per minute, capped at the configured API rates. They do not spend the
 ordinary IP or client budgets. Disabled hosts retain the shared API limits.
 Send all six fields exactly once in a JSON object of at most 8 KiB.

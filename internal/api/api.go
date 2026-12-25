@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/tileforge/octoconv/internal/accounts"
 	"github.com/tileforge/octoconv/internal/auth"
 	"github.com/tileforge/octoconv/internal/clients"
 	"github.com/tileforge/octoconv/internal/convert"
@@ -143,12 +144,14 @@ type HealthDeps struct {
 
 // Server holds the API dependencies and configuration.
 type Server struct {
-	diagnostics *diagnostics.Reporter
-	repo        Repo
-	storage     Storage
-	queue       Enqueuer
-	presets     PresetRepo
-	presetAdmin PresetAdmin
+	accounts        *accounts.Store
+	workspaceOrigin string
+	diagnostics     *diagnostics.Reporter
+	repo            Repo
+	storage         Storage
+	queue           Enqueuer
+	presets         PresetRepo
+	presetAdmin     PresetAdmin
 	// usageRepo / limitsRepo back GET /v1/system/usage (OPSV-01/OPSV-02,
 	// Plan 04). Never nil after NewServer because they are required
 	// positional params — unlike cancelPublisher, which is a deliberately
