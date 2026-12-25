@@ -52,8 +52,9 @@ type Session struct {
 	Expires   time.Time `json:"expires_at"`
 }
 type Actor struct {
-	ClientID uuid.UUID
-	UserID   uuid.UUID
+	SessionID uuid.UUID
+	ClientID  uuid.UUID
+	UserID    uuid.UUID
 }
 type Store struct {
 	pool      *pgxpool.Pool
@@ -133,11 +134,12 @@ func (s *Store) Login(ctx context.Context, login, password, previous string) (Se
 	token := base64.RawURLEncoding.EncodeToString(raw)
 	digest := sha256.Sum256([]byte(token))
 	session := Session{User: u}
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		// Re-check the revision after hashing. A concurrent password reset,
 		// role change or suspension cannot resurrect an old session.
 		var active bool
-		err := tx.QueryRow(ctx, `SELECT disabled_at IS NULL FROM clients WHERE id=$1 FOR SHARE`, u.ClientID).Scan(&active)
+		var epoch int64
+		err := tx.QueryRow(ctx, `SELECT disabled_at IS NULL,workspace_epoch FROM clients WHERE id=$1 FOR SHARE`, u.ClientID).Scan(&active, &epoch)
 		if err != nil {
 			return err
 		}
@@ -164,7 +166,7 @@ func (s *Store) Login(ctx context.Context, login, password, previous string) (Se
      (expires_at<=now() OR id IN (SELECT id FROM workspace_sessions WHERE user_id=$1 ORDER BY expires_at DESC,id OFFSET 7))`, u.ID); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, `INSERT INTO workspace_sessions(user_id,token_hash) VALUES($1,$2) RETURNING id,expires_at`, u.ID, digest[:]).Scan(&session.SessionID, &session.Expires)
+		return tx.QueryRow(ctx, `INSERT INTO workspace_sessions(user_id,token_hash,client_epoch,user_revision) VALUES($1,$2,$3,$4) RETURNING id,expires_at`, u.ID, digest[:], epoch, u.Revision).Scan(&session.SessionID, &session.Expires)
 	})
 	if err != nil {
 		return Session{}, "", err
@@ -180,7 +182,8 @@ func (s *Store) Resolve(ctx context.Context, id uuid.UUID, token string) (Sessio
 	var v Session
 	err := s.pool.QueryRow(ctx, `SELECT `+fields+`,s.id,s.expires_at FROM workspace_sessions s
  JOIN workspace_users u ON u.id=s.user_id JOIN clients c ON c.id=u.client_id
- WHERE s.id=$1 AND s.token_hash=$2 AND s.expires_at>now() AND u.enabled AND c.disabled_at IS NULL`, id, hash[:]).
+ WHERE s.id=$1 AND s.token_hash=$2 AND s.expires_at>now() AND u.enabled AND c.disabled_at IS NULL
+ AND s.client_epoch=c.workspace_epoch AND s.user_revision=u.revision`, id, hash[:]).
 		Scan(&v.ID, &v.Login, &v.ClientID, &v.ClientName, &v.Role, &v.Enabled, &v.Revision, &v.SessionID, &v.Expires)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Session{}, ErrDenied
@@ -220,6 +223,12 @@ func (s *Store) authorize(ctx context.Context, tx pgx.Tx, actor Actor, id uuid.U
 	if _, ok := s.operators[actor.ClientID]; !ok {
 		return ErrMissing
 	}
+	if _, protected := s.operators[id]; protected && id != actor.ClientID {
+		return ErrMissing
+	}
+	if err := checkActor(ctx, tx, actor, true); err != nil {
+		return err
+	}
 	var protected, disabled bool
 	err := tx.QueryRow(ctx, `SELECT operator_protected, disabled_at IS NOT NULL FROM clients WHERE id=$1 FOR SHARE`, id).Scan(&protected, &disabled)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -246,7 +255,7 @@ func (s *Store) Create(ctx context.Context, actor Actor, client uuid.UUID, login
 	if err != nil {
 		return err
 	}
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		if err := s.authorize(ctx, tx, actor, client); err != nil {
 			return err
 		}
@@ -274,7 +283,11 @@ func (s *Store) Access(ctx context.Context, actor Actor, id, revision uuid.UUID,
 		}
 		u.Role = role
 		u.Enabled = enabled
-		_, err := tx.Exec(ctx, `UPDATE workspace_users SET role=$2,enabled=$3,revision=gen_random_uuid() WHERE id=$1`, id, role, enabled)
+		result, err := tx.Exec(ctx, `UPDATE workspace_users SET role=$2,enabled=$3,revision=gen_random_uuid()
+ WHERE id=$1 AND (NOT $3 OR password_hash IS NOT NULL)`, id, role, enabled)
+		if err == nil && result.RowsAffected() != 1 {
+			return ErrConflict
+		}
 		return err
 	})
 }
@@ -294,7 +307,7 @@ func (s *Store) ChangePassword(ctx context.Context, session Session, current, pa
 	if u.ID != session.ID || u.Revision != session.Revision {
 		return ErrConflict
 	}
-	return s.replacePassword(ctx, Actor{ClientID: u.ClientID, UserID: u.ID}, u.ID, u.Revision, "password", password)
+	return s.replacePassword(ctx, Actor{ClientID: u.ClientID, UserID: u.ID, SessionID: session.SessionID}, u.ID, u.Revision, "password", password)
 }
 
 func (s *Store) replacePassword(ctx context.Context, actor Actor, id, revision uuid.UUID, action, password string) error {
@@ -309,7 +322,7 @@ func (s *Store) replacePassword(ctx context.Context, actor Actor, id, revision u
 }
 
 func (s *Store) change(ctx context.Context, actor Actor, id, revision uuid.UUID, action string, modify func(pgx.Tx, *User) error) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		var u User
 		err := tx.QueryRow(ctx, `SELECT client_id FROM workspace_users WHERE id=$1`, id).Scan(&u.ClientID)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -322,8 +335,13 @@ func (s *Store) change(ctx context.Context, actor Actor, id, revision uuid.UUID,
 			if err = s.authorize(ctx, tx, actor, u.ClientID); err != nil {
 				return err
 			}
-		} else if actor.UserID != id || actor.ClientID != u.ClientID {
-			return ErrMissing
+		} else {
+			if actor.UserID != id || actor.ClientID != u.ClientID {
+				return ErrMissing
+			}
+			if err = checkActor(ctx, tx, actor, false); err != nil {
+				return err
+			}
 		}
 		u.ID = id
 		err = tx.QueryRow(ctx, `SELECT role,enabled FROM workspace_users WHERE id=$1 AND revision=$2 FOR UPDATE`, id, revision).Scan(&u.Role, &u.Enabled)

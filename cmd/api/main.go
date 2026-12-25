@@ -141,6 +141,11 @@ func main() {
 	if err := db.Migrate(ctx, pool); err != nil {
 		log.Fatalf("migrate: %v", err)
 	}
+	if marker := os.Getenv("OCTOCONV_WORKSPACE_RECOVERY"); marker != "" {
+		if err := accounts.Recover(ctx, pool, marker); err != nil {
+			log.Fatalf("workspace recovery: %v", err)
+		}
+	}
 
 	// D-06a (Phase 58): a dedicated, deliberately tiny pool used for
 	// exactly one thing -- the Postgres ping inside GET /healthz -- so a

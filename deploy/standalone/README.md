@@ -492,7 +492,9 @@ jobs and presets. Use different clients for separate teams.
 
 Remove the accounts overlay and repeat the maintenance procedure to disable
 browser sessions. The database retains accounts. Backups omit the overlay
-and origin. Review access and invalidate restored sessions before re-enabling.
+and origin. [Standalone recovery](BACKUP.md#restore-on-a-clean-host) automatically disables
+restored local accounts, clears their passwords and invalidates their sessions.
+Review each role, set a new password and then enable access with the operator key.
 
 ### Notification center
 

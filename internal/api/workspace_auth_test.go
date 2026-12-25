@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/tileforge/octoconv/internal/accounts"
 	"github.com/tileforge/octoconv/internal/auth"
@@ -307,5 +308,144 @@ func TestWorkspaceSessionBoundaries(t *testing.T) {
 	}
 	if _, err := service.Resolve(ctx, oldest.SessionID, oldKey); err != accounts.ErrDenied {
 		t.Fatal("oldest session not pruned")
+	}
+}
+
+func TestWorkspaceRechecksAuthorityAndRecovery(t *testing.T) {
+	ctx := t.Context()
+	pool := isolatedAdminPool(t)
+	repo := clients.NewRepo(pool)
+	op, err := repo.Create(ctx, "operators", auth.HashKey([]byte("test"), "op"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := repo.Create(ctx, "client", auth.HashKey([]byte("test"), "team"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops := map[uuid.UUID]struct{}{op: {}}
+	if err = repo.ProtectOperators(ctx, ops); err != nil {
+		t.Fatal(err)
+	}
+	store := accounts.New(pool, ops)
+	key := accounts.Actor{ClientID: op}
+	if err = store.Create(ctx, key, op, "alice", accounts.Admin, testPassword); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Create(ctx, key, client, "member", accounts.Member, testPassword); err != nil {
+		t.Fatal(err)
+	}
+	admin, _, err := store.Login(ctx, "alice", testPassword, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, token, err := store.Login(ctx, "member", testPassword, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A principal captured at request start may be obsolete by the time its
+	// JSON body has been decoded. All management writes must reauthorize.
+	stale := accounts.Actor{ClientID: op, UserID: admin.ID, SessionID: admin.SessionID}
+	if err = store.Access(ctx, key, admin.ID, admin.Revision, accounts.Member, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, err := range []error{
+		store.Create(ctx, stale, client, "pending", accounts.Viewer, testPassword),
+		store.Access(ctx, stale, member.ID, member.Revision, accounts.Viewer, true),
+		store.Reset(ctx, stale, member.ID, member.Revision, "another long password"),
+	} {
+		if err != accounts.ErrDenied {
+			t.Fatalf("stale administrator allowed: %v", err)
+		}
+	}
+	if _, err = store.Resolve(ctx, member.SessionID, token); err != nil {
+		t.Fatal("denied change revoked target")
+	}
+	marker := uuid.NewString()
+	if err = accounts.Recover(ctx, pool, marker); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.Resolve(ctx, member.SessionID, token); err != accounts.ErrDenied {
+		t.Fatal("restored session accepted")
+	}
+	readMember := func() accounts.User {
+		users, err := store.List(ctx, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, u := range users {
+			if u.ID == member.ID {
+				return u
+			}
+		}
+		t.Fatal("missing restored user")
+		return accounts.User{}
+	}
+	u := readMember()
+	if u.Enabled {
+		t.Fatal("restored user enabled")
+	}
+	if err = store.Access(ctx, key, u.ID, u.Revision, accounts.Member, true); err != accounts.ErrConflict {
+		t.Fatal("enabled without reset")
+	}
+	const replacement = "new password after recovery"
+	if err = store.Reset(ctx, key, u.ID, u.Revision, replacement); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Access(ctx, key, u.ID, readMember().Revision, accounts.Member, true); err != nil {
+		t.Fatal(err)
+	}
+	if err = accounts.Recover(ctx, pool, marker); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = store.Login(ctx, u.Login, testPassword, ""); err != accounts.ErrDenied {
+		t.Fatal("old password accepted after restore")
+	}
+	if _, _, err = store.Login(ctx, u.Login, replacement, ""); err != nil {
+		t.Fatal("normal restart reset replacement password")
+	}
+}
+
+func TestWorkspaceRepeatableReadSuspension(t *testing.T) {
+	ctx := t.Context()
+	pool := isolatedAdminPool(t)
+	repo := clients.NewRepo(pool)
+	client, err := repo.Create(ctx, "tenant", auth.HashKey([]byte("salt"), "key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	operator, err := repo.Create(ctx, "ops", auth.HashKey([]byte("salt"), "operator"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := accounts.New(pool, map[uuid.UUID]struct{}{operator: {}})
+	if err = store.Create(ctx, accounts.Actor{ClientID: operator}, client, "user", accounts.Viewer, testPassword); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `SELECT id FROM clients WHERE id=$1`, client); err != nil {
+		t.Fatal(err)
+	}
+	// A session committed after this snapshot can be invisible to the trigger.
+	session, token, err := store.Login(ctx, "user", testPassword, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.Exec(ctx, `UPDATE clients SET disabled_at=now() WHERE id=$1`, client); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err = repo.SetEnabled(ctx, client, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.Resolve(ctx, session.SessionID, token); err != accounts.ErrDenied {
+		t.Fatal("suspended session came back")
 	}
 }

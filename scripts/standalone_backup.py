@@ -423,6 +423,13 @@ def restore(args, state_path, file, identity, meta):
                 raise Error("Target volume is already owned by a different installation.")
             created.append(name)
         extract(file, identity, meta, volumes)
+        # Install a fresh generation only in the new recovery volume. The API
+        # invalidates snapshot sessions and passwords before serving requests.
+        docker("run", "--rm", "--network", "none", "--entrypoint", "/bin/sh",
+               "-v", volumes["api-secret"] + ":/restore", IMAGE, "-ec",
+               'umask 022; tmp=$(mktemp /restore/recovery.XXXXXX); '
+               'printf "%s" "$1" > "$tmp"; chmod 0444 "$tmp"; '
+               'mv -Tf "$tmp" /restore/workspace-recovery', "recovery", secrets.token_hex(16))
         with env.open("x") as config:
             wrote_env = True
             config.write(settings_text(meta, project))

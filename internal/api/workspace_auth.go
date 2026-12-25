@@ -243,7 +243,7 @@ func (s *Server) accountActor(w http.ResponseWriter, r *http.Request) (accounts.
 		return accounts.Actor{}, false
 	}
 	v, _ := sessionOf(r)
-	return accounts.Actor{ClientID: c.ID, UserID: v.ID}, true
+	return accounts.Actor{ClientID: c.ID, UserID: v.ID, SessionID: v.SessionID}, true
 }
 
 func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
