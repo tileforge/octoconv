@@ -20,8 +20,8 @@ func (r *Reporter) ReportUI(u UIError) bool {
 	if !r.UIEnabled() ||
 		!slices.Contains([]string{"error", "unhandledrejection"}, u.Kind) ||
 		!slices.Contains([]string{"Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "URIError", "EvalError", "AggregateError"}, u.Name) ||
-		!slices.Contains([]string{"jobs", "formats", "workers", "monitoring", "clients", "queue", "storage", "server", "notifications", "audit"}, u.View) ||
-		!slices.Contains([]string{"index", "NotificationCenter", "QueuePanel", "ServerPanel", "StoragePanel", "AuditPanel", "ClientsPanel", "MonitoringPanel", "UsageChart", "shared"}, u.Bundle) ||
+		!slices.Contains([]string{"jobs", "formats", "workers", "monitoring", "clients", "queue", "storage", "server", "notifications", "audit", "workflows"}, u.View) ||
+		!slices.Contains([]string{"index", "NotificationCenter", "QueuePanel", "ServerPanel", "StoragePanel", "AuditPanel", "ClientsPanel", "MonitoringPanel", "UsageChart", "WorkflowsPanel", "WorkflowProgress", "shared"}, u.Bundle) ||
 		u.Line < 1 || u.Line > 10000000 || u.Column < 0 || u.Column > 10000000 {
 		return false
 	}

@@ -111,6 +111,7 @@ func (s *Server) Routes() chi.Router {
 		r.Get("/jobs/{id}/events", s.handleJobEvents)
 		r.Post("/jobs/{id}/cancel", s.handleCancelJob)
 		r.Get("/formats", s.handleListFormats)
+		r.Get("/workflows", s.handleGrantedWorkflows)
 		r.Route("/presets", func(r chi.Router) {
 			r.Post("/", s.handleCreatePreset)
 			r.Get("/", s.handleListPresets)
@@ -208,6 +209,7 @@ func (s *Server) Routes() chi.Router {
 		r.Route("/system/workflows", func(r chi.Router) {
 			r.Use(s.requireOperator)
 			r.Get("/", s.handleSystemWorkflows)
+			r.Get("/catalog", s.handleWorkflowCatalog)
 			r.Post("/", s.handleSystemWorkflowPublish)
 		})
 	})

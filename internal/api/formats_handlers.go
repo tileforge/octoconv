@@ -22,6 +22,9 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 	// client login. Each worker route still authorizes the current request.
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Octoconv-Previews", "v1")
+	if s.workflows != nil {
+		w.Header().Set("X-Octoconv-Workflows", s.workflowAccess(r))
+	}
 	if s.diagnostics.UIEnabled() {
 		w.Header().Set("X-Octoconv-Diagnostics", "v1")
 	}

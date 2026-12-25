@@ -21,6 +21,7 @@ const (
 
 // Job is a row of the jobs table (subset used by the image slice).
 type Job struct {
+	Workflow  bool `json:"-"`
 	ID        uuid.UUID
 	ClientID  uuid.UUID
 	Operation string

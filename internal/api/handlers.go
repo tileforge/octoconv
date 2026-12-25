@@ -1988,6 +1988,9 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if job.Workflow {
+		w.Header().Set("X-Octoconv-Workflow", "v1")
+	}
 	resp := map[string]any{
 		"job_id": job.ID,
 		"status": job.Status,

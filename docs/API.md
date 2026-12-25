@@ -17,6 +17,10 @@ Only the login endpoint can start a session without a credential.
 | `POST /v1/inspect` | Inspect a file synchronously — no job, no storage write |
 | `POST /v1/diagnostics/ui` | Optional authenticated workspace error report |
 | `GET /v1/formats` | Supported operations and format pairs, from the live registry |
+| `GET /v1/workflows` | Workflow versions granted to the current client |
+| `GET /v1/system/workflows/catalog` | Single-file transitions for the administrator's editor |
+| `GET /v1/system/workflows`, `POST /v1/system/workflows` | List and publish immutable definitions and grants |
+| `GET /v1/jobs/{id}/workflow` | Inspect the admitted steps of a job owned by the caller |
 | `/v1/presets` | Named conversion presets: create, list, show, update, deactivate |
 | `/v1/system/presets`, `/v1/system/usage` | Operator-only; non-operators get `404`, never `403` |
 | `/v1/system/notifications` | Operator inbox, incident assignments and shared alert rules |
@@ -28,6 +32,45 @@ Only the login endpoint can start a session without a credential.
 | `POST /v1/system/workers/{worker_id}/disable` | Pause new assignments for every replica |
 | `POST /v1/system/workers/{worker_id}/enable` | Resume a paused worker |
 | `POST /v1/system/workers/{worker_id}/drain` | Drain sessions that are currently open |
+
+## Conversion workflows
+
+A workflow runs 2–8 steps on a single uploaded file. The primary output
+of each step becomes the next step's input. Only the final result is
+downloadable. See the [Standalone example](../deploy/standalone/README.md#conversion-workflows).
+
+Discover support via `X-Octoconv-Workflows` on `GET /v1/formats`. The
+values are `manage` for administrators and operator keys, `view` for viewers,
+and `run` for other clients. Management rights alone do not grant execution.
+A client needs a grant for the exact published version.
+
+1. Administrators use `GET /v1/system/workflows/catalog` for enabled
+   transitions. The catalog returns the caller's `client_id` and `steps`.
+   Each step includes the exact capability ID and version, formats, engine,
+   operation and time budget. Only capabilities with one required `source`,
+   one required `primary`, and support for empty parameters are eligible.
+   The catalog reflects dispatch policy, not a guarantee of a live replica.
+2. Publish with `POST /v1/system/workflows`. Select at least one client.
+   Use the catalog's capability IDs and versions, matching adjacent formats,
+   `input_role=source`, `output_role=primary` and `parameters={}`. Names cannot
+   contain `@`. Reusing a name and version returns 409. Publishing a new
+   version leaves earlier versions and grants intact. The body limit is 8 KiB.
+3. `GET /v1/workflows` returns only the caller's grants, including the
+   ordered format pairs, `available` and `budget_seconds`. An unavailable
+   version stays visible with a zero budget. A paused or replaced capability
+   must be re-enabled or a new version published. Core checks the chain
+   again on submission.
+4. Send one multipart `file`, `workflow=name@version` and an RFC 3339
+   `deadline` to `POST /v1/jobs`. Allow more than the combined step budgets
+   for upload, queueing and processing. Omit target, preset, options and
+   conversion previews. A 201 response identifies the queued job.
+5. `GET /v1/jobs/{id}` returns `X-Octoconv-Workflow: v1` for a workflow.
+   Fetch `GET /v1/jobs/{id}/workflow` for the step list and `current_step`
+   while active or queued. The optional `X-Octoconv-Workflow-Ref` contains
+   the percent-escaped name and `@version`. For failures or cancellations
+   `X-Octoconv-Workflow-Stopped-Step` identifies the last selected step
+   when known. Terminal jobs keep `current_step: null`. Step numbers describe
+   the order of operations and do not estimate percentage complete.
 
 ## Local workspace accounts
 

@@ -2613,6 +2613,10 @@ paths:
       responses:
         "200":
           description: Job found and visible to the caller.
+          headers:
+            X-Octoconv-Workflow:
+              description: Present when the job has a workflow snapshot.
+              schema: {type: string, enum: [v1]}
           content:
             application/json:
               schema:
@@ -2684,6 +2688,13 @@ paths:
       responses:
         "200":
           description: The stored chain. Overall progress stays null.
+          headers:
+            X-Octoconv-Workflow-Ref:
+              description: Percent-escaped name followed by @version. Omitted for references longer than 512 encoded bytes.
+              schema: {type: string}
+            X-Octoconv-Workflow-Stopped-Step:
+              description: Snapshot step where processing stopped, if known for a failed or canceled job.
+              schema: {type: string, format: uuid}
           content:
             application/json:
               schema:
@@ -2917,8 +2928,8 @@ paths:
               properties:
                 kind: {type: string, enum: [error, unhandledrejection]}
                 name: {type: string, enum: [Error, TypeError, RangeError, ReferenceError, SyntaxError, URIError, EvalError, AggregateError]}
-                view: {type: string, enum: [jobs, formats, workers, monitoring, clients, queue, storage, server, notifications, audit]}
-                bundle: {type: string, enum: [index, NotificationCenter, QueuePanel, ServerPanel, StoragePanel, AuditPanel, ClientsPanel, MonitoringPanel, UsageChart, shared]}
+                view: {type: string, enum: [jobs, formats, workers, monitoring, clients, queue, storage, server, notifications, audit, workflows]}
+                bundle: {type: string, enum: [index, NotificationCenter, QueuePanel, ServerPanel, StoragePanel, AuditPanel, ClientsPanel, MonitoringPanel, UsageChart, WorkflowsPanel, WorkflowProgress, shared]}
                 line: {type: integer, minimum: 1, maximum: 10000000}
                 column: {type: integer, minimum: 0, maximum: 10000000}
       responses:
@@ -3248,6 +3259,9 @@ paths:
         "200":
           description: Registry-derived capability map.
           headers:
+            X-Octoconv-Workflows:
+              description: Client workflow access. Only administrators can publish versions and inspect the step catalog.
+              schema: {type: string, enum: [view, run, manage]}
             X-Octoconv-Queue:
               description: Available to operators with queue administration.
               schema: {type: string, enum: [v1]}
@@ -5613,6 +5627,90 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /v1/workflows:
+    get:
+      tags: [Jobs]
+      operationId: listGrantedWorkflows
+      summary: List the workflow versions granted to the current client
+      responses:
+        "200":
+          description: Assigned chains with current availability and minimum processing budgets in seconds. No grants for other clients.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [workflows]
+                properties:
+                  workflows:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, version, steps, available, budget_seconds]
+                      properties:
+                        name: {type: string}
+                        version: {type: integer, minimum: 1}
+                        available: {type: boolean}
+                        budget_seconds: {type: integer, minimum: 0}
+                        steps:
+                          type: array
+                          minItems: 2
+                          maxItems: 8
+                          items:
+                            type: object
+                            required: [source_format, target_format]
+                            properties:
+                              source_format: {type: string}
+                              target_format: {type: string}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/workflows/catalog:
+    get:
+      tags: [System]
+      operationId: listWorkflowSteps
+      summary: List approved single-file transitions for the workflow builder
+      responses:
+        "200":
+          description: Administrator only. Every step accepts one source, produces one primary and accepts an empty parameters object.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [client_id, steps]
+                properties:
+                  client_id: {type: string, format: uuid}
+                  steps:
+                    type: array
+                    items:
+                      type: object
+                      required: [capability_id, capability_version, engine, operation, source_format, target_format, budget_seconds]
+                      properties:
+                        capability_id: {type: string}
+                        capability_version: {type: integer, minimum: 1}
+                        engine: {type: string}
+                        operation: {type: string}
+                        source_format: {type: string}
+                        target_format: {type: string}
+                        budget_seconds: {type: integer, minimum: 0}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /v1/system/workflows:
     get:
       tags: [System]
@@ -5686,6 +5784,8 @@ paths:
                     format: uuid
                 steps:
                   type: array
+                  minItems: 2
+                  maxItems: 8
                   items:
                     type: object
                     additionalProperties: false

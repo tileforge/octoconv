@@ -455,6 +455,33 @@ Multiple UUIDs are comma-separated. This grants access to all operator
 routes, including system presets, usage and workflows. Remove the UUID and
 recreate Core to withdraw these privileges.
 
+### Conversion workflows
+
+Use the [pinned workspace](#build-the-operator-ui-locally) to publish and
+run single-file workflows. The built-in ZIP worker alone has no compatible
+chain. To try JPEG → PNG → PDF, enable the `image` and `imagepdf` profiles.
+For a **new** installation run the following command from the checkout.
+
+```sh
+mise run up:ui -- --profiles image,imagepdf --timeout 600
+```
+
+For an existing installation, preserve the current profiles and overlays,
+add `image,imagepdf` to `COMPOSE_PROFILES` and follow the [update](#update)
+procedure. Check both workers with `mise run status`.
+
+1. Sign in as an administrator or use a dedicated operator key.
+2. Open **Цепочки → Новая цепочка**. Choose **JPEG**, then **PNG** and **PDF**.
+3. Enter a name and check the clients that can run this version. Include
+   your own client if you plan to test it. Click **Опубликовать версию 1**.
+4. As an authorized client open **Цепочки → Запустить**. Select a JPEG,
+   check the deadline in minutes and click **Запустить цепочку**.
+5. Open **Детали задачи** to see the steps and download the final PDF.
+
+Published versions and grants are immutable. **Новая версия** starts
+from a previous definition. Check access before publishing because it
+does not revoke earlier grants. See the [API contract](../../docs/API.md#conversion-workflows).
+
 ### Local user accounts
 
 The [pinned workspace](#build-the-operator-ui-locally) supports personal

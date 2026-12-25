@@ -272,17 +272,8 @@ func resolveStep(ctx context.Context, q rowQuery, step Step, budgets map[string]
 	if err != nil {
 		return storedStep{}, fmt.Errorf("read capability: %w", err)
 	}
-	if step.CapabilityID == imagepdfCapability {
-		if engine != nil || step.CapabilityVersion != 1 || !workerproto.ImagePDFPair(operation, source, target) {
-			return storedStep{}, ErrRejected
-		}
-		image := convert.EngineImage
-		engine = &image
-	}
-	if engine == nil || *engine == "" {
-		return storedStep{}, ErrRejected
-	}
-	if budget, ok := budgets[*engine]; !ok || (*engine == convert.EngineImage && !workerproto.ImageBudgetFits(budget)) {
+	resolvedEngine, ok := stepEngine(step.CapabilityID, step.CapabilityVersion, engine, operation, source, target, budgets)
+	if !ok {
 		return storedStep{}, ErrRejected
 	}
 	input, output, err := loadSingleFilePorts(ctx, q, step.CapabilityID, step.CapabilityVersion)
@@ -314,7 +305,7 @@ func resolveStep(ctx context.Context, q rowQuery, step Step, budgets map[string]
 		InputRole:         input.role,
 		OutputRole:        output.role,
 		Parameters:        map[string]any{},
-		LegacyEngine:      *engine,
+		LegacyEngine:      resolvedEngine,
 	}, nil
 }
 

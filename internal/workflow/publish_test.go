@@ -194,6 +194,12 @@ func TestPublishAndAdmitImagePDF(t *testing.T) {
 	if _, err := store.Publish(ctx, PublishInput{AllowImagePDF: true, Name: name, Version: 1, ClientIDs: []uuid.UUID{client}, Steps: steps, Budgets: imageBudget()}); err != nil {
 		t.Fatal(err)
 	}
+	for _, enabled := range []bool{false, true} {
+		granted, err := store.Granted(ctx, client, imageBudget(), enabled)
+		if err != nil || len(granted) != 1 || granted[0].Available != enabled {
+			t.Fatalf("imagepdf availability=%v: %+v %v", enabled, granted, err)
+		}
+	}
 	in := AdmitInput{AllowImagePDF: true, ClientID: client, Name: name, Version: 1, SourceFormat: "jpg", Deadline: time.Now().Add(10 * time.Minute), Budgets: imageBudget()}
 	if _, err := store.Admit(ctx, in); err != nil {
 		t.Fatal(err)
