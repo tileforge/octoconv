@@ -318,6 +318,8 @@ func (s *Server) SetWorkerAdmin(admin WorkerAdmin) {
 
 // Workflows publishes a chain and admits a job onto a snapshot of it.
 type Workflows interface {
+	Catalog(ctx context.Context, budgets map[string]time.Duration, allowImagePDF bool) ([]workflow.Option, error)
+	Granted(ctx context.Context, client uuid.UUID, budgets map[string]time.Duration, allowImagePDF bool) ([]workflow.GrantedDefinition, error)
 	Publish(ctx context.Context, in workflow.PublishInput) (workflow.Definition, error)
 	List(ctx context.Context) ([]workflow.Definition, error)
 	Admit(ctx context.Context, in workflow.AdmitInput) (uuid.UUID, error)

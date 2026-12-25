@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"path"
 	"strconv"
 	"strings"
@@ -175,6 +176,15 @@ func (s *Server) handleJobWorkflow(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, errcode.InternalError, "failed to load job")
 		return
+	}
+	// Keep the closed JSON contract intact. Bound the optional escaped
+	// reference so even long legacy names fit proxy response headers.
+	w.Header().Set("Cache-Control", "private, no-store")
+	if ref := url.PathEscape(view.Name) + "@" + strconv.Itoa(view.Version); view.Name != "" && len(ref) <= 512 {
+		w.Header().Set("X-Octoconv-Workflow-Ref", ref)
+	}
+	if view.StoppedStep != uuid.Nil {
+		w.Header().Set("X-Octoconv-Workflow-Stopped-Step", view.StoppedStep.String())
 	}
 	steps := make([]map[string]any, 0, len(view.Steps))
 	for _, step := range view.Steps {

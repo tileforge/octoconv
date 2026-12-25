@@ -13,6 +13,7 @@ import (
 )
 
 func (s *Server) handleSystemWorkflows(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
 	if s.workflows == nil {
 		writeError(w, http.StatusInternalServerError, errcode.InternalError, "failed to list workflows")
 		return
