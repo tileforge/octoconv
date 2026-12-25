@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tileforge/octoconv/internal/accounts"
 	"github.com/tileforge/octoconv/internal/auth"
@@ -447,5 +449,73 @@ func TestWorkspaceRepeatableReadSuspension(t *testing.T) {
 	}
 	if _, err = store.Resolve(ctx, session.SessionID, token); err != accounts.ErrDenied {
 		t.Fatal("suspended session came back")
+	}
+}
+
+// Hold the same client lock as Login until suspension is queued. The
+// suspension trigger must delete even the session committed during its wait.
+func TestWorkspaceSuspensionWaitsForLogin(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	pool := isolatedAdminPool(t)
+	repo := clients.NewRepo(pool)
+	client, err := repo.Create(ctx, "team", auth.HashKey([]byte("salt"), "user"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	operator, err := repo.Create(ctx, "ops", auth.HashKey([]byte("salt"), "ops"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := accounts.New(pool, map[uuid.UUID]struct{}{operator: {}})
+	if err = service.Create(ctx, accounts.Actor{ClientID: operator}, client, "member", accounts.Member, testPassword); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := pool.Config()
+	cfg.MaxConns = 1
+	cfg.ConnConfig.RuntimeParams["default_transaction_isolation"] = "repeatable read"
+	other, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	var pid int
+	if err = other.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `SELECT id FROM clients WHERE id=$1 FOR SHARE`, client); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- clients.NewRepo(other).SetEnabled(ctx, client, false) }()
+	for {
+		var waiting bool
+		if err = tx.QueryRow(ctx, "SELECT cardinality(pg_blocking_pids($1))>0", pid).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO workspace_sessions(user_id,token_hash,client_epoch,user_revision)
+ SELECT id,$1,0,revision FROM workspace_users WHERE client_id=$2`, make([]byte, 32), client); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-done; err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err = pool.QueryRow(ctx, "SELECT count(*) FROM workspace_sessions").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("unremoved sessions %d: %v", n, err)
 	}
 }
