@@ -178,6 +178,9 @@ func TestCapabilityCatalogMatchesPreviewAndImagePDF(t *testing.T) {
 	server.imagePDFAdmission = false
 	check("unavailable", "")
 	server.imagePDFAdmission = true
+	check("unavailable", "unavailable")
+	exec(`UPDATE worker_sessions SET manifest_sha256=repeat('a',64) WHERE worker_id=$1`, pdf)
+	check("unavailable", "unavailable")
 	exec(`UPDATE worker_sessions s SET manifest_sha256=i.manifest_sha256
       FROM worker_identities i WHERE s.worker_id=i.worker_id`)
 	check("ready", "ready")

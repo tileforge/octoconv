@@ -211,13 +211,15 @@ docker compose up -d
 docker compose ps ui
 ```
 
-Open **Профиль → Настройки подключения**, enter the [client API key](#client-access) and select
+In the released v0.4.0 image, open **Настройки** and enter the
+[client API key](#client-access). In a source build with the grouped
+navigation, use **Профиль → Настройки подключения**. Select
 **Применить настройки**. Keep the key out of Compose and `.env`.
 The browser calls `/v1` on the UI origin. Its proxy forwards requests
 to `http://core:8090` even when the host API port changes. The UI has
 no worker credentials, database access or signing volumes.
 
-For the **Возможности → Воркеры** tab, follow [Web access for operators](#web-access-for-operators).
+For the **Воркеры** tab in v0.4.0, follow [Web access for operators](#web-access-for-operators).
 Use a dedicated operator client. Ordinary keys retain the task and format views.
 
 This profile is for a local workspace. Core counts regular `/v1` requests from one
@@ -446,10 +448,18 @@ OPERATOR_CLIENT_IDS=<client-uuid>
 
 Run `docker compose up -d --no-deps core` after changing the list. If the
 workspace is running, run `docker compose restart ui` so the proxy resolves
-the new Core address. In the workspace, enter the client's API key under
-**Профиль → Настройки подключения** and open **Возможности → Воркеры**. With the [local source build](#build-the-operator-ui-locally)
-you can also open **Мониторинг**, **Управление → Клиенты и API-ключи** and **Управление → Журнал аудита**. Use **Управление → Клиенты и API-ключи** to
-manage [API keys, quotas, usage and active jobs](../../docs/API.md#clients-and-api-keys).
+the new Core address. Enter the operator client's API key using the
+navigation provided by the installed UI.
+
+| UI | Connection | Worker controls |
+|---|---|---|
+| Released v0.4.0 or older source builds with separate tabs | **Настройки** | **Воркеры** |
+| Source build with grouped navigation | **Профиль → Настройки подключения** | **Возможности → Воркеры** |
+
+Use the [local source build](#build-the-operator-ui-locally) for the full
+[workspace navigation](#workspace-navigation), including **Мониторинг**,
+[client management](../../docs/API.md#clients-and-api-keys) and the audit log.
+
 Operator identities are read-only in the workspace. An empty list grants no operator access.
 Multiple UUIDs are comma-separated. This grants access to all operator
 routes, including system presets, usage and workflows. Remove the UUID and
@@ -457,8 +467,10 @@ recreate Core to withdraw these privileges.
 
 ### Workspace navigation
 
-In the [local UI build](#build-the-operator-ui-locally), open
-**Возможности → Форматы** to check the status of each operation and
+The grouped menus below require [UI #46](https://github.com/tileforge/octoconv-ui/pull/46)
+or a newer source revision. If the current pin predates that change, keep
+using the separate tabs. In a compatible [local UI build](#build-the-operator-ui-locally),
+open **Возможности → Форматы** to check the status of each operation and
 format pair. Select a worker to see its sessions, or use its format count
 to return to the filtered table. Worker details are operator-only.
 See [availability](../../docs/API.md#format-availability) for status meanings.

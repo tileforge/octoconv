@@ -43,7 +43,7 @@ func (r *Repo) FormatOwners(ctx context.Context) ([]FormatOwner, error) {
 		}
 		// These roles cannot claim work on a legacy session without the
 		// current manifest digest, even when its heartbeat is fresh.
-		if row.State == "ready" && !verified && (previewCapability(row.CapabilityID) ||
+		if row.State == "ready" && !verified && (row.CapabilityID == ImagePDFCapability || previewCapability(row.CapabilityID) ||
 			(row.CapabilityID == "octoconv.render.cad" && row.CapabilityVersion >= 3)) {
 			row.State = "unavailable"
 		}
