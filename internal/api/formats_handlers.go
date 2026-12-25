@@ -25,10 +25,13 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 	if s.diagnostics.UIEnabled() {
 		w.Header().Set("X-Octoconv-Diagnostics", "v1")
 	}
-	if _, ok := s.repo.(queueAdmin); ok && s.isOperator(r) {
+	if s.accounts != nil && s.isOperator(r) {
+		w.Header().Set("X-Octoconv-Users", "v1")
+	}
+	if _, ok := s.repo.(queueAdmin); ok && s.canOperate(r) {
 		w.Header().Set("X-Octoconv-Queue", "v1")
 	}
-	if s.notifications != nil && s.isOperator(r) {
+	if s.notifications != nil && s.canOperate(r) {
 		w.Header().Set("X-Octoconv-Notifications", "v1")
 	}
 	if s.settings != nil && s.isOperator(r) {
@@ -50,9 +53,9 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("X-Octoconv-Client-Usage", "v1")
 		}
 	}
-	if s.workers != nil && s.isOperator(r) {
+	if s.workers != nil && s.canOperate(r) {
 		w.Header().Set("X-Octoconv-Workers", "dispatch")
-		if s.workerEnrollment != nil {
+		if s.workerEnrollment != nil && s.isOperator(r) {
 			w.Header().Set("X-Octoconv-Enrollment", "v1")
 		}
 	}

@@ -56,6 +56,12 @@ case "$mode" in
             exec /usr/local/bin/standalone configure
         fi
         API_KEY_SALT=$(cat /run/api/salt)
+        unset OCTOCONV_WORKSPACE_RECOVERY
+        if [ -f /run/api/workspace-recovery ]; then
+            OCTOCONV_WORKSPACE_RECOVERY=$(cat /run/api/workspace-recovery)
+            test -n "$OCTOCONV_WORKSPACE_RECOVERY"
+            export OCTOCONV_WORKSPACE_RECOVERY
+        fi
         export API_KEY_SALT WORKER_ADDR=:8443 WORKER_ORIGIN=core \
             WORKER_TLS_CERT="$cert/public.crt" WORKER_TLS_KEY="$cert/private.key" \
             WORKER_CLIENT_CA="$tls/ca.crt" WORKER_MANIFEST_DIR="$tls/manifests" WORKER_FILE_ACCESS=direct

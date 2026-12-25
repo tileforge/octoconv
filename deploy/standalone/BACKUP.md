@@ -64,6 +64,13 @@ The restored `.env` uses the supported effective settings. Comments,
 unrelated environment variables, custom overlays, external volume drivers,
 Redis cache, IPC sockets and remote machines' own files are outside this
 snapshot. Keep separate copies of integrations and remote worker settings.
+Browser accounts and session digests are in PostgreSQL. The accounts overlay
+and `WORKSPACE_ORIGIN` are omitted from the restored settings. The restore
+command writes a new recovery marker to the recovered API volume. On the
+first `mise run up`, Core invalidates all restored browser sessions, clears
+local password hashes and disables personal accounts before serving requests.
+Normal restarts keep credentials set after that recovery. Keep the restored
+installation isolated until you have reviewed client keys and operator grants.
 The Sentry and incident webhook overlays are omitted from the restored
 settings. Keep the webhook signing key separately. PostgreSQL includes
 pending deliveries. Re-enabling the same receiver can resume unexpired
@@ -123,6 +130,14 @@ already qualify for automatic expiration.
 mise run up
 mise run status
 ```
+
+After `mise run up` finishes, verify the recovered installation from
+`deploy/standalone` using `docker compose ps`. Keep application access private
+while you review the operator allowlist and re-enable the accounts overlay.
+Use a trusted operator key to reset each retained user's password, review
+the role and re-enable access. Old passwords cannot be used again merely
+by re-enabling the overlay. This reset applies to personal passwords and
+sessions only. Review restored API keys separately.
 
 Check a known client and download a result created before the backup.
 Confirm worker identities and run a test conversion before reopening traffic.

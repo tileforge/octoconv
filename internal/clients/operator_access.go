@@ -52,7 +52,9 @@ func (r *Repo) CreateManaged(ctx context.Context, name, hash string) (uuid.UUID,
 }
 
 func (r *Repo) withManagedClient(ctx context.Context, id uuid.UUID, fn func(pgx.Tx, bool) error) error {
-	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+	// Suspension must see sessions committed while waiting on the client
+	// lock, even on installations with a repeatable-read server default.
+	return pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		var enabled, protected bool
 		err := tx.QueryRow(ctx, `SELECT disabled_at IS NULL,operator_protected
    FROM clients WHERE id=$1 FOR UPDATE`, id).Scan(&enabled, &protected)

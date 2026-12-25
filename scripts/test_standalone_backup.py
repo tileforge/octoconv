@@ -92,6 +92,8 @@ class Archive(unittest.TestCase):
         for files in (["compose.yaml"], app.FILES):
             self.assertEqual(app.backup_files([*files, "sentry.yaml"]), files)
             self.assertEqual(app.backup_files([*files, "notifications.yaml", "sentry.yaml"]), files)
+            self.assertEqual(app.backup_files([*files, "accounts.yaml"]), files)
+        self.assertNotIn("WORKSPACE_ORIGIN", app.ENV_KEYS)
         self.assertNotIn("SENTRY_DSN", app.ENV_KEYS)
         self.assertFalse(any(k.startswith("NOTIFICATION_WEBHOOK_") for k in app.ENV_KEYS))
         with self.assertRaises(app.Error):

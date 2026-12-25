@@ -4,17 +4,16 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
-	"github.com/tileforge/octoconv/internal/auth"
 	"github.com/tileforge/octoconv/internal/ratelimit"
 )
 
 // Routes builds the chi router for the API. /healthz stays outside the /v1
-// routes and requires no API key (D-09); every /v1 route requires a valid key
-// via auth.Middleware — hard cutover (D-08), no unauthenticated path.
+// routes and requires no API key. Except for the rate-limited local login,
+// /v1 requests require an integration key or a verified browser session.
 //
 // The /v1 middleware order is deliberate: ratelimit.ByIP runs FIRST as a
-// coarse pre-auth flood guard (before any DB lookup), then auth.Middleware
-// resolves the client, then ratelimit.PerClient — keyed on the now-resolved
+// coarse pre-auth flood guard (before any DB lookup), then authenticate
+// resolves the client by key or session, then ratelimit.PerClient — keyed on the now-resolved
 // client_id — enforces the fair per-client quota.
 //
 // Pre-auth IP identity comes from middleware.ClientIPFromRemoteAddr, which
@@ -45,10 +44,11 @@ func (s *Server) Routes() chi.Router {
 	}
 
 	r.Get("/healthz", s.handleHealth)
+	r.With(ratelimit.ByIP(min(s.ipRateRPM, 15))).Post("/v1/auth/login", s.handleLogin)
 	// Isolate optional error bursts from jobs, including when multiple clients
 	// share one proxy IP. Disabled hosts retain the original shared budget.
 	budget := func(ip, client int) chi.Middlewares {
-		return chi.Middlewares{ratelimit.ByIP(ip), auth.Middleware(s.resolver), ratelimit.PerClient(client)}
+		return chi.Middlewares{ratelimit.ByIP(ip), s.authenticate, ratelimit.PerClient(client)}
 	}
 	ordinary := budget(s.ipRateRPM, s.clientRateRPM)
 	reports := ordinary
@@ -58,6 +58,16 @@ func (s *Server) Routes() chi.Router {
 	r.With(reports...).Post("/v1/diagnostics/ui", s.handleUIDiagnostics)
 	r.Route("/v1", func(r chi.Router) {
 		r.Use(ordinary...)
+		r.Get("/auth/session", s.handleSession)
+		r.Post("/auth/logout", s.handleLogout)
+		r.Post("/auth/password", s.handlePassword)
+		r.Route("/system/users", func(r chi.Router) {
+			r.Use(s.requireOperator)
+			r.Get("/", s.handleUsers)
+			r.Post("/", s.handleCreateUser)
+			r.Put("/{user_id}/access", s.handleUserAccess)
+			r.Post("/{user_id}/password", s.handleResetUserPassword)
+		})
 		r.Post("/jobs", s.handleCreateJob)
 		r.Post("/jobs/archive", s.handleArchive)
 		// POST /v1/inspect (Plan 58-07, INSP-01..INSP-06): a dedicated
@@ -129,7 +139,7 @@ func (s *Server) Routes() chi.Router {
 			r.Delete("/{name}", s.handleDeactivateSystemPreset)
 		})
 		r.Route("/system/notifications", func(r chi.Router) {
-			r.Use(s.requireOperator)
+			r.Use(s.requireOperations)
 			r.Get("/", s.handleNotifications)
 			r.Get("/rules", s.handleNotificationRules)
 			r.Put("/rules", s.handleSaveNotificationRules)
@@ -142,7 +152,7 @@ func (s *Server) Routes() chi.Router {
 			r.Put("/", s.handleSaveServerSettings)
 		})
 		r.Route("/system/queue", func(r chi.Router) {
-			r.Use(s.requireOperator)
+			r.Use(s.requireOperations)
 			r.Get("/", s.handleQueue)
 			r.Put("/{job_id}/priority", s.handleQueuePriority)
 			r.Post("/{job_id}/pause", s.handleQueuePause)
@@ -169,18 +179,18 @@ func (s *Server) Routes() chi.Router {
 			r.Use(s.requireOperator)
 			r.Get("/", s.handleSystemUsage)
 		})
-		// /v1/system/workers sits behind the same requireOperator gate.
+		// Operators can manage dispatch. Enrollment remains administrator-only.
 		// A non-operator receives the no-leak 404, never 403.
 		r.Route("/system/workers", func(r chi.Router) {
-			r.Use(s.requireOperator)
+			r.Use(s.requireOperations)
 			r.Get("/", s.handleSystemWorkers)
 			r.Post("/{worker_id}/drain", s.handleSystemWorkerDrain)
 			r.Post("/{worker_id}/disable", s.handleSystemWorkerDisable)
 			r.Post("/{worker_id}/enable", s.handleSystemWorkerEnable)
-			r.Get("/{worker_id}/enrollment", s.handleWorkerEnrollment)
-			r.Post("/{worker_id}/invitations", s.handleIssueInvitation)
-			r.Delete("/{worker_id}/invitations/{ref}", s.handleCancelInvitation)
-			r.Delete("/{worker_id}/certificates/{serial}", s.handleRevokeCertificate)
+			r.With(s.requireOperator).Get("/{worker_id}/enrollment", s.handleWorkerEnrollment)
+			r.With(s.requireOperator).Post("/{worker_id}/invitations", s.handleIssueInvitation)
+			r.With(s.requireOperator).Delete("/{worker_id}/invitations/{ref}", s.handleCancelInvitation)
+			r.With(s.requireOperator).Delete("/{worker_id}/certificates/{serial}", s.handleRevokeCertificate)
 		})
 		r.Route("/system/clients", func(r chi.Router) {
 			r.Use(s.requireOperator)
