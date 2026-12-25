@@ -77,7 +77,7 @@ issuer and the workspace together. Keep the workspace on loopback or
 access it over a trusted encrypted connection. Anyone holding an operator
 key can enroll workers that receive files for the permitted roles.
 
-In **Воркеры**, select a role and open **Удалённые подключения**. Choose a
+In **Возможности → Воркеры**, select a role and open **Удалённые подключения**. Choose a
 lifetime and download the one-time JSON file to a private directory. Use
 the instructions in step 3 on the worker host. Confirm the CA fingerprint
 through an independent trusted channel. For example, on the Core host
