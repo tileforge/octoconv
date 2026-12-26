@@ -35,7 +35,7 @@ func (s *Server) resolveJobPair(ctx context.Context, op, source, target string) 
 	}
 	engine, ok := convert.Default.EngineForOp(op, source, target)
 	if ok && engine == convert.EngineCAD && target == "glb" {
-		if s.catalog == nil {
+		if s.catalog == nil || !s.previewBudgetFits(engine) {
 			return "", workerproto.Match{}, false, nil
 		}
 		m, found, err := s.catalog.Lookup(ctx, op, source, target)

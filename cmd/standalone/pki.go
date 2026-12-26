@@ -391,11 +391,13 @@ func (owner owners) provisionWorker(root string, w worker, ca authority, now tim
 	}
 	dir := filepath.Join(root, w.role)
 	md := filepath.Join(core, "manifests", id.String())
-	var body []byte
-	if newRole {
+	// A pending role can already have an approved manifest on disk.
+	// Select the current default only before that first write.
+	body, err := os.ReadFile(filepath.Join(md, "manifest.json"))
+	if newRole && errors.Is(err, fs.ErrNotExist) {
 		body, err = manifests.ReadFile("manifests/" + w.file)
-	} else {
-		_, body, err = approvedFiles(core, w)
+	} else if err == nil {
+		body, err = trustedManifest(w, body)
 	}
 	if err != nil {
 		return err

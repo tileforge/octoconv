@@ -329,3 +329,31 @@ func TestCADManifestPreservesV1Approval(t *testing.T) {
 		t.Fatal("accepted a CAD manifest for another role")
 	}
 }
+
+func TestCADPendingV1ManifestSurvivesUpgrade(t *testing.T) {
+	root, owner, now := installation(t)
+	workers, err := selected("cad")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate interruption after the core manifest was installed, before
+	// the worker volume and authority completion marker were written.
+	id := uuid.NewString()
+	role := "cad-convert"
+	if err := write(filepath.Join(root, "authority", role+".id.pending"), []byte(id), 0600, -1); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, "core", "manifests", id)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := write(filepath.Join(dir, "manifest.json"), cadConvertV1, 0444, -1); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.provision(root, workers, now, true); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(read(t, root, role, "manifest.json"), cadConvertV1) || string(read(t, root, "authority", role+".id")) != id {
+		t.Fatal("interrupted approval changed on resume")
+	}
+}
