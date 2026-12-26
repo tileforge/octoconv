@@ -111,7 +111,7 @@ Use that key with the [HTTP API](../../docs/API.md). Choose `POST /v1/jobs`
 with `operation=archive` and `target=zip` to pack files. The separate
 `POST /v1/jobs/archive` route streams completed results.
 
-Downloads use signed URLs on `https://files.localhost:19100`. Export the
+Direct API downloads use signed URLs on `https://files.localhost:19100`. Export the
 installation's **public** CA certificate for your local client. Keep the host
 and port of signed URLs intact. Use the CA for this installation only.
 
@@ -151,7 +151,8 @@ The equivalent command without mise is
 `./octoconv install --ui-source --profiles image,image-render,av,av-render,cad --timeout 600`.
 Run `mise run status` to check sessions. On a disposable installation,
 `mise run smoke:ui` checks the UI and proxy, creates and revokes a temporary
-key, and verifies both files in a downloaded ZIP.
+key, and verifies both files in a downloaded ZIP. It also compares the
+ZIP served through the UI with the file fetched directly over TLS.
 
 Git on the host needs read access to the private
 [UI repository](https://github.com/tileforge/octoconv-ui). Docker receives
@@ -228,12 +229,19 @@ A busy tab can cause HTTP 429 in other tabs or clients using that proxy.
 Wait for the interval in `Retry-After` before retrying. Core ignores
 forwarded IP headers and keeps separate per-client quotas after authentication.
 
-Downloads and CAD previews use signed HTTPS links directly to storage.
-The browser must resolve the storage hostname and trust this installation's
-public CA. Export it on the Core host with
-`docker compose exec -T core cat /identity/ca.crt > "$HOME/octoconv-ca.crt"`.
-Use a dedicated browser profile with that CA for this installation.
-Keep the private authority key on the Core host.
+With `mise run up:ui`, previews and downloads use the workspace address.
+No browser certificate setup is required. Nginx verifies storage over
+HTTPS using the installation's public CA. Bootstrap copies only the public
+certificate to the read-only UI mount. The original signature and expiry
+still apply. API keys and browser cookies stay out of storage requests.
+
+If you add another reverse proxy, forward `/octoconv/results/` to the UI
+without rewriting the query string. Exclude signed URLs from request logs.
+
+Direct API clients and the older v0.4.0 image still access storage over
+HTTPS. They need a route to the storage host and must trust the
+[installation's public CA](#client-access). Keep the private authority key
+on the Core host.
 
 | Optional setting in `.env` | Purpose |
 |---|---|

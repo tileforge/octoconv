@@ -15,8 +15,11 @@ local and publishes three TLS ports on the operator's chosen interface.
 Use a private interface on a trusted network or VPN. Limit access to the
 intended worker machines and allow download clients to reach storage.
 Configure a private DNS record for that address. The hostname must resolve
-from remote workers and browsers opening signed results. Changing the
+from remote workers and clients using direct signed links. Changing the
 storage hostname also changes the URLs returned to local clients.
+With the pinned UI source overlay, browsers access results through the UI.
+Nginx uses the public hostname for the signed Host header and connects
+to the storage service on the local Docker network.
 
 ## 1. Enable roles on the Core host
 

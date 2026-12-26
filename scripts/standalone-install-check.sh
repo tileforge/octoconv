@@ -37,7 +37,9 @@ assert ui["labels"]["io.octoconv.ui-source"] == "true"
 assert not ui["labels"].get("io.octoconv.ui-image-override")
 assert re.fullmatch(r"localhost/octoconv-ui:git-[0-9a-f]{40}", ui["image"])
 assert ui["pull_policy"] == "never" and "build" not in ui
-assert set(ui["networks"]) == {"public"} and not ui.get("volumes")
+assert set(ui["networks"]) == {"public"}
+trust, = ui["volumes"]
+assert trust["source"] == "ui-ca" and trust["target"] == "/etc/octoconv/trust" and trust["read_only"]
 assert ui["ports"][0]["host_ip"] == "127.0.0.1"
 '
 )

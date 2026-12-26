@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"regexp"
@@ -120,7 +121,7 @@ func TestUIProfile(t *testing.T) {
 		t.Run("profiles="+tc.profiles, func(t *testing.T) {
 			cmd := exec.Command("docker", "compose", "-f", "compose.yaml", "config", "--format", "json")
 			cmd.Dir = "../../deploy/standalone"
-			cmd.Env = append(os.Environ(), "COMPOSE_PROFILES="+tc.profiles, "UI_PORT="+tc.port, "OCTOCONV_UI_IMAGE="+tc.image, "OPERATOR_CLIENT_IDS="+operator)
+			cmd.Env = append(os.Environ(), "COMPOSE_PROFILES="+tc.profiles, "UI_PORT="+tc.port, "FILES_PORT=19222", "OCTOCONV_UI_IMAGE="+tc.image, "OPERATOR_CLIENT_IDS="+operator)
 			out, err := cmd.Output()
 			if err != nil {
 				t.Fatal(err)
@@ -156,7 +157,7 @@ func TestUIProfile(t *testing.T) {
 			} else if s.Image != tc.image {
 				t.Fatalf("UI image override ignored: %q", s.Image)
 			}
-			checkUIAccess(t, s)
+			checkUIAccess(t, s, "", "19222")
 			profiles := strings.Split(tc.profiles, ",")
 			for _, w := range catalog {
 				_, started := cfg.Services[w.role]
@@ -169,12 +170,17 @@ func TestUIProfile(t *testing.T) {
 	}
 }
 
-func checkUIAccess(t *testing.T, s composeService) {
+func checkUIAccess(t *testing.T, s composeService, host, port string) {
 	t.Helper()
-	if _, ok := s.Networks["public"]; !ok || len(s.Networks) != 1 || len(s.Volumes) != 0 {
+	if _, ok := s.Networks["public"]; !ok || len(s.Networks) != 1 ||
+		len(s.Volumes) != 1 || s.Volumes[0].Source != "ui-ca" || !s.Volumes[0].ReadOnly || s.Volumes[0].Target != "/etc/octoconv/trust" {
 		t.Fatal("UI must use the public network without secret mounts")
 	}
-	if len(s.Environment) != 1 || s.Environment["OCTOCONV_API_UPSTREAM"] != "http://core:8090" {
+	want := map[string]string{"OCTOCONV_API_UPSTREAM": "http://core:8090", "OCTOCONV_FILES_PORT": port}
+	if host != "" {
+		want["OCTOCONV_FILES_HOST"] = host
+	}
+	if !maps.Equal(s.Environment, want) {
 		t.Fatal("unexpected UI configuration")
 	}
 }
@@ -206,7 +212,7 @@ func TestDistributedTopology(t *testing.T) {
 	if _, ok := cfg.Services["cad-render"]; ok {
 		t.Fatal("remote-only enrollment pulled in local CAD worker")
 	}
-	checkUIAccess(t, cfg.Services["ui"])
+	checkUIAccess(t, cfg.Services["ui"], testHost, "19100")
 	gw := cfg.Services["enroll"]
 	if len(gw.Volumes) != 2 || len(gw.Ports) != 1 || gw.Ports[0].HostIP != "10.0.0.42" {
 		t.Fatal("unexpected enrollment exposure")

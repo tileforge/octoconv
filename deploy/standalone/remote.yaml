@@ -32,6 +32,9 @@ services:
       - renewal-socket:/join/renew:ro
     ports:
       - "${WORKER_BIND:?Set the private interface IP}:8443:8443"
+  ui:
+    environment:
+      OCTOCONV_FILES_HOST: "${WORKER_PUBLIC_HOST}"
   storage:
     networks:
       workers:

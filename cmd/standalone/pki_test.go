@@ -15,7 +15,7 @@ import (
 func installation(t *testing.T) (string, owners, time.Time) {
 	t.Helper()
 	root := t.TempDir()
-	dirs := []string{"authority", "core", "storage", "api", "object", "db"}
+	dirs := []string{"authority", "ui-ca", "core", "storage", "api", "object", "db"}
 	for _, w := range catalog {
 		dirs = append(dirs, w.role)
 	}
@@ -63,6 +63,39 @@ func verifyLeaf(t *testing.T, root, role string, now time.Time, usage x509.ExtKe
 		t.Fatal(err)
 	}
 	return cert
+}
+
+func TestStandaloneUITrust(t *testing.T) {
+	root, owner, now := installation(t)
+	bootstrap := func() error { return owner.provision(root, catalog[:1], now, true) }
+	if err := bootstrap(); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, "ui-ca")
+	check := func() {
+		t.Helper()
+		files, err := os.ReadDir(dir)
+		if err != nil || len(files) != 1 || files[0].Name() != "ca.crt" ||
+			!bytes.Equal(read(t, dir, "ca.crt"), read(t, root, "storage", "ca.crt")) {
+			t.Fatal("UI must receive only the public storage CA")
+		}
+	}
+	check()
+	// Simulate upgrading an installation with no UI trust volume.
+	file := filepath.Join(dir, "ca.crt")
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := bootstrap(); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	if err := write(file, []byte("unexpected CA"), 0444, -1); err != nil {
+		t.Fatal(err)
+	}
+	if err := bootstrap(); err == nil {
+		t.Fatal("accepted an unexpected trust anchor")
+	}
 }
 
 func TestProvisionAll(t *testing.T) {

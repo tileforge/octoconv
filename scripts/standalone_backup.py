@@ -296,6 +296,8 @@ def validate_meta(meta):
     choices = [sorted(keys | REMOTE)]
     if "remote.yaml" not in meta["files"]:
         choices.append(sorted(keys))
+    # Bootstrap can regenerate the public certificate from a pre-proxy backup.
+    choices += [[key for key in names if key != "ui-ca"] for names in choices]
     if meta["volumes"] not in choices:
         raise Error("Backup volume set is incomplete or incompatible with this checkout.")
 

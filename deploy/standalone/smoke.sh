@@ -54,7 +54,7 @@ curl --max-time 15 --noproxy '*' --fail-with-body -sS -H "@$tmp/header" -F opera
   -F "file=@$tmp/a.txt" -F "file=@$tmp/b.txt" "$api/v1/jobs" > "$tmp/created"
 id=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["job_id"])' < "$tmp/created")
 for _ in {1..60}; do
-    curl --max-time 15 --noproxy '*' -fsS -H "@$tmp/header" "$api/v1/jobs/$id" > "$tmp/result"
+    curl --max-time 15 --noproxy '*' -fsS -D "$tmp/headers" -H "@$tmp/header" "$api/v1/jobs/$id" > "$tmp/result"
     status=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])' < "$tmp/result")
     case "$status" in
         done) break ;;
@@ -65,6 +65,18 @@ done
 test "$status" = "done"
 python3 -c 'import json,sys; url=json.load(sys.stdin)["download_url"]; assert url.startswith("https://"+sys.argv[1]+"/"); print("url = "+json.dumps(url))' "$endpoint" < "$tmp/result" |
 curl --max-time 15 --noproxy '*' -fsS --resolve "$endpoint:${binding%:*}" --cacert "$tmp/ca.crt" --config - -o "$tmp/out.zip"
+if [[ ${1:-} == --ui ]] && grep -qi '^X-Octoconv-Files-Origin:' "$tmp/headers"; then
+    origin=$(awk 'tolower($1) == "x-octoconv-files-origin:" {gsub(/\r/, "", $2); print $2}' "$tmp/headers")
+    [[ "$origin" == "https://$endpoint" ]] || { echo "Incorrect UI storage origin" >&2; exit 1; }
+    # Preserve the signed query exactly. Keep it out of argv and stdout.
+    python3 -c 'import json,sys
+url=json.load(sys.stdin)["download_url"]
+if not url.startswith(sys.argv[1]+"/octoconv/results/"): raise SystemExit("Unexpected result path")
+print("url = "+json.dumps(sys.argv[2]+url[len(sys.argv[1]):]))' "$origin" "$api" < "$tmp/result" |
+        curl -q --max-time 15 --noproxy '*' -fsS --config - -o "$tmp/ui.zip"
+    cmp "$tmp/out.zip" "$tmp/ui.zip"
+    echo "UI download matches verified storage bytes"
+fi
 python3 - "$tmp/out.zip" <<'PY'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as archive:
