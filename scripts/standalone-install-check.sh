@@ -126,6 +126,11 @@ workers = {w["role"]: w for w in json.load(sys.stdin)}
 assert workers["imagepdf"]["ready_sessions"] >= 1
 assert workers["archive"]["dispatch"] == "disabled"
 '
+# The deployment gate is independent of operator pauses.
+test "$(dc exec -T core octoconv installer-gate archive close)" = ok
+test "$(dc exec -T core octoconv installer-gate archive open)" = ok
+dc exec -T core octoconv worker status archive --json |
+    python3 -c 'import json,sys; assert json.load(sys.stdin)["dispatch"] == "disabled"'
 dc exec -T core octoconv worker enable archive
 
 # Use a fresh project and the original client key to read the original ZIP.

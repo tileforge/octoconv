@@ -61,6 +61,9 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.workers != nil && s.canOperate(r) {
 		w.Header().Set("X-Octoconv-Workers", "dispatch")
+		if s.installer != nil && s.isOperator(r) {
+			w.Header().Set("X-Octoconv-Worker-Packages", "v1")
+		}
 		if s.workerEnrollment != nil && s.isOperator(r) {
 			w.Header().Set("X-Octoconv-Enrollment", "v1")
 		}

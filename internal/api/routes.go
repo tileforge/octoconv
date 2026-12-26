@@ -183,6 +183,8 @@ func (s *Server) Routes() chi.Router {
 		})
 		// Operators can manage dispatch. Enrollment remains administrator-only.
 		// A non-operator receives the no-leak 404, never 403.
+		r.With(s.requireOperator).Get("/system/worker-packages", s.handleWorkerPackages)
+		r.With(s.requireOperator).Post("/system/worker-packages", s.handleInstallWorker)
 		r.Route("/system/workers", func(r chi.Router) {
 			r.Use(s.requireOperations)
 			r.Get("/", s.handleSystemWorkers)

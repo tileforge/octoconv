@@ -1620,6 +1620,24 @@ components:
         ca_der: {type: string, contentEncoding: base64}
         secret: {type: string, contentEncoding: base64, format: password}
 
+    StandaloneWorkerPackage:
+      type: object
+      required: [profile, target, current, roles, action]
+      properties:
+        profile: {type: string}
+        current: {type: string, description: "Installed revision, unknown or empty for a missing package."}
+        target: {type: string, pattern: '^git-[0-9a-f]{12}$'}
+        roles: {type: integer, minimum: 1, maximum: 8}
+        action: {type: string, enum: [install, update, current, blocked]}
+    WorkerInstallation:
+      type: object
+      required: [id, profile, target, action, phase]
+      properties:
+        id: {type: string, format: uuid}
+        profile: {type: string}
+        target: {type: string}
+        action: {type: string, enum: [install, update]}
+        phase: {type: string, enum: [queued, building, preparing, draining, starting, checking, restoring, done, busy, changed, failed, restored, recovery, interrupted]}
     SystemWorker:
       type: object
       properties:
@@ -3347,6 +3365,9 @@ paths:
               schema: {type: string, enum: [v1]}
             X-Octoconv-Enrollment:
               description: Available to operators with remote enrollment administration enabled.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Worker-Packages:
+              description: Local worker packages are available to administrators. The host manager may be offline.
               schema: {type: string, enum: [v1]}
             X-Octoconv-Workers:
               description: Advertised only to authorized operators on servers with worker controls.
@@ -5503,6 +5524,77 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+
+  /v1/system/worker-packages:
+    get:
+      tags: [System]
+      operationId: listWorkerPackages
+      summary: List local worker packages and the latest host operation
+      responses:
+        "200":
+          description: Administrator snapshot. Packages are null when the host is offline.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [online, revision, packages]
+                properties:
+                  online: {type: boolean}
+                  revision: {type: string}
+                  packages:
+                    type: [array, "null"]
+                    items: {$ref: "#/components/schemas/StandaloneWorkerPackage"}
+                  operation: {$ref: "#/components/schemas/WorkerInstallation"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Local installation controls unavailable or administrator access required.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      tags: [System]
+      operationId: installWorkerPackage
+      summary: Request a local installation or update from the current catalog
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [profile, action, revision]
+              properties:
+                profile: {type: string}
+                action: {type: string, enum: [install, update]}
+                revision: {type: string, format: uuid}
+      responses:
+        "202":
+          description: Accepted for execution. Poll the catalog for the outcome.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkerInstallation"}
+        "400":
+          description: Invalid request body.
+        "409":
+          description: Another operation is active or the selection no longer matches the catalog.
+        "413":
+          description: Request too large.
+        "503":
+          description: The host manager is offline.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Local installation controls unavailable or administrator access required.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
 
   /v1/system/workers:
     get:

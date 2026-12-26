@@ -22,6 +22,10 @@ run = "cd deploy/standalone && bash smoke.sh --ui"
 description = "Fast-forward the dedicated main checkout and update Standalone"
 run = "./octoconv update"
 
+[tasks."workers:manage"]
+description = "Run the host process for worker installation and updates from the workspace"
+run = "./octoconv manage-workers"
+
 [tasks.status]
 description = "Show containers and worker sessions"
 run = "./octoconv status"

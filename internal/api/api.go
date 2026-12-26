@@ -17,6 +17,7 @@ import (
 	"github.com/tileforge/octoconv/internal/diagnostics"
 	"github.com/tileforge/octoconv/internal/jobs"
 	"github.com/tileforge/octoconv/internal/presets"
+	"github.com/tileforge/octoconv/internal/workerinstall"
 	"github.com/tileforge/octoconv/internal/workerproto"
 	"github.com/tileforge/octoconv/internal/workflow"
 )
@@ -211,6 +212,7 @@ type Server struct {
 	// workers is nil until SetWorkerAdmin. A nil admin answers the worker
 	// routes with 500 and leaves every other route unchanged.
 	workers          WorkerAdmin
+	installer        *workerinstall.Manager
 	workerEnrollment workerEnrollmentAdmin
 	// workflows is nil until SetWorkflows. A nil store answers the workflow
 	// routes with 500 and leaves a create that omits the field unchanged.
