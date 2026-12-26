@@ -31,6 +31,25 @@ class CatalogTests(unittest.TestCase):
         for name, path in images.CORE.items():
             self.assertTrue((images.ROOT / path).is_file(), name)
 
+    def test_pandoc_checks_real_converters_in_a_separate_image(self):
+        for arch in images.ARCHES:
+            with self.subTest(arch=arch), patch.object(images, "catalog", return_value=images.recipes(self.services)), \
+                 patch.object(images, "checkout", return_value=(Path("/worker"), "f" * 40)), \
+                 patch.object(images, "run") as run, patch.object(images, "inspect_image") as inspect:
+                images.build("worker-pandoc", arch, "test", "a" * 40)
+                tag = images.local_name("worker-pandoc", arch)
+                inspect.assert_called_once_with(tag, arch, "test", "a" * 40)
+                build, test_build, test_run, smoke = [call.args for call in run.call_args_list]
+                self.assertNotIn("--target", build)
+                self.assertIn(tag, build)
+                self.assertIn(f"linux/{arch}", test_build)
+                self.assertEqual(test_build[test_build.index("--target") + 1], "integration")
+                self.assertEqual(test_build[test_build.index("-t") + 1], test_run[-1])
+                self.assertNotEqual(test_run[-1], tag)
+                self.assertEqual(test_run[test_run.index("--network") + 1], "none")
+                self.assertIn("--cap-drop=ALL", test_run)
+                self.assertIn(tag, smoke)
+
     def test_incomplete_or_unpinned_catalog(self):
         for role in ["archive", "cad-render", "caddraw-convert", "html-render", "ocr", "image-render"]:
             services = deepcopy(self.services)

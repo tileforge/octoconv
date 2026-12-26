@@ -140,6 +140,16 @@ def build(name, arch, version, revision):
             "--label", f"org.opencontainers.image.revision={revision}",
             "--label", f"org.opencontainers.image.version={version}",
             "--label", f"io.octoconv.source-revision={source}", str(context))
+        # The test target shares the worker's runtime. Only the worker tag
+        # is eligible for inspection and export as a release artifact.
+        if name == "worker-pandoc":
+            tests = f"{tag}-integration"
+            run("docker", "buildx", "build", "--load", "--provenance=false",
+                "--platform", f"linux/{arch}", "--target", "integration",
+                "-t", tests, "-f", str(dockerfile), str(context))
+            run("docker", "run", "--rm", "--network", "none", "--read-only",
+                "--tmpfs", "/tmp", "--tmpfs", "/var/tmp", "--cap-drop=ALL",
+                "--security-opt=no-new-privileges", tests)
     inspect_image(tag, arch, version, revision)
     # No keys, mounts, network or worker registration during the smoke test.
     smoke = ["docker", "run", "--rm", "--network", "none", "--read-only",
