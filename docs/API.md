@@ -97,6 +97,20 @@ A client needs a grant for the exact published version.
    when known. Terminal jobs keep `current_step: null`. Step numbers describe
    the order of operations and do not estimate percentage complete.
 
+## Retained source files
+
+When `GET /v1/formats` advertises `X-Octoconv-Source-View: v1`, use
+`GET /v1/jobs/{id}/source` to read the primary input (ordinal zero)
+of an owned job. Client keys and member, operator and administrator
+sessions can read original files for that client. Viewer sessions keep
+their existing result access. Other clients and unavailable or expired
+inputs return the same 404. A storage outage returns 503.
+
+The response is an untrusted, uncached binary attachment. Only JPEG, PNG,
+WebP, BMP, GIF, AVIF and PDF inputs up to 64 MiB are eligible. Up to four
+requests stream per Core process with a two-minute deadline. Opening an
+input does not create a job. Result links and retention settings are unchanged.
+
 ## Local workspace accounts
 
 Local sign-in is disabled until Core has a `WORKSPACE_ORIGIN`. Set it to the

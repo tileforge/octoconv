@@ -280,6 +280,14 @@ still apply. API keys and browser cookies stay out of storage requests.
 If you add another reverse proxy, forward `/octoconv/results/` to the UI
 without rewriting the query string. Exclude signed URLs from request logs.
 
+Select an image or PDF in the upload queue to open it locally. For existing
+jobs, choose **Открыть просмотр** in **Детали задачи**. The workspace can
+compare two images or show PDF pages using the locally bundled PDF.js.
+Original files are available to the owning client's API keys and non-viewer
+users while retained. A viewer can open results. The inline viewer limits
+local files and buffered responses to 64 MiB. To retrieve larger results,
+use the normal download link.
+
 Direct API clients and the older v0.4.0 image still access storage over
 HTTPS. They need a route to the storage host and must trust the
 [installation's public CA](#client-access). Keep the private authority key

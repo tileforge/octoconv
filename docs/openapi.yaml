@@ -2467,6 +2467,39 @@ paths:
         "504":
           description: Archive preparation timed out
 
+  /v1/jobs/{id}/source:
+    get:
+      tags: [Jobs]
+      operationId: getJobSource
+      summary: Read an owned job's retained primary image or PDF
+      description: >-
+        Available for client API keys and non-viewer sessions. Returns only input zero,
+        as an untrusted attachment up to 64 MiB. No URLs or object keys are exposed.
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "200":
+          description: Uncached primary file bytes.
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        "400":
+          description: Invalid job ID.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Source is unavailable, unsupported, not owned by this client or inaccessible to this role.
+        "413":
+          description: Source exceeds the viewer limit.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Source storage temporarily unavailable.
+
   /v1/jobs/{id}/repeat:
     parameters:
       - in: path
@@ -3368,6 +3401,9 @@ paths:
               schema: {type: string, enum: [v1]}
             X-Octoconv-Worker-Packages:
               description: Local worker packages are available to administrators. The host manager may be offline.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Source-View:
+              description: Request retained primary images or PDFs for an owned job.
               schema: {type: string, enum: [v1]}
             X-Octoconv-Workers:
               description: Advertised only to authorized operators on servers with worker controls.
