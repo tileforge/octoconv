@@ -5614,7 +5614,9 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/WorkerInstallation"}
         "400":
-          description: Invalid request body.
+          description: >-
+            Invalid request body. The JSON body has 1250 ms to arrive in full once the server starts reading it.
+            An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
         "409":
           description: Another operation is active or the selection no longer matches the catalog.
         "413":
