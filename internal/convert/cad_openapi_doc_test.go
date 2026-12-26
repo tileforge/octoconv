@@ -22,7 +22,7 @@ const (
 
 var (
 	cadOpenAPIToken    = regexp.MustCompile(`[a-z0-9]+->[a-z0-9]+|[a-z]+`)
-	cadOpenAPIRoleList = regexp.MustCompile(`CHECK \(role IN \(([^)]*)\)\)`)
+	cadOpenAPIRoleList = regexp.MustCompile(`(?i)\b(?:ALTER|CREATE)\s+TABLE\s+job_outputs\b[^;]*?\bCHECK\s*\(\s*role\s+IN\s*\(([^)]*)\)\s*\)`)
 	cadOpenAPIQuoted   = regexp.MustCompile(`'([a-z_]+)'`)
 	cadOpenAPIWord     = regexp.MustCompile(`[a-z][a-z0-9_]*`)
 )
