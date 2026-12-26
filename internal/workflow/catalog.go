@@ -68,7 +68,7 @@ func (s *Store) Catalog(ctx context.Context, budgets map[string]time.Duration, a
  FROM single_file p JOIN worker_capabilities c ON c.id=p.capability_id AND c.version=p.capability_version
  JOIN worker_identities i USING(worker_id)
  JOIN worker_capability_formats f ON f.capability_id=c.id AND f.capability_version=c.version
- WHERE i.revoked_at IS NULL AND i.dispatch_enabled AND NOT i.operator_paused
+ WHERE i.revoked_at IS NULL AND i.dispatch_enabled AND NOT i.operator_paused AND NOT i.installer_paused
  GROUP BY c.id,c.version ORDER BY c.id,c.version`)
 	if err != nil {
 		return nil, err

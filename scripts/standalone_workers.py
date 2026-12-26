@@ -129,15 +129,18 @@ def sessions(app, roles):
     return {row["role"]: row for row in app.workers() if row["role"] in roles}
 
 
-def wait_ready(app, roles, previous, timeout):
+def wait_ready(app, roles, previous, timeout, *, rollback=False):
     deadline = time.monotonic() + timeout
     old = {s["session_id"] for row in previous.values() for s in row["sessions"]}
     while True:
-        ready = {name for name, row in sessions(app, roles).items()
+        rows = sessions(app, roles)
+        # Revocation is permanent and takes precedence over an image rollback.
+        exempt = {name for name, row in rows.items() if rollback and row["dispatch"] == "revoked"}
+        ready = {name for name, row in rows.items()
                  if row["dispatch"] in ("enabled", "disabled") and
                  any(s["state"] == "ready" and s["last_heartbeat_at"] and s["session_id"] not in old
                      for s in row["sessions"])}
-        if set(roles) == ready:
+        if set(roles) == ready | exempt:
             return
         if time.monotonic() >= deadline:
             raise ValueError("No fresh heartbeat from " + ", ".join(sorted(set(roles) - ready)))
@@ -189,51 +192,59 @@ def apply(app, lock_path, selection, timeout, report):
         if adding:
             report("preparing")
             replace_settings(path, raw, updated)
-        else:
-            report("draining")
-            if not gate(app, profile, "close"):
-                return "busy"
+        held = False
         try:
             if adding:
+                # No containers for these roles exist yet. A failed configure
+                # may have approved only a subset of the package identities.
                 app.compose("run", "--rm", "--no-deps", "-T", "bootstrap")
                 configure(app)
+            report("draining")
+            held = gate(app, profile, "close")
+            if not held:
+                if adding:
+                    raise ValueError("Unexpected active slots on a new profile")
+                return "busy"
             report("starting")
             app.compose("up", "-d", "--no-deps", "--force-recreate", "--no-build", "--pull", "never", *roles)
-            if not adding:
-                gate(app, profile, "open")
             report("checking")
             wait_ready(app, roles, before, timeout)
             running = containers(app)
             if not all(running[r][0] and running[r][2] == selection["target"] for r in roles):
                 raise ValueError("Started worker version differs from the confirmed revision")
-            return "done"
         except Exception as error:
             print(f"Worker startup failed: {error}", file=sys.stderr)
+            if not adding and not held:
+                return "recovery"
             report("restoring")
             try:
                 if adding:
-                    if sessions(app, roles) and not gate(app, profile, "close"):
-                        return "recovery"
-                    app.compose("stop", *roles)
-                    app.compose("rm", "-f", *roles)
+                    if held:
+                        app.compose("stop", *roles)
+                        app.compose("rm", "-f", *roles)
                     replace_settings(path, updated, raw)
                     configure(app)
                 else:
-                    if not gate(app, profile, "close"):
-                        return "recovery"
                     previous = sessions(app, roles)
-                    try:
-                        restore_images(app, old, roles)
-                    finally:
-                        gate(app, profile, "open")
-                    wait_ready(app, roles, previous, timeout)
+                    restore_images(app, old, roles)
+                    wait_ready(app, roles, previous, timeout, rollback=True)
                     restored = containers(app)
                     if any(restored[r][1] != old[r][1] for r in roles):
                         raise ValueError("Previous worker image was not restored")
+                if held:
+                    gate(app, profile, "open")
                 return "restored"
             except Exception as exc:
                 print(f"Manual recovery required: {exc}", file=sys.stderr)
                 return "recovery"
+        # A lost response from open must never trigger another replacement:
+        # assignments may have already resumed by the time we see the error.
+        try:
+            gate(app, profile, "open")
+        except Exception as exc:
+            print(f"Cannot confirm release of installation hold: {exc}", file=sys.stderr)
+            return "recovery"
+        return "done"
 
 
 def choose(request, items):

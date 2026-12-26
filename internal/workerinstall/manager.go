@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log"
 	"net"
 	"os"
 	"regexp"
@@ -29,11 +28,13 @@ type Package struct {
 	Roles   int    `json:"roles"`
 }
 type Operation struct {
-	ID      string `json:"id"`
-	Profile string `json:"profile"`
-	Action  string `json:"action"`
-	Target  string `json:"target"`
-	Phase   string `json:"phase"`
+	ClientID uuid.UUID `json:"-"`
+	UserID   uuid.UUID `json:"-"`
+	ID       string    `json:"id"`
+	Profile  string    `json:"profile"`
+	Action   string    `json:"action"`
+	Target   string    `json:"target"`
+	Phase    string    `json:"phase"`
 }
 type Snapshot struct {
 	Online    bool       `json:"online"`
@@ -56,10 +57,11 @@ var (
 )
 
 type Manager struct {
-	mu    sync.Mutex
-	peer  net.Conn
-	state Snapshot
-	busy  bool
+	observe func(Operation)
+	mu      sync.Mutex
+	peer    net.Conn
+	state   Snapshot
+	busy    bool
 }
 
 func (m *Manager) Snapshot() Snapshot {
@@ -69,7 +71,7 @@ func (m *Manager) Snapshot() Snapshot {
 	return m.state
 }
 
-func (m *Manager) Start(profile, action, revision string) (Operation, error) {
+func (m *Manager) Start(profile, action, revision string, client, user uuid.UUID) (Operation, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !m.state.Online {
@@ -82,7 +84,7 @@ func (m *Manager) Start(profile, action, revision string) (Operation, error) {
 		if profile != p.Profile || action != p.Action {
 			continue
 		}
-		op := Operation{ID: uuid.NewString(), Profile: p.Profile, Action: p.Action, Target: p.Target, Phase: "queued"}
+		op := Operation{ClientID: client, UserID: user, ID: uuid.NewString(), Profile: p.Profile, Action: p.Action, Target: p.Target, Phase: "queued"}
 		if err := m.peer.SetWriteDeadline(time.Now().Add(2 * time.Second)); err != nil {
 			return Operation{}, ErrOffline
 		}
@@ -93,6 +95,9 @@ func (m *Manager) Start(profile, action, revision string) (Operation, error) {
 		m.busy = true
 		m.state.Revision = uuid.NewString()
 		m.state.Operation = &op
+		if m.observe != nil {
+			m.observe(op)
+		}
 		return op, nil
 	}
 	return Operation{}, ErrStale
@@ -142,11 +147,14 @@ func (m *Manager) receive(u update) bool {
 		}
 		m.busy = false
 		m.state.Revision = uuid.NewString()
-		log.Printf("worker installation id=%s profile=%s result=%s", op.ID, op.Profile, u.Phase)
+
 	default:
 		return false
 	}
 	op.Phase = u.Phase
+	if !m.busy && m.observe != nil {
+		m.observe(op)
+	}
 	m.state.Operation = &op
 	return true
 }
@@ -166,6 +174,9 @@ func (m *Manager) serve(ctx context.Context, conn net.Conn) {
 		if m.busy {
 			op := *m.state.Operation
 			op.Phase = "interrupted"
+			if m.observe != nil {
+				m.observe(op)
+			}
 			m.state.Operation = &op
 		}
 		m.peer = nil
@@ -191,7 +202,7 @@ func (m *Manager) serve(ctx context.Context, conn net.Conn) {
 
 // Listen runs only inside the Standalone Core container. This socket is
 // private to its user and is never mounted into a worker or the UI.
-func Listen(ctx context.Context) (*Manager, error) {
+func Listen(ctx context.Context, observe func(Operation)) (*Manager, error) {
 	if info, err := os.Lstat(socket); err == nil && info.Mode()&os.ModeSocket != 0 {
 		if err = os.Remove(socket); err != nil {
 			return nil, err
@@ -205,7 +216,7 @@ func Listen(ctx context.Context) (*Manager, error) {
 		l.Close()
 		return nil, err
 	}
-	m := new(Manager)
+	m := &Manager{observe: observe}
 	context.AfterFunc(ctx, func() { _ = l.Close() })
 	go func() {
 		for {

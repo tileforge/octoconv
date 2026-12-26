@@ -5,6 +5,8 @@ import (
 	"net"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 func waitFor(t *testing.T, m *Manager, check func(Snapshot) bool) Snapshot {
@@ -23,7 +25,7 @@ func waitFor(t *testing.T, m *Manager, check func(Snapshot) bool) Snapshot {
 
 func TestSingleOperationAndDisconnect(t *testing.T) {
 	m := new(Manager)
-	if _, err := m.Start("image", "install", ""); err != ErrOffline {
+	if _, err := m.Start("image", "install", "", uuid.Nil, uuid.Nil); err != ErrOffline {
 		t.Fatal(err)
 	}
 	left, right := net.Pipe()
@@ -39,10 +41,10 @@ func TestSingleOperationAndDisconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	snap := waitFor(t, m, func(s Snapshot) bool { return s.Online })
-	if _, err := m.Start("image", "update", snap.Revision); err != ErrStale {
+	if _, err := m.Start("image", "update", snap.Revision, uuid.Nil, uuid.Nil); err != ErrStale {
 		t.Fatal(err)
 	}
-	if _, err := m.Start("image", "install", "wrong"); err != ErrStale {
+	if _, err := m.Start("image", "install", "wrong", uuid.Nil, uuid.Nil); err != ErrStale {
 		t.Fatal(err)
 	}
 	launch := func(action, revision string) Operation {
@@ -55,7 +57,7 @@ func TestSingleOperationAndDisconnect(t *testing.T) {
 			}
 			reply <- cmd
 		}()
-		op, err := m.Start("image", action, revision)
+		op, err := m.Start("image", action, revision, uuid.Nil, uuid.Nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -65,7 +67,7 @@ func TestSingleOperationAndDisconnect(t *testing.T) {
 		return op
 	}
 	op := launch("install", snap.Revision)
-	if _, err := m.Start("image", "install", m.Snapshot().Revision); err != ErrStale {
+	if _, err := m.Start("image", "install", m.Snapshot().Revision, uuid.Nil, uuid.Nil); err != ErrStale {
 		t.Fatal(err)
 	}
 	if err := enc.Encode(update{ID: op.ID, Phase: "building"}); err != nil {

@@ -203,7 +203,7 @@ func (r *Repo) Lookup(ctx context.Context, operation, source, target string) (Ma
 		FROM worker_capability_formats f
 		JOIN worker_capabilities c
 		  ON c.id = f.capability_id AND c.version = f.capability_version
-		JOIN worker_identities i ON i.worker_id = c.worker_id AND i.revoked_at IS NULL AND i.dispatch_enabled AND NOT i.operator_paused
+		JOIN worker_identities i ON i.worker_id = c.worker_id AND i.revoked_at IS NULL AND i.dispatch_enabled AND NOT i.operator_paused AND NOT i.installer_paused
 		WHERE f.client_operation = $1 AND f.source_format = $2 AND f.target_format = $3`,
 		operation, source, target,
 	).Scan(

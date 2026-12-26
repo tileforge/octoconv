@@ -2,7 +2,6 @@ package api
 
 import (
 	"errors"
-	"log"
 	"net/http"
 
 	"github.com/tileforge/octoconv/internal/auth"
@@ -31,7 +30,9 @@ func (s *Server) handleInstallWorker(w http.ResponseWriter, r *http.Request) {
 	if !clientField(w, r, map[string]any{"profile": &profile, "action": &action, "revision": &revision}) {
 		return
 	}
-	op, err := s.installer.Start(profile, action, revision)
+	client, _ := auth.ClientFromContext(r.Context())
+	session, _ := sessionOf(r)
+	op, err := s.installer.Start(profile, action, revision, client.ID, session.ID)
 	if errors.Is(err, workerinstall.ErrOffline) {
 		writeError(w, 503, errcode.InternalError, "host installer unavailable")
 		return
@@ -40,8 +41,5 @@ func (s *Server) handleInstallWorker(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 409, errcode.InvalidRequest, "refresh the worker catalog")
 		return
 	}
-	client, _ := auth.ClientFromContext(r.Context())
-	session, _ := sessionOf(r)
-	log.Printf("worker installation id=%s client=%s user=%s action=%s profile=%s version=%s", op.ID, client.ID, session.ID, op.Action, op.Profile, op.Target)
 	writeJSON(w, 202, op)
 }

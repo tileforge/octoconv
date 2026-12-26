@@ -45,11 +45,12 @@ func installerGate(ctx context.Context, profile, action string) error {
 
 // The claim transaction locks the same identity before taking a slot.
 // Lock all CAD roles together, then read committed holds in a fresh snapshot.
-// operator_paused and revoked_at are not modified by deployment.
+// Releasing a hold never changes dispatch_enabled, operator_paused or
+// revoked_at. A revoked role must not prevent release of its siblings.
 func switchPackage(ctx context.Context, pool *pgxpool.Pool, ids []uuid.UUID, enable bool) error {
 	return pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `SELECT worker_id FROM worker_identities
- WHERE worker_id=ANY($1) AND revoked_at IS NULL ORDER BY worker_id FOR UPDATE`, ids)
+ WHERE worker_id=ANY($1) AND ($2 OR revoked_at IS NULL) ORDER BY worker_id FOR UPDATE`, ids, enable)
 		if err != nil {
 			return err
 		}
@@ -69,7 +70,7 @@ func switchPackage(ctx context.Context, pool *pgxpool.Pool, ids []uuid.UUID, ena
 				return errPackageBusy
 			}
 		}
-		_, err = tx.Exec(ctx, "UPDATE worker_identities SET dispatch_enabled=$2 WHERE worker_id=ANY($1)", ids, enable)
+		_, err = tx.Exec(ctx, "UPDATE worker_identities SET installer_paused=$2 WHERE worker_id=ANY($1)", ids, !enable)
 		return err
 	})
 }

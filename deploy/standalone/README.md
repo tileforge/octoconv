@@ -387,14 +387,22 @@ workspace receives the Docker socket. The host checks the profile and
 version before building and again before changing the installation.
 It provisions new identities through bootstrap and configuration. Before
 replacing containers, Core stops new assignments to the selected roles
-only when they have no active slot holds. The operator pause is independent.
+only when they have no active slot holds. An independent installation
+hold keeps the package out of dispatch until every role has a fresh
+heartbeat and its container reports the approved version. Running
+configuration again cannot release the hold or remove an operator pause.
 
 On a failed start the manager attempts to restore the previous images or
 undo a new profile. Check the host log and `mise run status` if the manager
 loses contact with Core, or reports that recovery is required. The last
 operation is held in Core memory. Closing a browser does not cancel the
 action. After a host interruption, verify `.env` and reconcile the approved
-deployment with `./octoconv install` in a maintenance window.
+deployment with `./octoconv install` in a maintenance window. If the
+process was killed during replacement, verify the image versions and
+fresh sessions for every role before clearing an outstanding installation
+hold from `deploy/standalone` with
+`docker compose exec -T core octoconv installer-gate <profile> open`.
+An operator pause or permanent revocation still applies.
 
 ### Optional user service
 

@@ -128,6 +128,10 @@ assert workers["archive"]["dispatch"] == "disabled"
 '
 # The deployment gate is independent of operator pauses.
 test "$(dc exec -T core octoconv installer-gate archive close)" = ok
+dc run --rm --no-deps -T configure
+test "$(dc exec -T postgres psql -U octo -d octo_db -Atc "
+    SELECT installer_paused AND operator_paused AND dispatch_enabled FROM worker_identities
+    WHERE worker_id='$(cat "$tmp/archive.id")'")" = t
 test "$(dc exec -T core octoconv installer-gate archive open)" = ok
 dc exec -T core octoconv worker status archive --json |
     python3 -c 'import json,sys; assert json.load(sys.stdin)["dispatch"] == "disabled"'

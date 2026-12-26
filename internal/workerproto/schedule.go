@@ -1929,7 +1929,7 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 	var digest string
 	var enabled, paused bool
 	if err := tx.QueryRow(ctx, `
-		SELECT max_slots, manifest_sha256, dispatch_enabled AND revoked_at IS NULL, operator_paused
+		SELECT max_slots, manifest_sha256, dispatch_enabled AND revoked_at IS NULL, operator_paused OR installer_paused
 		FROM worker_identities WHERE worker_id = $1 FOR UPDATE`, sess.WorkerID).Scan(&maxSlots, &digest, &enabled, &paused); err != nil {
 		return claimDecision{}, fmt.Errorf("lock identity: %w", err)
 	}

@@ -50,7 +50,7 @@ func (r *Repo) PreviewFormats(ctx context.Context) (map[string][]convert.Pair, e
  JOIN worker_capabilities c ON c.id=f.capability_id AND c.version=f.capability_version
  JOIN worker_identities i ON i.worker_id=c.worker_id
  WHERE f.client_operation='render' AND c.legacy_operation='render' AND c.legacy_engine IS NOT NULL
-   AND i.revoked_at IS NULL AND i.dispatch_enabled AND NOT i.operator_paused
+   AND i.revoked_at IS NULL AND i.dispatch_enabled AND NOT i.operator_paused AND NOT i.installer_paused
  ORDER BY f.source_format`)
 	if err != nil {
 		return nil, fmt.Errorf("list preview formats: %w", err)

@@ -77,6 +77,37 @@ class WorkerManagement(unittest.TestCase):
         self.assertEqual(self.run_install(), "busy")
         self.app.compose.assert_not_called()
 
+    def test_hold_is_released_only_after_fresh_sessions_and_image_check(self):
+        events = []
+        def access(*args):
+            events.append(args[-1])
+            return "ok"
+        self.app.read_compose.side_effect = access
+        self.wait.side_effect = lambda *args: events.append("ready")
+        def running(app):
+            events.append("verified")
+            return {"image": (True, "sha256:" + "c"*64, item["target"])}
+        self.images.side_effect = running
+        self.assertEqual(self.run_install(), "done")
+        self.assertEqual(events, ["close", "ready", "verified", "open"])
+
+    def test_incomplete_cad_approval_reverts_the_selection_without_requiring_all_identities(self):
+        self.packages[0] = dict(item, profile="cad", roles=4)
+        def configure(app):
+            if b",cad" in self.settings.read_bytes():
+                raise ValueError("only one of four roles approved")
+        with patch.dict(host.apply.__globals__, configure=configure):
+            self.assertEqual(self.run_install(), "restored")
+        self.assertEqual(self.settings.read_bytes(), raw)
+        self.app.read_compose.assert_not_called()
+        self.wait.assert_not_called()
+
+    def test_lost_release_acknowledgment_does_not_replace_a_live_worker(self):
+        self.app.read_compose.side_effect = ["ok", ValueError("lost response")]
+        self.assertEqual(self.run_install(), "recovery")
+        self.assertIn(b",image", self.settings.read_bytes())
+        self.assertNotIn("stop", [call.args[0] for call in self.app.compose.call_args_list])
+
     def test_failed_install_restores_settings(self):
         self.wait.side_effect = ValueError("no new session")
         self.assertEqual(self.run_install(), "restored")
@@ -109,6 +140,10 @@ class WorkerManagement(unittest.TestCase):
         with self.assertRaises(ValueError):
             original(self.app, ["image"], {"image":response}, 0)
         original(self.app, ["image"], {}, 0)
+        self.app.workers.return_value.append(dict(role="image-render", dispatch="revoked", sessions=[]))
+        original(self.app, ["image", "image-render"], {}, 0, rollback=True)
+        with self.assertRaises(ValueError):
+            original(self.app, ["image", "image-render"], {}, 0)
 
 
 if __name__ == "__main__":

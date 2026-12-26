@@ -282,7 +282,7 @@ func releaseOneLease(ctx context.Context, pool *pgxpool.Pool, jobsRepo *jobs.Rep
                    CASE WHEN $2 THEN EXISTS (
                        SELECT 1 FROM worker_sessions s JOIN worker_identities i USING (worker_id)
                        WHERE s.id=h.session_id AND s.closed_at IS NULL AND s.drain_at IS NULL
-                         AND i.dispatch_enabled AND NOT i.operator_paused AND i.revoked_at IS NULL
+                         AND i.dispatch_enabled AND NOT i.operator_paused AND NOT i.installer_paused AND i.revoked_at IS NULL
                    ) ELSE false END
 			FROM worker_slot_holds h WHERE h.id = $1 FOR UPDATE`, holdID, observe != nil).Scan(&state, &open, &expired, &lost, &monitored); err != nil {
 			return fmt.Errorf("lock expired hold: %w", err)
