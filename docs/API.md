@@ -29,6 +29,8 @@ Only the login endpoint can start a session without a credential.
 | `/v1/system/queue` | Operator queue, priorities and dispatch controls |
 | `/v1/system/storage` | Operator file lifetimes, automatic cleanup and object counts |
 | `GET /v1/system/audit` | Operator log of committed administrative changes |
+| `GET /v1/system/worker-packages` | Standalone administrator catalog and latest operation |
+| `POST /v1/system/worker-packages` | Request installation or a pinned update of one local worker package |
 | `GET /v1/system/workers?include=dispatch` | Operator list of workers, dispatch state and open sessions |
 | `POST /v1/system/workers/{worker_id}/disable` | Pause new assignments for every replica |
 | `POST /v1/system/workers/{worker_id}/enable` | Resume a paused worker |
@@ -214,6 +216,35 @@ The [schema](openapi.yaml) lists the accepted labels and integer ranges.
 A `204` means accepted for asynchronous delivery. Disabled hosts return
 `404`. Invalid JSON shape returns `400` and invalid field values return `422`.
 UI reports are client supplied. Treat them as untrusted observations.
+
+### Local worker packages
+
+Standalone advertises `X-Octoconv-Worker-Packages: v1` on `GET /v1/formats`
+to personal administrators and dedicated operator keys. Other callers
+and deployments without this feature receive 404 on these routes.
+
+`GET /v1/system/worker-packages` returns `online`, `revision`, `packages`
+and an optional `operation`. When offline, the package list is null.
+[Connect the manager](../deploy/standalone/README.md#manage-local-workers-in-the-workspace)
+on the host. Each entry contains a Compose profile, current and target
+version, number of roles and an action. Only `install` and `update` accept
+commands. `current` and `blocked` are read-only states.
+
+Send `POST /v1/system/worker-packages` with only the profile, the displayed
+action and the latest catalog revision. For example
+
+```json
+{"profile":"image-render","action":"install","revision":"d0af0ad3-c206-41cf-95e8-f6aabc29bc5b"}
+```
+
+A 202 receipt includes an operation ID. Poll the same GET route and match
+the operation ID. Build, startup and heartbeat checks run asynchronously.
+A 409 means the selection is stale or another installation is running.
+A 503 means the host manager is unavailable. Never automatically replay
+a POST after a lost response. Check the latest operation and the running
+versions first. Core logs the client, user and operation IDs without keys.
+The manager accepts no image, branch, shell command, URL or file path from
+the browser.
 
 ### Worker diagnostics
 

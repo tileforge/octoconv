@@ -58,7 +58,7 @@ LEFT JOIN live l ON l.worker_id=i.worker_id
 LEFT JOIN waiting w ON w.capability_id=c.id AND w.capability_version=c.version
 LEFT JOIN outcomes o ON o.capability_id=c.id AND o.capability_version=c.version
 LEFT JOIN usage u ON u.worker_id=i.worker_id
-WHERE i.dispatch_enabled AND NOT i.operator_paused AND i.revoked_at IS NULL`
+WHERE i.dispatch_enabled AND NOT i.operator_paused AND NOT i.installer_paused AND i.revoked_at IS NULL`
 
 type condition struct {
 	worker                           uuid.UUID

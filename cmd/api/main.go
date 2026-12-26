@@ -42,6 +42,7 @@ import (
 	"github.com/tileforge/octoconv/internal/settings"
 	"github.com/tileforge/octoconv/internal/storage"
 	"github.com/tileforge/octoconv/internal/webhook"
+	"github.com/tileforge/octoconv/internal/workerinstall"
 	"github.com/tileforge/octoconv/internal/workerproto"
 	"github.com/tileforge/octoconv/internal/workflow"
 )
@@ -424,6 +425,15 @@ func main() {
 	}()
 	srv.SetCapabilityCatalog(workerCatalog)
 	srv.SetWorkerAdmin(workerCatalog)
+	if os.Getenv("OCTOCONV_STANDALONE_INSTALLER") == "1" && os.Getenv("WORKER_PUBLIC_HOST") == "" {
+		manager, err := workerinstall.Listen(ctx, func(op workerinstall.Operation) {
+			log.Printf("worker installation id=%s client=%s user=%s action=%s profile=%s version=%s phase=%s", op.ID, op.ClientID, op.UserID, op.Action, op.Profile, op.Target, op.Phase)
+		})
+		if err != nil {
+			log.Fatalf("worker installer: %v", err)
+		}
+		srv.SetWorkerInstaller(manager)
+	}
 	wfStore := workflow.NewStore(pool)
 	wfStore.SetJobs(jobsRepo)
 	srv.SetWorkflows(wfStore)

@@ -43,7 +43,7 @@ SELECT i.worker_id,
        CASE
            WHEN i.revoked_at IS NOT NULL THEN 'revoked'
            WHEN NOT i.dispatch_enabled THEN 'inactive'
-           WHEN i.operator_paused THEN 'disabled'
+           WHEN i.operator_paused OR i.installer_paused THEN 'disabled'
            ELSE 'enabled'
        END,
        c.id,

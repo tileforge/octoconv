@@ -347,6 +347,80 @@ Enabled UI reporting has separate per-IP and per-client request limits.
 Backups omit the overlay and its settings. Enable them explicitly again
 after a restore.
 
+## Manage local workers in the workspace
+
+Use a local Standalone installation with the pinned UI, such as a completed
+[`mise run setup`](#guided-setup). The host owner starts the manager from
+the installation checkout using the Docker context that owns the project.
+
+```sh
+mise run workers:manage
+```
+
+The equivalent command is `./octoconv manage-workers`. Leave it running.
+It reconnects after Core restarts. Ctrl+C stops the manager after the
+current operation. Workers keep running. The manager needs Docker access
+and permission to update `deploy/standalone/.env`. Keep the checkout,
+Compose files and Docker context under the control of trusted host users.
+
+1. Sign in as an administrator or with the dedicated operator API key.
+2. Open **Возможности → Воркеры → Установка и обновление**. Choose a
+   package or filter by **Есть обновление**. The catalog refreshes as the
+   manager connects. It lists one package per Compose profile. CAD includes
+   four worker roles. The archive worker is always installed.
+3. Check the current and target Git revisions, then confirm the action.
+   The target is the revision in the current local `compose.yaml`. Updating
+   a worker does not fetch a new Core checkout, choose an upstream branch
+   or run a full deployment. The owner controls when to advance the checkout.
+4. Wait for a fresh heartbeat. Return to **Воркеры** to inspect sessions.
+   A paused worker stays paused. Retry a busy worker after its jobs finish.
+
+Only local single-replica packages from the bundled Compose definitions
+are supported. Use the built-in unquoted `COMPOSE_PROFILES=ui,...` line
+in `.env`. Unset shell overrides for the Compose file and profile list.
+For a distributed deployment, update workers on their own machines.
+Existing manual [profile selection](#choose-more-workers) remains available.
+
+The manager uses the install/update lock and an in-container Unix socket
+via `docker compose exec`. It opens no network port. Neither Core nor the
+workspace receives the Docker socket. The host checks the profile and
+version before building and again before changing the installation.
+It provisions new identities through bootstrap and configuration. Before
+replacing containers, Core stops new assignments to the selected roles
+only when they have no active slot holds. An independent installation
+hold keeps the package out of dispatch until every role has a fresh
+heartbeat and its container reports the approved version. Running
+configuration again cannot release the hold or remove an operator pause.
+
+On a failed start the manager attempts to restore the previous images or
+undo a new profile. Check the host log and `mise run status` if the manager
+loses contact with Core, or reports that recovery is required. The last
+operation is held in Core memory. Closing a browser does not cancel the
+action. After a host interruption, verify `.env` and reconcile the approved
+deployment with `./octoconv install` in a maintenance window. If the
+process was killed during replacement, verify the image versions and
+fresh sessions for every role before clearing an outstanding installation
+hold from `deploy/standalone` with
+`docker compose exec -T core octoconv installer-gate <profile> open`.
+An operator pause or permanent revocation still applies.
+
+### Optional user service
+
+For a persistent Linux user service, review
+[`octoconv-workers.service`](systemd/octoconv-workers.service). Adjust
+`WorkingDirectory` and `PATH` for your checkout and Docker command.
+For an installation in `~/octoconv` use these commands from the repository root.
+
+```sh
+mkdir -p ~/.config/systemd/user
+cp deploy/standalone/systemd/octoconv-workers.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now octoconv-workers.service
+```
+
+Use `journalctl --user -u octoconv-workers.service` for progress and
+`systemctl --user disable --now octoconv-workers.service` to turn it off.
+
 ## Choose more workers
 
 Set `COMPOSE_PROFILES` in `deploy/standalone/.env` to persist the selection.

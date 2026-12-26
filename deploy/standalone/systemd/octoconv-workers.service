@@ -1,0 +1,16 @@
+[Unit]
+Description=OctoConv Standalone worker installer
+
+[Service]
+Type=simple
+WorkingDirectory=%h/octoconv
+Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
+ExecStart=/usr/bin/env python3 -I ./octoconv manage-workers
+Restart=on-failure
+RestartSec=15
+UMask=0077
+KillMode=mixed
+TimeoutStopSec=30min
+
+[Install]
+WantedBy=default.target

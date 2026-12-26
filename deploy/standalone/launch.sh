@@ -62,7 +62,7 @@ case "$mode" in
             test -n "$OCTOCONV_WORKSPACE_RECOVERY"
             export OCTOCONV_WORKSPACE_RECOVERY
         fi
-        export API_KEY_SALT WORKER_ADDR=:8443 WORKER_ORIGIN=core \
+        export API_KEY_SALT OCTOCONV_STANDALONE_INSTALLER=1 WORKER_ADDR=:8443 WORKER_ORIGIN=core \
             WORKER_TLS_CERT="$cert/public.crt" WORKER_TLS_KEY="$cert/private.key" \
             WORKER_CLIENT_CA="$tls/ca.crt" WORKER_MANIFEST_DIR="$tls/manifests" WORKER_FILE_ACCESS=direct
         set -- /usr/local/bin/api

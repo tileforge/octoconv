@@ -21,6 +21,7 @@ import (
 
 	"github.com/tileforge/octoconv/internal/audit"
 	"github.com/tileforge/octoconv/internal/db"
+	"github.com/tileforge/octoconv/internal/workerinstall"
 	"github.com/tileforge/octoconv/internal/workerproto"
 )
 
@@ -93,6 +94,24 @@ func selected(profiles string) ([]worker, error) {
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if len(os.Args) == 4 && os.Args[1] == "installer-gate" {
+		err := installerGate(ctx, os.Args[2], os.Args[3])
+		if errors.Is(err, errPackageBusy) {
+			fmt.Println("busy")
+			return
+		}
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println("ok")
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "installer-bridge" {
+		if err := workerinstall.Bridge(ctx); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) >= 2 && os.Args[1] == "worker" {
 		if err := workerCommand(ctx, os.Args[2:]); err != nil {
 			log.Fatal(err)

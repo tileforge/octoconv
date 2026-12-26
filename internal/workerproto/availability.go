@@ -23,7 +23,7 @@ func (r *Repo) FormatOwners(ctx context.Context) ([]FormatOwner, error) {
  SELECT c.worker_id,c.id,c.version,c.client_operation,coalesce(c.legacy_operation,''),coalesce(c.legacy_engine,''),
  f.source_format,f.target_format,coalesce(l.verified,false),
  CASE WHEN i.revoked_at IS NOT NULL OR NOT i.dispatch_enabled THEN 'unavailable'
-      WHEN i.operator_paused THEN 'paused'
+      WHEN i.operator_paused OR i.installer_paused THEN 'paused'
       WHEN l.worker_id IS NOT NULL THEN 'ready'
       ELSE 'unavailable' END
  FROM worker_capability_formats f
