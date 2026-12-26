@@ -41,6 +41,7 @@ services:
       - object-secret:/provision/object
       - api-secret:/provision/api
       - authority:/provision/authority
+      - ui-ca:/provision/ui-ca
       - tls-core:/provision/core
       - tls-storage:/provision/storage
       - tls-archive:/provision/archive
@@ -213,6 +214,9 @@ services:
         restart: true
     environment:
       OCTOCONV_API_UPSTREAM: http://core:8090
+      OCTOCONV_FILES_PORT: "${FILES_PORT:-19100}"
+    volumes:
+      - ui-ca:/etc/octoconv/trust:ro
     networks: [public]
     ports:
       - "127.0.0.1:${UI_PORT:-8080}:8080"
@@ -552,6 +556,7 @@ networks:
 
 volumes:
   authority:
+  ui-ca:
   pgdata:
   objects:
   db-secret:

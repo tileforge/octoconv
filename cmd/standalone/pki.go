@@ -323,6 +323,13 @@ func (owner owners) provision(root string, workers []worker, now time.Time, crea
 	if err != nil {
 		return err
 	}
+	// The UI only needs the public trust anchor. Older installations lack
+	// this volume, so allow bootstrap to populate it even on an upgrade.
+	if create {
+		if err := install(filepath.Join(root, "ui-ca", "ca.crt"), ca.public, true); err != nil {
+			return err
+		}
+	}
 	core := filepath.Join(root, "core")
 	if err = ca.ensureLeaf(core, identity{name: "core", uid: owner.app, external: owner.remote.host, reconfigure: create}, now, fresh); err != nil {
 		return err

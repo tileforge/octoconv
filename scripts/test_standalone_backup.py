@@ -62,6 +62,11 @@ class Archive(unittest.TestCase):
             self.assertNotIn("manifest.json", archive.getnames())
             self.assertTrue(archive.getmember("tls-core/current").issym())
 
+    def test_before_ui_trust_volume(self):
+        meta = metadata()
+        meta["volumes"].remove("ui-ca")
+        app.validate_meta(meta)
+
     def test_missing_identity_or_truncated_trailer(self):
         meta = metadata()
         for missing in ("authority/authority.pem", "tls-core/current", "tls-archive/worker.id"):
