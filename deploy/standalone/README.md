@@ -29,7 +29,7 @@ Open it on the same computer and start within 15 minutes.
    are preselected and can be turned off independently.
 3. Keep the terminal open while the installer builds the images, starts
    services and checks fresh worker heartbeats and the UI health endpoint.
-4. Select **Открыть OctoConv**, sign in via **Войти по логину** and submit
+4. Select **Открыть OctoConv**, sign in with your new login and password and submit
    a first job. With the defaults you can convert a PNG to JPEG.
 
 The temporary server listens on a random loopback port. It exits after
@@ -254,9 +254,10 @@ docker compose ps ui
 ```
 
 In the released v0.4.0 image, open **Настройки** and enter the
-[client API key](#client-access). In a source build with the grouped
-navigation, use **Профиль → Настройки подключения**. Select
-**Применить настройки**. Keep the key out of Compose and `.env`.
+[client API key](#client-access). The pinned source build starts on a
+sign-in page. Choose **По API-ключу** if both methods are offered, enter
+the key and select **Войти**. Use **Профиль → Настройки подключения** to
+switch keys later. Keep the key out of Compose and `.env`.
 The browser calls `/v1` on the UI origin. Its proxy forwards requests
 to `http://core:8090` even when the host API port changes. The UI has
 no worker credentials, database access or signing volumes.
@@ -503,7 +504,7 @@ navigation provided by the installed UI.
 | UI | Connection | Worker controls |
 |---|---|---|
 | Released v0.4.0 or older source builds with separate tabs | **Настройки** | **Воркеры** |
-| Source build with grouped navigation | **Профиль → Настройки подключения** | **Возможности → Воркеры** |
+| Pinned source build | **По API-ключу** on the sign-in page | **Возможности → Воркеры** |
 
 Use the [local source build](#build-the-operator-ui-locally) for the full
 [workspace navigation](#workspace-navigation), including **Мониторинг**,
@@ -576,19 +577,19 @@ jobs and presets. Use different clients for separate teams.
    ```
 
    The overlay defaults to `http://127.0.0.1` with the configured UI port.
-   For remote access set the exact public HTTPS origin. Forward the UI and
+   For remote access set the exact public HTTPS origin. Forward the UI, `/healthz` and
    `/v1/` under that origin, including Origin, Authorization, Cookie and
    Set-Cookie headers. Serve the workspace from a dedicated trusted host.
 3. During maintenance stop new submissions, [pause the affected roles](#pause-for-maintenance)
    and wait for `ACTIVE` to reach zero. From `deploy/standalone` run
    `docker compose up -d --no-deps --wait core` and `docker compose restart ui`.
    Verify the workspace connection and resume only the roles you paused.
-4. Sign in with the operator key in **Профиль → Настройки подключения** and open **Управление →
+4. Select **По API-ключу**, sign in with the operator key and open **Управление →
    Пользователи → Добавить пользователя**. Select the dedicated operator
    client to create the first **Администратор**. Share the initial password
    privately. The user can change it under **Профиль**.
 5. For ordinary clients choose **Участник** or **Наблюдатель**. Use
-   **Профиль → Настройки подключения → Войти по логину** to sign in. See the
+   **По логину** on the sign-in page. See the
    [role matrix and session rules](../../docs/API.md#local-workspace-accounts).
 
 Remove the accounts overlay and repeat the maintenance procedure to disable
