@@ -21,7 +21,7 @@ const mcpDescMigrations = "../db/migrations"
 
 var (
 	mcpDescWord     = regexp.MustCompile(`[a-z][a-z0-9_]*`)
-	mcpDescRoleList = regexp.MustCompile(`CHECK \(role IN \(([^)]*)\)\)`)
+	mcpDescRoleList = regexp.MustCompile(`(?i)\b(?:ALTER|CREATE)\s+TABLE\s+job_outputs\b[^;]*?\bCHECK\s*\(\s*role\s+IN\s*\(([^)]*)\)\s*\)`)
 	mcpDescQuoted   = regexp.MustCompile(`'([a-z_]+)'`)
 )
 
