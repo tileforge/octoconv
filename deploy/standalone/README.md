@@ -300,6 +300,15 @@ stay pinned to STL export, including during restarts, renewals and remote joins.
 They can display STL results directly. Enabling GLB requires the v2 manifest
 and worker. Updating the container alone keeps the existing approval.
 
+Choose **Открыть ZIP** on a local upload or saved ZIP result to browse
+folders, search by path or text, preview a supported member and download
+individual files. In job history, **Посмотреть ZIP** prepares an archive
+of results from up to 20 selected jobs using the existing archive endpoint.
+**Скачать ZIP** still downloads directly. The browser reads signed ZIP
+results by range when possible. The UI supports classic single-volume ZIP
+with Store or Deflate up to 260 MiB, 256 MiB expanded and 4,096 entries.
+No archive worker or upload is required to inspect a local ZIP.
+
 Select **Открыть просмотр** to read TXT, JSON or subtitles. The workspace
 can display and search text up to 4 MiB. Choose SRT, VTT or JSON for timed
 transcription with the `audio` profile. When the recording is available to
