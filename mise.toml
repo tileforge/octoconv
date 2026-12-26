@@ -2,6 +2,10 @@
 go = "1.27.5"
 python = "3.14.11"
 
+[tasks.setup]
+description = "Set up a fresh Standalone installation in the browser"
+run = "./octoconv setup"
+
 [tasks.up]
 description = "Start Standalone with the existing installer"
 run = "./octoconv install"

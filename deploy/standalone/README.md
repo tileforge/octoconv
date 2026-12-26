@@ -10,6 +10,47 @@ or VM. Optional conversion engines require Landlock. The first build fetches
 the public worker repositories at the commits pinned in [compose.yaml](compose.yaml).
 No Go toolchain or certificate files are needed on the host.
 
+## Guided setup
+
+In a fresh checkout, start the browser wizard on the Docker host.
+
+```sh
+mise run setup
+```
+
+The equivalent host command is `./octoconv setup`. It uses Python 3.9+,
+Git, Docker Compose v2 and read access to the [pinned UI source](#build-the-operator-ui-locally).
+To open the page yourself, run `./octoconv setup --no-browser`.
+Keep the printed link private. It grants control of this installation.
+Open it on the same computer and start within 15 minutes.
+
+1. Choose the administrator login and a password of at least 15 characters.
+2. Select workers. Archive is included. Image conversion and image previews
+   are preselected and can be turned off independently.
+3. Keep the terminal open while the installer builds the images, starts
+   services and checks fresh worker heartbeats and the UI health endpoint.
+4. Select **Открыть OctoConv**, sign in via **Войти по логину** and submit
+   a first job. With the defaults you can convert a PNG to JPEG.
+
+The temporary server listens on a random loopback port. It exits after
+setup. The running workspace has no installer endpoint or Docker socket.
+The wizard saves worker profiles, the UI and accounts overlays and a new
+operator client UUID in `deploy/standalone/.env`. The password is passed
+through standard input to Core. The first admin belongs to a dedicated
+protected client with no API key. Create separate clients for integrations.
+
+If a build fails, fix the issue reported in the terminal and retry. After
+an interruption, run the same command in the same checkout and Docker context.
+The selected workers and operator UUID are retained. Enter credentials again.
+If the original account creation already committed, the wizard recognizes
+that operator and keeps the original login and password.
+Setup refuses existing installations and cannot reset passwords. For access
+recovery, a host operator can issue a secondary key with
+`docker compose exec -T core /bin/sh /launcher clients add-key <operator-client-uuid>`
+from `deploy/standalone`, then follow [local user accounts](#local-user-accounts).
+Keep this key private and revoke it after recovery. For maintenance use
+[Update](#update). The original CLI installation modes remain available.
+
 ## Start
 
 The host command uses Python 3.9 or newer, Git and Docker Compose with

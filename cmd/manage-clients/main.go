@@ -9,8 +9,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"strconv"
@@ -20,6 +22,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/tileforge/octoconv/internal/accounts"
 	"github.com/tileforge/octoconv/internal/audit"
 	"github.com/tileforge/octoconv/internal/auth"
 	"github.com/tileforge/octoconv/internal/clients"
@@ -50,6 +53,39 @@ func main() {
 	repo := clients.NewRepo(pool)
 
 	switch os.Args[1] {
+	case "init-admin":
+		// Only the local installer uses this path. The password must never
+		// appear in a process list, an environment variable or an error.
+		id, err := uuid.Parse(os.Getenv("OPERATOR_CLIENT_IDS"))
+		if len(os.Args) != 2 || err != nil || id == uuid.Nil || os.Getenv("WORKSPACE_ORIGIN") == "" {
+			log.Fatal("initial setup requires one local workspace operator")
+		}
+		var credentials struct {
+			Login, Password string
+			ResumeID        uuid.UUID `json:"resume_id"`
+		}
+		input, err := io.ReadAll(io.LimitReader(os.Stdin, 8193))
+		if err != nil || len(input) > 8192 || json.Unmarshal(input, &credentials) != nil {
+			log.Fatal("invalid initial account input")
+		}
+		ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		store := accounts.New(pool, map[uuid.UUID]struct{}{id: {}})
+		if credentials.ResumeID != uuid.Nil && credentials.ResumeID != id {
+			log.Fatal("setup operator changed")
+		}
+		err = store.Bootstrap(ctx, id, credentials.Login, credentials.Password)
+		if errors.Is(err, accounts.ErrBootstrapped) && credentials.ResumeID == id {
+			fmt.Println("already-created")
+			return
+		}
+		if errors.Is(err, accounts.ErrConflict) || errors.Is(err, accounts.ErrBootstrapped) {
+			log.Fatal("initial setup refused: the installation has clients or users")
+		}
+		if err != nil {
+			log.Fatal("failed to initialize administrator")
+		}
+
 	case "create":
 		if len(os.Args) != 3 {
 			usage()
@@ -326,7 +362,7 @@ func usage() {
 	// so the closed set stays discoverable in --help/error output without
 	// duplicating the seven engine-class names a second time here.
 	engines := strings.Join(convert.AllEngines(), "|")
-	log.Fatal("usage: manage-clients <create <name>|add-key <client-id>|revoke <client-id> <primary|secondary>|" +
+	log.Fatal("usage: manage-clients <init-admin|create <name>|add-key <client-id>|revoke <client-id> <primary|secondary>|" +
 		"set-limit <client-id> <" + engines + "> <max-concurrent|-> <max-daily-bytes|-> <max-daily-jobs|->|" +
 		"clear-limit <client-id> <engine>|show-limits <client-id>|set-mode <client-id> <observe|enforce>|" +
 		"list-inflight [<client-id>] [<older-than>]|cancel-job <job-id>>")
