@@ -101,6 +101,14 @@ const (
 // shared short timeout and reports per-dependency status (OBS-02, D-16/D-17).
 // It is read-only: it only pings, never writes.
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	// Public configuration only. Never probe for accounts or change the
+	// health JSON that existing monitors and the installer consume.
+	mode := "disabled"
+	if s.accounts != nil {
+		mode = "enabled"
+	}
+	w.Header().Set("X-Octoconv-Local-Login", mode)
+
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
 

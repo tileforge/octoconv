@@ -103,6 +103,12 @@ Use HTTPS, or HTTP on a loopback IP or localhost for local development.
 Use the same configuration on every Core replica. The browser and API
 must share one origin. See [Standalone setup](../deploy/standalone/README.md#local-user-accounts).
 
+Before prompting for credentials, the workspace reads the public
+`X-Octoconv-Local-Login` header on `GET /healthz`. Both health listeners
+send `enabled` or `disabled` based on server configuration, including on a
+degraded response. This reveals no account details. A missing header means
+the mode is unknown on older deployments. API keys remain available.
+
 Each login belongs to exactly one client. Users under that client share its jobs,
 files, presets, quotas and usage. Create a separate client when results must
 stay private between teams. Access to other clients' job downloads is never

@@ -1754,6 +1754,10 @@ paths:
       responses:
         "200":
           description: All dependencies reachable.
+          headers:
+            X-Octoconv-Local-Login:
+              description: Whether this instance accepts local workspace logins.
+              schema: {type: string, enum: [enabled, disabled]}
           content:
             application/json:
               schema:
@@ -1765,6 +1769,10 @@ paths:
                 status: ok
         "503":
           description: One or more dependencies unreachable.
+          headers:
+            X-Octoconv-Local-Login:
+              description: Whether this instance accepts local workspace logins.
+              schema: {type: string, enum: [enabled, disabled]}
           content:
             application/json:
               schema:
