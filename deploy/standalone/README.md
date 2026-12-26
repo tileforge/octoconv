@@ -277,16 +277,24 @@ HTTPS using the installation's public CA. Bootstrap copies only the public
 certificate to the read-only UI mount. The original signature and expiry
 still apply. API keys and browser cookies stay out of storage requests.
 
-If you add another reverse proxy, forward `/octoconv/results/` to the UI
-without rewriting the query string. Exclude signed URLs from request logs.
+If you add another reverse proxy, forward `/octoconv/results/` and
+`/octoconv/uploads/` to the UI. Preserve the signed path, query string and
+`Range` header. Exclude signed URLs from request logs. For uploads the UI
+only proxies signed GET requests for a primary media file with a signed
+response type. Storage verifies the signature on every request.
 
-Select an image or PDF in the upload queue to open it locally. For existing
+Select an image, PDF, video or audio file in the queue to open it locally. For existing
 jobs, choose **Открыть просмотр** in **Детали задачи**. The workspace can
 compare two images or show PDF pages using the locally bundled PDF.js.
 Original files are available to the owning client's API keys and non-viewer
-users while retained. A viewer can open results. The inline viewer limits
-local files and buffered responses to 64 MiB. To retrieve larger results,
-use the normal download link.
+users while retained. A viewer can open results. Images and PDFs have a
+64 MiB viewing limit. The normal download link works for larger results.
+
+Audio and video stream over temporary links with the configured download
+lifetime. Use **Исходник** or **Результат** to switch sides and **Обновить ссылку**
+if a link expires. The browser decides which codecs it can play. Click the
+waveform to seek through an audio recording. For clips above 12 MiB or five
+minutes, supported browsers show amplitude as the recording plays.
 
 Direct API clients and the older v0.4.0 image still access storage over
 HTTPS. They need a route to the storage host and must trust the
