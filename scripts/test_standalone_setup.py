@@ -56,7 +56,7 @@ class HandlerTests(unittest.TestCase):
             with self.subTest(header=header):
                 self.assertEqual(self.request(**header)[0], 403)
                 self.assertEqual(self.request("/status", **header)[0], 403)
-        self.assertTrue(self.wizard.requests.empty())
+        self.assertIsNone(self.wizard.request)
 
     def test_only_known_inputs_are_accepted(self):
         for invalid in [dict(login="ab"), dict(password="too short"), dict(password=" " * 30),
@@ -66,12 +66,18 @@ class HandlerTests(unittest.TestCase):
             with self.subTest(fields=list(invalid)):
                 self.assertEqual(self.request(data={**VALID, **invalid})[0], 400)
         self.assertEqual(self.request(**{"Content-Type": "text/plain"})[0], 400)
-        self.assertTrue(self.wizard.requests.empty())
+        self.assertIsNone(self.wizard.request)
+
+    def test_expiry_closes_admission_before_server_shutdown(self):
+        self.assertIsNone(self.wizard.wait(0))
+        self.assertEqual(self.request()[0], 410)
+        self.assertEqual(self.request("/status")[0], 410)
+        self.assertIsNone(self.wizard.request)
 
     def test_one_install_retry_and_completion(self):
         self.assertEqual(self.request()[0], 202)
         self.assertEqual(self.request()[0], 409)
-        self.assertEqual(self.wizard.requests.qsize(), 1)
+        self.assertEqual(self.wizard.wait(0)[1]["login"], VALID["login"])
         self.wizard.report("error", failed="images")
         self.assertEqual(self.request(data=dict(VALID, profiles=["cad"]))[0], 409)
         self.assertEqual(self.request()[0], 202)
@@ -140,12 +146,28 @@ class InstallationTests(unittest.TestCase):
             response = health.return_value.getresponse.return_value
             response.status = 200
             response.read.return_value = b'{"status":"ok","postgres":"ok","redis":"ok","s3":"ok"}'
-            self.assertEqual(self.launch(self.start()), "http://127.0.0.1:8080")
+            run.return_value.stdout = b""
+            self.assertEqual(self.launch(self.start()), ("http://127.0.0.1:8080", False))
             self.assertEqual(run.call_args.args[0][-1], "init-admin")
             self.assertNotIn(VALID["password"], str(run.call_args.args))
             self.assertEqual(json.loads(run.call_args.kwargs["input"])["password"], VALID["password"])
         self.assertEqual(self.env.read_text(), saved)
         self.assertFalse(self.state.with_suffix(".setup").exists())
+
+    def test_resume_after_database_commit_does_not_reset_the_password(self):
+        pending = self.start()
+        with patch.object(setup.http.client, "HTTPConnection") as health, patch.object(setup.subprocess, "run") as run:
+            health.return_value.getresponse.return_value.status = 200
+            health.return_value.getresponse.return_value.read.return_value = b'{"status":"ok","postgres":"ok","redis":"ok","s3":"ok"}'
+            run.side_effect = OSError("connection lost")
+            with self.assertRaises(OSError):
+                self.launch(pending)
+            self.state.write_text("{}")
+            run.side_effect = None
+            run.return_value.stdout = b"already-created\n"
+            self.assertEqual(self.launch(self.start()), ("http://127.0.0.1:8080", True))
+            self.assertEqual(json.loads(run.call_args.kwargs["input"])["resume_id"], pending["operator"])
+            self.assertFalse(self.state.with_suffix(".setup").exists())
 
     def test_failed_health_check_blocks_account_creation(self):
         with patch.object(setup.http.client, "HTTPConnection") as health, patch.object(setup.subprocess, "run") as run:

@@ -94,7 +94,7 @@ async function request(path, data) {
     headers: {Authorization: 'Bearer ' + token, 'Content-Type': 'application/json'},
     body: data && JSON.stringify(data),
   });
-  if (response.status === 409) return;
+  if (response.status === 409 || response.status === 410) return {refused:response.status};
   if (!response.ok) throw new Error('Setup unavailable');
   return path === '/status' ? response.json() : undefined;
 }
@@ -103,6 +103,7 @@ async function refresh(retries = 3) {
   try {
     if (!token) throw new Error('Missing setup link');
     const state = await request('/status');
+    if (state.refused) return message('Ссылка истекла. Перезапустите команду настройки.');
     if (lastPhase !== state.phase) {
       message();
       if (state.phase === 'form') {
@@ -112,6 +113,9 @@ async function refresh(retries = 3) {
       } else if (state.phase === 'done') {
         sessionStorage.removeItem('setup');
         el('open').href = state.address;
+        if (state.recovered) {
+          el('ready').querySelector('p').textContent = 'Администратор уже был создан. Войдите с первоначальным логином и паролем. Данные этой попытки не применялись.';
+        }
         el('first').textContent = state.profiles.includes('image')
           ? 'В разделе «Задачи» загрузите PNG, выберите JPG и нажмите «Создать задачу».'
           : 'В разделе «Задачи» выберите два файла и создайте ZIP-архив.';
@@ -169,9 +173,18 @@ el('install').onclick = async () => {
   const profiles = [...inputs].filter(([key, input]) => key !== 'archive' && input.checked).map(([key]) => key);
   el('install').disabled = el('back').disabled = true;
   try {
-    await request('/install', {login:el('login').value, password:el('password').value, profiles});
+    const result = await request('/install', {login:el('login').value, password:el('password').value, profiles});
     el('password').value = el('confirm').value = '';
     if (el('password').type === 'text') el('show').click();
+    if (result?.refused) {
+      sessionStorage.removeItem('setup');
+      el('workers').hidden = true;
+      message(result.refused === 409
+        ? 'Настройка уже запущена в другой вкладке. Данные из этой вкладки не применялись.'
+        : 'Ссылка истекла. Перезапустите команду настройки.');
+      window.scrollTo(0, 0);
+      return;
+    }
     lastPhase = undefined;
     await refresh();
   } catch {

@@ -42,6 +42,8 @@ protected client with no API key. Create separate clients for integrations.
 If a build fails, fix the issue reported in the terminal and retry. After
 an interruption, run the same command in the same checkout and Docker context.
 The selected workers and operator UUID are retained. Enter credentials again.
+If the original account creation already committed, the wizard recognizes
+that operator and keeps the original login and password.
 Setup refuses existing installations and cannot reset passwords. For access
 recovery, a host operator can issue a secondary key with
 `docker compose exec -T core /bin/sh /launcher clients add-key <operator-client-uuid>`

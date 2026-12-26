@@ -80,6 +80,12 @@ if first_admin 2>"$tmp/duplicate"; then
     exit 1
 fi
 grep -q 'initial setup refused' "$tmp/duplicate"
+# A lost host response can be retried only for the original operator.
+resume=$(python3 -c 'import json,secrets,sys
+print(json.dumps({"login":"retry.admin","password":secrets.token_urlsafe(24),"resume_id":sys.argv[1]}))' "$operator" |
+    dc exec -T -e OPERATOR_CLIENT_IDS="$operator" -e WORKSPACE_ORIGIN=http://127.0.0.1:8080 \
+        core /bin/sh /launcher clients init-admin)
+test "$resume" = already-created
 test "$(dc exec -T postgres psql -U octo -d octo_db -Atc "
     SELECT count(*) FROM clients c JOIN workspace_users u ON c.id=u.client_id
     WHERE c.id='$operator' AND c.operator_protected AND c.api_key_hash IS NULL

@@ -2,6 +2,7 @@ package accounts
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/google/uuid"
@@ -9,6 +10,10 @@ import (
 
 	"github.com/tileforge/octoconv/internal/audit"
 )
+
+// ErrBootstrapped means the saved setup operator already owns a usable
+// administrator. Credentials from this attempt were never applied.
+var ErrBootstrapped = errors.New("administrator already created")
 
 // Bootstrap creates a dedicated, keyless operator and the first personal
 // administrator together. This is a local CLI operation, never an API route.
@@ -31,6 +36,22 @@ func (s *Store) Bootstrap(ctx context.Context, client uuid.UUID, login, password
 			return err
 		}
 		if initialized {
+			// The installer may have stopped between COMMIT and recording
+			// completion on the host. Only recognize this exact operator.
+			var complete bool
+			err := tx.QueryRow(ctx, `SELECT EXISTS (
+				SELECT FROM clients c JOIN workspace_users u ON u.client_id=c.id
+				WHERE c.id=$1 AND c.operator_protected AND c.disabled_at IS NULL
+				AND u.role='admin' AND u.enabled AND u.password_hash IS NOT NULL
+				AND EXISTS (SELECT FROM workspace_user_events e WHERE e.target_user=u.id
+					AND e.actor_client=c.id AND e.actor_user IS NULL AND e.action='created' AND e.role='admin')
+			)`, client).Scan(&complete)
+			if err != nil {
+				return err
+			}
+			if complete {
+				return ErrBootstrapped
+			}
 			return ErrConflict
 		}
 		if _, err := tx.Exec(ctx, "INSERT INTO clients(id,name,operator_protected) VALUES($1,'OctoConv',true)", client); err != nil {

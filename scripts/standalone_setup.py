@@ -2,7 +2,6 @@
 import http.client
 import json
 import os
-import queue
 import re
 import secrets
 import subprocess
@@ -94,6 +93,8 @@ def check_workspace(address):
 def install(app, state, args, pending, profiles, credentials, report):
     marker = state.with_suffix(".setup")
     env = app.DEPLOY / ".env"
+    if marker.exists() and state.exists():
+        credentials["resume_id"] = pending["operator"]
     if "profiles" not in pending:
         # The user may have left the form open while another checkout started.
         if preflight(app, state)["project"] != pending["project"]:
@@ -113,23 +114,24 @@ def install(app, state, args, pending, profiles, credentials, report):
     check_workspace(address)
     report("admin")
     # Neither command arguments nor Compose environment contain the password.
-    subprocess.run(["docker", "compose", "exec", "-T", "core", "/bin/sh", "/launcher", "clients", "init-admin"],
-                   input=json.dumps(credentials, ensure_ascii=False).encode(), cwd=app.DEPLOY,
-                   timeout=45, check=True, stdout=subprocess.DEVNULL)
+    result = subprocess.run(
+        ["docker", "compose", "exec", "-T", "core", "/bin/sh", "/launcher", "clients", "init-admin"],
+        input=json.dumps(credentials, ensure_ascii=False).encode(), cwd=app.DEPLOY,
+        timeout=45, check=True, stdout=subprocess.PIPE)
     # A committed account cannot be created twice, even if the host
     # fails to remove the resume marker.
     try:
         marker.unlink()
     except OSError:
         print("Setup succeeded. Could not remove the pending setup marker.", file=sys.stderr)
-    return "http://" + address
+    return "http://" + address, result.stdout.strip() == b"already-created"
 
 
 class Wizard:
     def __init__(self, pending):
         self.token = secrets.token_urlsafe(32)
-        self.lock = threading.Lock()
-        self.requests = queue.Queue()
+        self.lock = threading.Condition()
+        self.request = None
         self.finished = threading.Event()
         self.status = {"phase": "form", "profiles": pending.get("profiles")}
 
@@ -137,15 +139,27 @@ class Wizard:
         with self.lock:
             self.status.update(phase=phase, **values)
 
+    def wait(self, timeout):
+        # Change the phase and close admission under the same lock as submit.
+        with self.lock:
+            if not self.lock.wait_for(lambda: self.request is not None, timeout):
+                self.status = {"phase": "expired"}
+                return None
+            request, self.request = self.request, None
+            return request
+
     def submit(self, profiles, credentials):
         with self.lock:
+            if self.status["phase"] == "expired":
+                return 410
             if self.status["phase"] not in ("form", "error"):
-                return False
+                return 409
             if self.status["profiles"] is not None and self.status["profiles"] != profiles:
-                return False
+                return 409
             self.status = {"phase": "prepare", "profiles": profiles}
-            self.requests.put((profiles, credentials))
-            return True
+            self.request = (profiles, credentials)
+            self.lock.notify()
+            return 202
 
 
 def handler(wizard, assets):
@@ -186,6 +200,8 @@ def handler(wizard, assets):
             if self.path == "/status":
                 with wizard.lock:
                     status = wizard.status.copy()
+                if status["phase"] == "expired":
+                    return self.send(410)
                 self.send(200, json.dumps(status).encode())
                 if status["phase"] == "done":
                     wizard.finished.set()
@@ -200,7 +216,7 @@ def handler(wizard, assets):
                 request = submission(json.loads(self.rfile.read(int(sizes[0])).decode()))
             except (ValueError, RecursionError):
                 return self.send(400)
-            self.send(202 if wizard.submit(*request) else 409)
+            self.send(wizard.submit(*request))
     return Handler
 
 
@@ -219,12 +235,12 @@ def run(app, state, args):
                 except (OSError, webbrowser.Error):
                     print("Open the private link above in a browser.", file=sys.stderr)
             while True:
+                request = wizard.wait(timeout=900)
+                if request is None:
+                    raise app.InstallError("Setup link expired. Run ./octoconv setup again.")
+                profiles, credentials = request
                 try:
-                    profiles, credentials = wizard.requests.get(timeout=900)
-                except queue.Empty:
-                    raise app.InstallError("Setup link expired. Run ./octoconv setup again.") from None
-                try:
-                    address = install(app, state, args, pending, profiles, credentials, wizard.report)
+                    address, recovered = install(app, state, args, pending, profiles, credentials, wizard.report)
                 except (app.InstallError, subprocess.SubprocessError, OSError, ValueError, KeyError,
                         http.client.HTTPException) as error:
                     print(f"Setup failed: {error}", file=sys.stderr, flush=True)
@@ -233,7 +249,7 @@ def run(app, state, args):
                 finally:
                     credentials.clear()
                 print("UI  " + address, flush=True)
-                wizard.report("done", address=address)
+                wizard.report("done", address=address, recovered=recovered)
                 wizard.finished.wait(30)
                 return
         finally:

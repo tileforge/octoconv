@@ -60,7 +60,10 @@ func main() {
 		if len(os.Args) != 2 || err != nil || id == uuid.Nil || os.Getenv("WORKSPACE_ORIGIN") == "" {
 			log.Fatal("initial setup requires one local workspace operator")
 		}
-		var credentials struct{ Login, Password string }
+		var credentials struct {
+			Login, Password string
+			ResumeID        uuid.UUID `json:"resume_id"`
+		}
 		input, err := io.ReadAll(io.LimitReader(os.Stdin, 8193))
 		if err != nil || len(input) > 8192 || json.Unmarshal(input, &credentials) != nil {
 			log.Fatal("invalid initial account input")
@@ -68,8 +71,15 @@ func main() {
 		ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
 		store := accounts.New(pool, map[uuid.UUID]struct{}{id: {}})
+		if credentials.ResumeID != uuid.Nil && credentials.ResumeID != id {
+			log.Fatal("setup operator changed")
+		}
 		err = store.Bootstrap(ctx, id, credentials.Login, credentials.Password)
-		if errors.Is(err, accounts.ErrConflict) {
+		if errors.Is(err, accounts.ErrBootstrapped) && credentials.ResumeID == id {
+			fmt.Println("already-created")
+			return
+		}
+		if errors.Is(err, accounts.ErrConflict) || errors.Is(err, accounts.ErrBootstrapped) {
 			log.Fatal("initial setup refused: the installation has clients or users")
 		}
 		if err != nil {
