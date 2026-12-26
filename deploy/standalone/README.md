@@ -300,6 +300,12 @@ stay pinned to STL export, including during restarts, renewals and remote joins.
 They can display STL results directly. Enabling GLB requires the v2 manifest
 and worker. Updating the container alone keeps the existing approval.
 
+Select **Открыть просмотр** to read TXT, JSON or subtitles. The workspace
+can display and search text up to 4 MiB. Choose SRT, VTT or JSON for timed
+transcription with the `audio` profile. When the recording is available to
+the user, clicking a phrase seeks to it. Viewer accounts can read the
+transcript without access to the source recording.
+
 Audio and video stream over temporary links with the configured download
 lifetime. Use **Исходник** or **Результат** to switch sides and **Обновить ссылку**
 if a link expires. The browser decides which codecs it can play. Click the
