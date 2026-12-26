@@ -48,7 +48,12 @@ security boundaries, recovery and deployment requirements.
 ## Setup
 
 Use a Linux host or VM with Git, Python 3, Docker and the Compose plugin.
-Optional engines require Landlock. From an empty parent directory, use
+Optional engines require Landlock. In a fresh checkout, run `mise run setup`
+or `./octoconv setup` to [set up OctoConv in a browser](deploy/standalone/README.md#guided-setup).
+Choose workers and create a local administrator. The wizard builds the pinned
+workspace and requires read access to the private UI repository.
+
+For an API-only installation from an empty parent directory, use
 the following command if you trust the installer on [main](octoconv).
 
 ```bash
@@ -152,6 +157,7 @@ mise from a dedicated checkout. They use the same Docker volumes and
 | Command | Action |
 |---|---|
 | `mise run up` | Start Standalone. On a first install, use `mise run up -- --profiles ui,image` to select profiles. |
+| `mise run setup` | Open the local first-run wizard in a fresh checkout. |
 | `mise run up:ui` | Build and start the pinned UI locally. Add engines with `mise run up:ui -- --profiles image,av,cad` on first install. |
 | `mise run smoke:ui` | Check the UI and a ZIP conversion on a disposable installation |
 | `mise run status` | List containers and worker sessions |

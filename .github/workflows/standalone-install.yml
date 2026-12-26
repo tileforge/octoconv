@@ -11,6 +11,10 @@ on:
       - scripts/standalone_backup.py
       - scripts/test_standalone_backup.py
       - scripts/test_standalone_install.py
+      - scripts/standalone_setup.py
+      - scripts/test_standalone_setup.py
+      - internal/accounts/bootstrap.go
+      - cmd/manage-clients/main.go
       - scripts/standalone-install-check.sh
       - .github/workflows/standalone-install.yml
 
@@ -38,6 +42,7 @@ jobs:
       - name: Check installer and backup safeguards
         run: |
           python3 -B scripts/test_standalone_install.py
+          python3 -B scripts/test_standalone_setup.py
           python3 -B scripts/test_standalone_backup.py
       - name: Install, update, back up and restore a job with its original identity
         run: bash scripts/standalone-install-check.sh

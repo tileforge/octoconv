@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Первая настройка · OctoConv</title>
+  <link rel="stylesheet" href="/setup.css">
+  <script defer src="/setup.js"></script>
+</head>
+<body>
+<header><div>
+  <span class="logo"><svg width="34" height="34" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+    <rect width="36" height="36" rx="10" fill="#007f7d"/>
+    <path d="M8 16v-3l9-5 10 5v4m1 3v3l-9 5-10-5v-4m14-3 4 2 2-4M13 20l-4-2-2 4" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>Octo<b>Conv</b></span>
+  <span class="local"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v2"/></svg>Локальная установка</span>
+</div></header>
+<main>
+  <ol id="steps" aria-label="Первая настройка">
+    <li><span>1</span>Администратор</li><li><span>2</span>Воркеры</li>
+    <li><span>3</span>Проверка</li><li><span>4</span>Готово</li>
+  </ol>
+  <p id="alert" role="alert" hidden></p>
+  <section id="account" hidden>
+    <h1 tabindex="-1">Создайте администратора</h1>
+    <p>Эта учётная запись нужна для управления пользователями, задачами и воркерами.</p>
+    <form id="credentials">
+      <label for="login">Логин</label>
+      <input id="login" required maxlength="64" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Например, admin" aria-describedby="login-help">
+      <small id="login-help">От 3 до 64 символов. Латинские буквы, цифры, точка, дефис или подчёркивание. Начните с буквы или цифры.</small>
+      <label for="password">Пароль</label>
+      <div class="password"><input id="password" type="password" autocomplete="new-password" required aria-describedby="password-help">
+        <button type="button" id="show" class="text" aria-pressed="false">Показать</button></div>
+      <small id="password-help">Не менее 15 символов. Можно использовать фразу из нескольких слов.</small>
+      <label for="confirm">Повторите пароль</label>
+      <input id="confirm" type="password" autocomplete="new-password" required>
+      <footer><button>Выбрать воркеры <span aria-hidden="true">→</span></button></footer>
+    </form>
+  </section>
+  <section id="workers" class="wide" hidden>
+    <h1 tabindex="-1">Выберите воркеры</h1>
+    <p id="hint">Воркеры обрабатывают файлы. Чем больше выбрано, тем дольше первая сборка.</p>
+    <div id="catalog"></div>
+    <footer><button id="back" class="secondary">Назад</button><button id="install">Установить OctoConv</button></footer>
+  </section>
+  <section id="progress" hidden>
+    <h1 tabindex="-1">Идёт установка</h1>
+    <p>Первая сборка может занять несколько минут. Оставьте терминал открытым.</p>
+    <ul id="checks" aria-live="polite"></ul>
+    <footer hidden id="retry"><button>Повторить настройку</button></footer>
+  </section>
+  <section id="ready" hidden>
+    <h1 tabindex="-1">OctoConv готов к работе</h1>
+    <p>Администратор создан. Сервер, хранилище и выбранные воркеры доступны.</p>
+    <div class="guide">
+      <h2>Первая задача</h2>
+      <p>Нажмите «Войти по логину» и введите данные администратора.</p>
+      <p id="first"></p>
+    </div>
+    <footer><a id="open" rel="noreferrer">Открыть OctoConv <span aria-hidden="true">→</span></a></footer>
+  </section>
+  <noscript>Включите JavaScript в браузере для запуска мастера.</noscript>
+</main>
+</body>
+</html>

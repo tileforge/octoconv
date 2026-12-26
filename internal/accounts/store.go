@@ -259,18 +259,22 @@ func (s *Store) Create(ctx context.Context, actor Actor, client uuid.UUID, login
 		if err := s.authorize(ctx, tx, actor, client); err != nil {
 			return err
 		}
-		user := User{Role: role, Enabled: true}
-		err := tx.QueryRow(ctx, `INSERT INTO workspace_users(client_id,login,role,salt,password_hash)
- VALUES($1,$2,$3,$4,$5) RETURNING id`, client, login, role, salt, hash).Scan(&user.ID)
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-			return ErrConflict
-		}
-		if err != nil {
-			return err
-		}
-		return record(ctx, tx, actor, user, "created")
+		return insertUser(ctx, tx, actor, client, login, role, salt, hash)
 	})
+}
+
+func insertUser(ctx context.Context, tx pgx.Tx, actor Actor, client uuid.UUID, login, role string, salt, hash []byte) error {
+	user := User{Role: role, Enabled: true}
+	err := tx.QueryRow(ctx, `INSERT INTO workspace_users(client_id,login,role,salt,password_hash)
+ VALUES($1,$2,$3,$4,$5) RETURNING id`, client, login, role, salt, hash).Scan(&user.ID)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	return record(ctx, tx, actor, user, "created")
 }
 
 func (s *Store) Access(ctx context.Context, actor Actor, id, revision uuid.UUID, role string, enabled bool) error {

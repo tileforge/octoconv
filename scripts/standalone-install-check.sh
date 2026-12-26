@@ -66,6 +66,24 @@ printf '\n# Local settings must survive an upgrade\n' >> "$env_file"
 cp "$env_file" "$tmp/settings"
 dc exec -T core cat /identity/ca.crt > "$tmp/ca.crt"
 dc exec -T core cat /identity/archive.id > "$tmp/archive.id"
+# Exercise the same stdin-only client tool the browser installer invokes.
+# The workflow uses the public API-only deployment without a UI checkout.
+operator=$(python3 -c 'import uuid; print(uuid.uuid4())')
+first_admin() {
+    python3 -c 'import json, secrets; print(json.dumps({"login":"setup.admin","password":secrets.token_urlsafe(24)}))' |
+        dc exec -T -e OPERATOR_CLIENT_IDS="$operator" -e WORKSPACE_ORIGIN=http://127.0.0.1:8080 \
+            core /bin/sh /launcher clients init-admin
+}
+first_admin
+if first_admin 2>"$tmp/duplicate"; then
+    echo 'Repeated first-admin creation succeeded' >&2
+    exit 1
+fi
+grep -q 'initial setup refused' "$tmp/duplicate"
+test "$(dc exec -T postgres psql -U octo -d octo_db -Atc "
+    SELECT count(*) FROM clients c JOIN workspace_users u ON c.id=u.client_id
+    WHERE c.id='$operator' AND c.operator_protected AND c.api_key_hash IS NULL
+        AND c.api_key_hash_secondary IS NULL AND u.login='setup.admin' AND u.role='admin' AND u.enabled")" = 1
 dc exec -T core /bin/sh /launcher clients create persistence-check > "$tmp/client"
 awk '/^api key / {print "Authorization: ApiKey "$NF}' "$tmp/client" > "$tmp/header"
 test -s "$tmp/header"

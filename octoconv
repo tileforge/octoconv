@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -235,7 +236,7 @@ def wait_workers(services, timeout):
         time.sleep(2)
 
 
-def deploy(args, state_path):
+def deploy(args, state_path, report=lambda phase: None):
     if state_path.with_suffix(".restore").exists():
         raise InstallError("Incomplete restore. Inspect the recovery checkout before starting Standalone.")
     compose("version")
@@ -255,7 +256,9 @@ def deploy(args, state_path):
         target = check_project(model, updating=True, previous=previous)
 
     # Finish downloads and compilation before Compose can replace a running service.
+    report("ui")
     ui = build_ui(model["services"], (previous or {}).get("ui_image"))
+    report("images")
     compose("pull", "--policy", "missing", "--ignore-buildable")
     compose("build")
     check_idle()
@@ -263,9 +266,13 @@ def deploy(args, state_path):
         if not local_ui_matches(ui):
             raise InstallError("Local UI image changed during deployment. Retry the install.")
         target["ui_image"] = ui
+    report("services")
     compose("up", "-d", "--wait", "--wait-timeout", str(args.timeout), "--no-build", "--pull", "never")
     save_target(state_path, target)
+    report("workers")
     wait_workers(model["services"], args.timeout)
+    if args.command == "setup":
+        return read_compose("port", "ui", "8080")
     print("API  http://" + read_compose("port", "core", "8090"))
     if "ui" in model["services"]:
         print("UI   http://" + read_compose("port", "ui", "8080"))
@@ -275,17 +282,20 @@ def deploy(args, state_path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["install", "update", "status"])
+    parser.add_argument("command", choices=["install", "update", "status", "setup"])
+    parser.add_argument("--no-browser", action="store_true", help="print the local setup link without opening it")
     parser.add_argument("--profiles", help="initial comma-separated selection, e.g. ui,image,cad")
     parser.add_argument("--ui-source", action="store_true", help="install with a locally built, pinned UI")
     parser.add_argument("--timeout", type=int, default=240, help="seconds per readiness check")
     args = parser.parse_args()
+    if args.no_browser and args.command != "setup":
+        parser.error("--no-browser requires setup.")
     if args.ui_source and args.command != "install":
         parser.error("--ui-source is only valid on install. Update uses the existing configuration.")
     if args.timeout <= 0 or (args.profiles is not None and args.command != "install"):
         parser.error("Use a positive timeout and specify --profiles only on install.")
     if __file__ == "<stdin>":
-        if args.command != "install":
+        if args.command not in ("install", "setup"):
             parser.error("Run update and status from the installed checkout.")
         subprocess.run(["git", "clone", "--branch", "main", "--depth=1", ORIGIN, "octoconv"], check=True)
         os.execv(sys.executable, [sys.executable, "-I", "octoconv/octoconv", *sys.argv[1:]])
@@ -302,7 +312,12 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise InstallError("Another install or update is already running.") from exc
-        deploy(args, lock_path.with_suffix(".json"))
+        state = lock_path.with_suffix(".json")
+        if args.command == "setup":
+            wizard = runpy.run_path(str(ROOT / "scripts" / "standalone_setup.py"))
+            wizard["run"](sys.modules[__name__], state, args)
+        else:
+            deploy(args, state)
 
 
 if __name__ == "__main__":
