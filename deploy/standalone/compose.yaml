@@ -426,10 +426,10 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-682b12a530eb"
+      OCTOCONV_WORKER_VERSION: "git-4721d4825cb6"
     profiles: [pandoc]
     build:
-      context: https://github.com/tileforge/octoconv-worker-pandoc.git#682b12a530eba43fc0d087ae67fcecbcf8cff31f
+      context: https://github.com/tileforge/octoconv-worker-pandoc.git#4721d4825cb6e9f8de971fa268eff69c143d9b5f
     entrypoint: ["/bin/sh", "/launcher", "worker", "PANDOC", "/usr/local/bin/pandoc-worker"]
     volumes:
       - tls-pandoc:/identity:ro

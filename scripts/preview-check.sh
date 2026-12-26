@@ -71,11 +71,11 @@ wait_job() {
     done
     return 1
 }
-download_png() {
-    local url=$1
+download_result() {
+    local url=$1 destination=$2
     [[ "$url" == "https://files.localhost:$FILES_PORT/"* ]]
     curl --noproxy '*' --max-time 30 --fail --silent --show-error --cacert "$tmp/ca.crt" \
-      --resolve "files.localhost:$FILES_PORT:127.0.0.1" "$url" -o "$tmp/output.png"
+      --resolve "files.localhost:$FILES_PORT:127.0.0.1" "$url" -o "$destination"
 }
 
 cat > "$tmp/check.go" <<'GO'
@@ -105,7 +105,7 @@ if [[ -n "$render" ]]; then
     job=$(api -F operation=render -F target=png -F "file=@$source_file" "$base/jobs" | jq -er .job_id)
     wait_job "$job"
     jq -e '.operation=="render" and .status=="done"' "$tmp/result"
-    download_png "$(jq -er .download_url "$tmp/result")"
+    download_result "$(jq -er .download_url "$tmp/result")" "$tmp/output.png"
     check_png
 fi
 
@@ -120,6 +120,24 @@ jq -e --arg target "$target" --argjson motion "$motion" '
     any(.outputs[]; .role=="thumbnail" and .width==128 and .height==128 and .format=="png") and
     (any(.outputs[]; .animated==true and .format=="webp" and .width==320)==$motion)
 ' "$tmp/result"
-download_png "$(jq -er '.outputs[] | select(.role=="preview" and .animated==false and .width==1280) | .url' "$tmp/result")"
+download_result "$(jq -er '.outputs[] | select(.role=="preview" and .animated==false and .width==1280) | .url' "$tmp/result")" "$tmp/output.png"
 check_png
 echo "Verified automatic previews for $family"
+
+if [[ "$family" == pandoc ]]; then
+    job=$(api -F target=docx -F "file=@$source_file" "$base/jobs" | jq -er .job_id)
+    wait_job "$job"
+    download_result "$(jq -er .download_url "$tmp/result")" "$tmp/output.docx"
+    python3 - "$tmp/output.docx" <<'PYDOC'
+import sys
+from xml.etree import ElementTree
+from zipfile import ZipFile
+
+with ZipFile(sys.argv[1]) as doc:
+    ElementTree.fromstring(doc.read("[Content_Types].xml"))
+    body = ElementTree.fromstring(doc.read("word/document.xml"))
+    if "OctoConv Pandoc Sample" not in "".join(body.itertext()):
+        raise SystemExit("DOCX is missing the Markdown heading")
+print("Verified sandboxed Markdown to DOCX through Standalone")
+PYDOC
+fi
