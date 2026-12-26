@@ -2467,6 +2467,44 @@ paths:
         "504":
           description: Archive preparation timed out
 
+  /v1/jobs/{id}/media-source:
+    get:
+      tags: [Jobs]
+      operationId: getJobMediaSource
+      summary: Request a temporary GET link for an owned job's retained primary media input
+      description: >-
+        Available for client API keys and non-viewer sessions. The signed URL
+        supports byte ranges and uses the configured download lifetime.
+        Treat it as a secret and never send workspace credentials to it.
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "200":
+          description: A single signed read link and media metadata. Do not cache.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url, format, size_bytes]
+                properties:
+                  url: {type: string, format: uri}
+                  format: {type: string, enum: [mp4, webm, mov, avi, mkv, mp3, wav, m4a, ogg]}
+                  size_bytes: {type: integer, format: int64, minimum: 1}
+        "400":
+          description: Invalid job ID.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Media unavailable, unsupported or inaccessible to this role or client.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Storage or link issuance unavailable.
+
   /v1/jobs/{id}/source:
     get:
       tags: [Jobs]
@@ -3401,6 +3439,9 @@ paths:
               schema: {type: string, enum: [v1]}
             X-Octoconv-Worker-Packages:
               description: Local worker packages are available to administrators. The host manager may be offline.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Media-Source:
+              description: Signed playback links for retained primary audio and video inputs.
               schema: {type: string, enum: [v1]}
             X-Octoconv-Source-View:
               description: Request retained primary images or PDFs for an owned job.

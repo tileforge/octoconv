@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -119,6 +120,21 @@ func (c *Client) PresignGet(ctx context.Context, key string, ttl time.Duration) 
 		return "", fmt.Errorf("presign %q: %w", key, err)
 	}
 	return u.String(), nil
+}
+
+// PresignMediaRead binds the response type and disposition into the signed
+// request. The Standalone proxy accepts only these GETs for retained uploads.
+func (c *Client) PresignMediaRead(ctx context.Context, key, contentType string, ttl time.Duration) (string, error) {
+	params := url.Values{
+		"response-content-type":        {contentType},
+		"response-content-disposition": {"attachment"},
+		"response-cache-control":       {"private, no-store"},
+	}
+	link, err := c.mc.PresignedGetObject(ctx, c.bucket, key, ttl, params)
+	if err != nil {
+		return "", fmt.Errorf("sign media source: %w", err)
+	}
+	return link.String(), nil
 }
 
 // PresignPut returns a time-limited URL for uploading an object directly.

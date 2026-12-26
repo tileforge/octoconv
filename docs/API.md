@@ -111,6 +111,22 @@ WebP, BMP, GIF, AVIF and PDF inputs up to 64 MiB are eligible. Up to four
 requests stream per Core process with a two-minute deadline. Opening an
 input does not create a job. Result links and retention settings are unchanged.
 
+### Media playback
+
+When `GET /v1/formats` includes `X-Octoconv-Media-Source: v1`, use
+`GET /v1/jobs/{id}/media-source` for MP4, WebM, MOV, AVI, MKV, MP3, WAV,
+M4A or OGG. The same ownership and role checks apply as for retained images.
+Only the recorded primary upload is eligible. Missing or expired files
+return 404. A storage failure returns 503.
+
+The response contains `format`, `size_bytes` and a signed `url` for GET.
+Stream from that URL with optional `Range` requests. The 64 MiB buffered
+viewer limit does not apply. The signed URL contains the object path and
+is a bearer credential until its configured expiry or object deletion.
+Keep it out of logs and send no session or API key to storage. Request a
+new link if playback needs more data after expiry. Existing result links
+continue to use `download_url`.
+
 ## Local workspace accounts
 
 Local sign-in is disabled until Core has a `WORKSPACE_ORIGIN`. Set it to the
