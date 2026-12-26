@@ -298,10 +298,10 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-df7a64fa929b"
+      OCTOCONV_WORKER_VERSION: "git-39517efc2173"
     profiles: [cad]
     build:
-      context: https://github.com/tileforge/octoconv-worker-cad.git#df7a64fa929b0887717d0eb5a078490ab7f5dcae
+      context: https://github.com/tileforge/octoconv-worker-cad.git#39517efc21735ca78620d4f51ab1aa69b6189b7f
     entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
     volumes:
       - tls-cad-convert:/identity:ro
@@ -310,10 +310,10 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-df7a64fa929b"
+      OCTOCONV_WORKER_VERSION: "git-39517efc2173"
     profiles: [cad]
     build:
-      context: https://github.com/tileforge/octoconv-worker-cad.git#df7a64fa929b0887717d0eb5a078490ab7f5dcae
+      context: https://github.com/tileforge/octoconv-worker-cad.git#39517efc21735ca78620d4f51ab1aa69b6189b7f
     entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
     volumes:
       - tls-cad-render:/identity:ro
@@ -322,10 +322,10 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-df7a64fa929b"
+      OCTOCONV_WORKER_VERSION: "git-39517efc2173"
     profiles: [cad]
     build:
-      context: https://github.com/tileforge/octoconv-worker-cad.git#df7a64fa929b0887717d0eb5a078490ab7f5dcae
+      context: https://github.com/tileforge/octoconv-worker-cad.git#39517efc21735ca78620d4f51ab1aa69b6189b7f
       dockerfile: Dockerfile.drawing
     entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
     volumes:
@@ -335,10 +335,10 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-df7a64fa929b"
+      OCTOCONV_WORKER_VERSION: "git-39517efc2173"
     profiles: [cad]
     build:
-      context: https://github.com/tileforge/octoconv-worker-cad.git#df7a64fa929b0887717d0eb5a078490ab7f5dcae
+      context: https://github.com/tileforge/octoconv-worker-cad.git#39517efc21735ca78620d4f51ab1aa69b6189b7f
       dockerfile: Dockerfile.drawing
     entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
     volumes:

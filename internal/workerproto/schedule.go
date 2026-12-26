@@ -1057,6 +1057,8 @@ func protocolOutputLimit(engine, target string) int64 {
 		switch convert.NormalizeFormat(target) {
 		case "svg":
 			return convert.CADMaxDXFSVGBytes
+		case "glb":
+			return 64 << 20
 		case "stl":
 			return convert.CADMaxSTLBytes
 		default:

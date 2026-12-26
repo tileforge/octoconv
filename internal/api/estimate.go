@@ -328,6 +328,11 @@ func (s *Server) availableOperations(ctx context.Context, clientID uuid.UUID, de
 				if p.From != detected {
 					continue
 				}
+				if engine == convert.EngineCAD && p.To == "glb" {
+					if _, _, ok, err := s.resolveJobPair(ctx, operation, detected, p.To); err != nil || !ok {
+						continue
+					}
+				}
 				pending = append(pending, pendingOffer{operation: operation, target: p.To, engine: engine})
 				engines[engine] = true
 			}

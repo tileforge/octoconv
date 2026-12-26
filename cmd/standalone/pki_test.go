@@ -287,3 +287,45 @@ func TestRenewalIsolatesBrokenRole(t *testing.T) {
 		t.Fatal("wrong rotation link")
 	}
 }
+
+func TestCADManifestPreservesV1Approval(t *testing.T) {
+	root, owner, now := installation(t)
+	workers, err := selected("cad")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.provision(root, workers, now, true); err != nil {
+		t.Fatal(err)
+	}
+	core := filepath.Join(root, "core")
+	var w worker
+	for _, candidate := range workers {
+		if candidate.role == "cad-convert" {
+			w = candidate
+		}
+	}
+	id, body, err := approvedFiles(core, w)
+	if err != nil || bytes.Equal(body, cadConvertV1) || !bytes.Contains(body, []byte(`"glb"`)) {
+		t.Fatal("new installation did not select the GLB manifest")
+	}
+	for _, file := range []string{filepath.Join(core, "manifests", id.String(), "manifest.json"), filepath.Join(root, w.role, "manifest.json")} {
+		if err := write(file, cadConvertV1, 0444, -1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, create := range []bool{true, false} {
+		if err := owner.provision(root, workers, now, create); err != nil {
+			t.Fatal(err)
+		}
+		_, unchanged, err := approvedFiles(core, w)
+		if err != nil || !bytes.Equal(unchanged, cadConvertV1) {
+			t.Fatal("existing approval changed")
+		}
+	}
+	if _, err := trustedManifest(w, append(bytes.Clone(cadConvertV1), ' ')); err == nil {
+		t.Fatal("accepted modified v1 manifest")
+	}
+	if _, err := trustedManifest(catalog[0], cadConvertV1); err == nil {
+		t.Fatal("accepted a CAD manifest for another role")
+	}
+}

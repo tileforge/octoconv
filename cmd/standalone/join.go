@@ -192,8 +192,8 @@ func join(ctx context.Context, token invitation, core, pin, out string, dial dia
 	if err != nil {
 		return "", err
 	}
-	expected, err := manifests.ReadFile("manifests/" + w.file)
-	if err != nil || !bytes.Equal(result.Manifest, expected) {
+	expected, err := trustedManifest(w, result.Manifest)
+	if err != nil {
 		return "", errors.New("unrecognized worker manifest")
 	}
 	pair, err := tls.X509KeyPair(result.Certificate, secret)

@@ -50,6 +50,9 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 	for op, classes := range convert.Default.OperationClasses() {
 		for engine, pairs := range classes {
 			for _, p := range pairs {
+				if engine == convert.EngineCAD && p.To == "glb" {
+					continue
+				}
 				entries[key{op, p.From, p.To}] = formatCapability{Operation: op, Source: p.From, Target: p.To, Engine: engine, State: "unavailable"}
 			}
 		}
@@ -60,7 +63,12 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 		row, known := entries[k]
 		valid := known && owner.LegacyOperation == op && owner.LegacyEngine == row.Engine && s.previewBudgetFits(row.Engine)
 		// Optional pairs use the same capability checks as resolveJobPair.
-		if workerproto.ImagePDFPair(op, from, to) {
+		if op == convert.OperationConvert && to == "glb" {
+			valid = owner.CapabilityID == "octoconv.convert.cad" && owner.CapabilityVersion == 2 && owner.LegacyOperation == op && owner.LegacyEngine == convert.EngineCAD && s.previewBudgetFits(convert.EngineCAD)
+			if valid {
+				row.Engine = convert.EngineCAD
+			}
+		} else if workerproto.ImagePDFPair(op, from, to) {
 			valid = s.imagePDFAdmission && workerproto.ImageBudgetFits(s.engineTimeouts[convert.EngineImage]) &&
 				owner.CapabilityID == workerproto.ImagePDFCapability && owner.CapabilityVersion == 1 && owner.LegacyEngine == "" && owner.LegacyOperation == ""
 			if valid {

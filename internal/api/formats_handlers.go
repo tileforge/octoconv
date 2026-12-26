@@ -76,17 +76,28 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 	}
 	classes := convert.Default.Classes()
 
-	// This loop is UNCHANGED from before Phase 57 -- not one of its lines
-	// moved -- because it is exactly what makes the "engines" key byte-
-	// identical to the pre-57 golden fixture (proven by
-	// TestPre57GoldenListFormats and TestListFormats_EnginesKeyUnchanged).
-	engines := make(map[string]engineFormats, len(classes))
-	for class, pairs := range classes {
+	// Only the new conversion worker can produce a GLB. Use the same
+	// snapshot in the legacy and operation-specific views.
+	models := map[string]bool{}
+	for _, p := range classes[convert.EngineCAD] {
+		if p.To == "glb" {
+			_, _, ok, err := s.resolveJobPair(r.Context(), convert.OperationConvert, p.From, p.To)
+			models[p.From] = ok && err == nil
+		}
+	}
+	describe := func(pairs []convert.Pair) engineFormats {
 		rendered := make([][2]string, 0, len(pairs))
 		for _, p := range pairs {
+			if p.To == "glb" && !models[p.From] {
+				continue
+			}
 			rendered = append(rendered, [2]string{p.From, p.To})
 		}
-		engines[class] = engineFormats{Pairs: rendered}
+		return engineFormats{Pairs: rendered}
+	}
+	engines := make(map[string]engineFormats, len(classes))
+	for class, pairs := range classes {
+		engines[class] = describe(pairs)
 	}
 
 	// New {operation -> engine -> pairs} tree (57-04, D-10). Added
@@ -99,11 +110,7 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 	for operation, byEngine := range operationClasses {
 		engines2 := make(map[string]engineFormats, len(byEngine))
 		for class, pairs := range byEngine {
-			rendered := make([][2]string, 0, len(pairs))
-			for _, p := range pairs {
-				rendered = append(rendered, [2]string{p.From, p.To})
-			}
-			engines2[class] = engineFormats{Pairs: rendered}
+			engines2[class] = describe(pairs)
 		}
 		operations[operation] = engines2
 	}

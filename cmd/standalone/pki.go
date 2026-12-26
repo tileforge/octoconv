@@ -391,7 +391,12 @@ func (owner owners) provisionWorker(root string, w worker, ca authority, now tim
 	}
 	dir := filepath.Join(root, w.role)
 	md := filepath.Join(core, "manifests", id.String())
-	body, err := manifests.ReadFile("manifests/" + w.file)
+	var body []byte
+	if newRole {
+		body, err = manifests.ReadFile("manifests/" + w.file)
+	} else {
+		_, body, err = approvedFiles(core, w)
+	}
 	if err != nil {
 		return err
 	}

@@ -451,6 +451,9 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 			return parsedManifest{}, errors.New("approve manifest: duplicate format")
 		}
 		seen[key] = struct{}{}
+		if target == "glb" && (parsed.id != "octoconv.convert.cad" || parsed.version != 2 || parsed.legacyOp != convert.OperationConvert || parsed.clientOperation != convert.OperationConvert || parsed.legacyEngine != convert.EngineCAD) {
+			return parsedManifest{}, errors.New("approve manifest: invalid CAD model capability")
+		}
 		if preview {
 			if PreviewEngine(parsed.clientOperation, source, target) != parsed.legacyEngine {
 				return parsedManifest{}, errors.New("approve manifest: invalid preview capability")
