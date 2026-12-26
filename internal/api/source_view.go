@@ -19,6 +19,15 @@ import (
 )
 
 const maxViewSourceBytes = 64 << 20
+const maxTextSourceBytes = 4 << 20
+
+func textSource(format string) bool {
+	switch format {
+	case "txt", "json", "srt", "vtt", "md", "rst", "org", "latex":
+		return true
+	}
+	return false
+}
 
 var sourceViewSlots = make(chan struct{}, 4)
 
@@ -67,6 +76,7 @@ func (s *Server) viewInput(w http.ResponseWriter, r *http.Request, media bool) (
 		writeError(w, 500, errcode.InternalError, "failed to load job")
 		return jobs.Input{}, false
 	}
+	isText := textSource(job.SourceFormat)
 	switch job.SourceFormat {
 	case "jpg", "jpeg", "png", "webp", "gif", "bmp", "avif", "pdf":
 		if media {
@@ -79,8 +89,10 @@ func (s *Server) viewInput(w http.ResponseWriter, r *http.Request, media bool) (
 			return jobs.Input{}, false
 		}
 	default:
-		sourceMissing(w)
-		return jobs.Input{}, false
+		if !isText || media {
+			sourceMissing(w)
+			return jobs.Input{}, false
+		}
 	}
 	inputs, err := s.repo.(archiveInputs).Inputs(ctx, id)
 	if err != nil {
@@ -92,7 +104,7 @@ func (s *Server) viewInput(w http.ResponseWriter, r *http.Request, media bool) (
 		return jobs.Input{}, false
 	}
 	in := inputs[0]
-	if in.SizeBytes <= 0 || (media && (in.Format != job.SourceFormat || in.Filename == "" ||
+	if in.SizeBytes <= 0 || ((media || isText) && (in.Format != job.SourceFormat || in.Filename == "" ||
 		in.ObjectKey != storage.InputKey(id, 0, in.Filename))) {
 		sourceMissing(w)
 		return jobs.Input{}, false
@@ -142,6 +154,10 @@ func (s *Server) handleViewSource(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	in, ok := s.viewInput(w, r.WithContext(ctx), false)
 	if !ok {
+		return
+	}
+	if textSource(in.Format) && in.SizeBytes > maxTextSourceBytes {
+		writeError(w, 413, errcode.PayloadTooLarge, "text source exceeds 4 MiB")
 		return
 	}
 	if in.SizeBytes > maxViewSourceBytes {

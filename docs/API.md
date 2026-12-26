@@ -106,8 +106,12 @@ sessions can read original files for that client. Viewer sessions keep
 their existing result access. Other clients and unavailable or expired
 inputs return the same 404. A storage outage returns 503.
 
-The response is an untrusted, uncached binary attachment. Only JPEG, PNG,
-WebP, BMP, GIF, AVIF and PDF inputs up to 64 MiB are eligible. Up to four
+The response is an untrusted, uncached binary attachment. JPEG, PNG,
+WebP, BMP, GIF, AVIF and PDF inputs up to 64 MiB are eligible.
+When `X-Octoconv-Text-Source: v1` is also present, the same endpoint can
+return retained TXT, JSON, SRT, VTT, Markdown, reStructuredText, Org and LaTeX
+inputs up to 4 MiB. This does not register new conversion pairs. Treat their
+contents as plain text. Results use existing signed download links. Up to four
 requests stream per Core process with a two-minute deadline. Opening an
 input does not create a job. Result links and retention settings are unchanged.
 
