@@ -34,6 +34,14 @@ func (s *Server) resolveJobPair(ctx context.Context, op, source, target string) 
 		return engine, m, found && m.MatchesPreview(engine), err
 	}
 	engine, ok := convert.Default.EngineForOp(op, source, target)
+	if ok && engine == convert.EngineCAD && target == "glb" {
+		if s.catalog == nil || !s.previewBudgetFits(engine) {
+			return "", workerproto.Match{}, false, nil
+		}
+		m, found, err := s.catalog.Lookup(ctx, op, source, target)
+		return engine, m, found && m.CapabilityID == "octoconv.convert.cad" && m.CapabilityVersion == 2 &&
+			m.LegacyOperation == op && m.LegacyEngine == engine && m.ClientOperation == op, err
+	}
 	if !ok || s.catalog == nil {
 		return engine, workerproto.Match{}, ok, nil
 	}

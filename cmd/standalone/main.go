@@ -259,6 +259,26 @@ func configure(ctx context.Context, workers []worker) error {
 	return nil
 }
 
+// Existing approvals are immutable. Keep the exact previous CAD manifest
+// usable for restarts and joins without granting new pairs to a v1 worker.
+//
+//go:embed cad-convert-v1.json
+var cadConvertV1 []byte
+
+func trustedManifest(w worker, installed []byte) ([]byte, error) {
+	if w.role == "cad-convert" && bytes.Equal(installed, cadConvertV1) {
+		return cadConvertV1, nil
+	}
+	trusted, err := manifests.ReadFile("manifests/" + w.file)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(trusted, installed) {
+		return nil, fmt.Errorf("untrusted %s manifest", w.role)
+	}
+	return trusted, nil
+}
+
 func approvedFiles(root string, w worker) (uuid.UUID, []byte, error) {
 	raw, err := os.ReadFile(filepath.Join(root, w.role+".id"))
 	if err != nil {
@@ -268,16 +288,13 @@ func approvedFiles(root string, w worker) (uuid.UUID, []byte, error) {
 	if err != nil || id.String() != string(raw) || id == uuid.Nil {
 		return uuid.Nil, nil, fmt.Errorf("invalid %s identity", w.role)
 	}
-	trusted, err := manifests.ReadFile("manifests/" + w.file)
-	if err != nil {
-		return uuid.Nil, nil, err
-	}
 	installed, err := os.ReadFile(filepath.Join(root, "manifests", id.String(), "manifest.json"))
 	if err != nil {
 		return uuid.Nil, nil, err
 	}
-	if !bytes.Equal(installed, trusted) {
-		return uuid.Nil, nil, fmt.Errorf("untrusted %s manifest", w.role)
+	trusted, err := trustedManifest(w, installed)
+	if err != nil {
+		return uuid.Nil, nil, err
 	}
 	return id, trusted, nil
 }

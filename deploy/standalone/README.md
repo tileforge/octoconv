@@ -290,6 +290,16 @@ Original files are available to the owning client's API keys and non-viewer
 users while retained. A viewer can open results. Images and PDFs have a
 64 MiB viewing limit. The normal download link works for larger results.
 
+With the updated `cad` profile and source-built UI, select **Конвертация → GLB**
+for STEP, IGES or STL. On a retained CAD job select **Создать 3D-модель** to
+submit a separate conversion. Open the finished model with **Открыть 3D-модель**.
+A local STL can also be inspected before upload. WebGL 2 is required. GLB files
+use the existing signed result proxy. Existing PNG previews stay available.
+Fresh CAD installations use the v2 conversion manifest. Existing v1 approvals
+stay pinned to STL export, including during restarts, renewals and remote joins.
+They can display STL results directly. Enabling GLB requires the v2 manifest
+and worker. Updating the container alone keeps the existing approval.
+
 Audio and video stream over temporary links with the configured download
 lifetime. Use **Исходник** or **Результат** to switch sides and **Обновить ссылку**
 if a link expires. The browser decides which codecs it can play. Click the

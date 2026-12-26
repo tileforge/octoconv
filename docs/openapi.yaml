@@ -722,6 +722,12 @@ components:
 
             convert iges->stl: guard, mesh, judge
 
+            convert step->glb: guard, mesh, judge
+
+            convert iges->glb: guard, mesh, judge
+
+            convert stl->glb: mesh, judge
+
             render step->png: guard, mesh, render, judge
 
             render iges->png: guard, mesh, render, judge
@@ -1983,7 +1989,7 @@ paths:
                     png preview and computes its measurements. A role=measurements
                     output is optional. The cad pairs are render step->png,
                     iges->png, stl->png, dxf->png and dwg->png; and convert
-                    step->stl, iges->stl, dxf->svg, dxf->pdf, dwg->svg,
+                    step->stl, iges->stl, step->glb, iges->glb, stl->glb, dxf->svg, dxf->pdf, dwg->svg,
                     dwg->pdf and dwg->png. The options
                     are CADOpts; the options each format accepts, the size
                     ceilings and the error codes are in docs/CAD.md.

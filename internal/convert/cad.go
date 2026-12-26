@@ -94,7 +94,7 @@ func cadMaxBytes(format string) int64 {
 type CADConverter struct{}
 
 func (CADConverter) Pairs() []Pair {
-	return []Pair{{From: "step", To: "stl"}, {From: "iges", To: "stl"}}
+	return []Pair{{From: "step", To: "stl"}, {From: "iges", To: "stl"}, {From: "step", To: "glb"}, {From: "iges", To: "glb"}, {From: "stl", To: "glb"}}
 }
 
 func (CADConverter) Engine() string { return EngineCAD }

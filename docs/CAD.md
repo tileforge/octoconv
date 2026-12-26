@@ -12,7 +12,7 @@ class: what it accepts, what it returns, the limits it enforces and the codes it
 |---|---|---|
 | `step` | `stp` | `convert`, `render` |
 | `iges` | `igs` | `convert`, `render` |
-| `stl` | — | `render` |
+| `stl` | — | `convert`, `render` |
 | `dxf` | — | `convert`, `render` |
 | `dwg` | — | `convert`, `render` |
 
@@ -26,6 +26,9 @@ A DWG whose header is `AC10` plus two digits is format `dwg`. A pre-R2.5 signatu
 |---|---|---|
 | `convert` | `step` | `stl` |
 | `convert` | `iges` | `stl` |
+| `convert` | `step` | `glb` |
+| `convert` | `iges` | `glb` |
+| `convert` | `stl` | `glb` |
 | `convert` | `dxf` | `svg` |
 | `convert` | `dxf` | `pdf` |
 | `convert` | `dwg` | `svg` |
@@ -37,7 +40,13 @@ A DWG whose header is `AC10` plus two digits is format `dwg`. A pre-R2.5 signatu
 | `render` | `dxf` | `png` |
 | `render` | `dwg` | `png` |
 
-A 3D `convert` writes a binary STL in millimetres. A DXF `convert` draws the drawing to SVG or PDF. A DWG `convert` draws it to SVG, PDF or a square PNG and writes no measurements document. A `render`
+The `glb` target appears in `GET /v1/formats` when the v2 CAD conversion manifest is approved.
+It produces a self-contained glTF 2.0 binary with world-space solids, STEP face colors when
+available and a 64 MiB output limit. Coordinates are in metres with Y up. STL files form a single node, even with disconnected parts. Each coordinate
+is interpreted as one millimetre. Measurements in the viewer are approximate distances
+on the tessellated geometry. Request a PNG render for the original measurement report.
+
+The `stl` target writes a binary STL in millimetres. A DXF `convert` draws the drawing to SVG or PDF. A DWG `convert` draws it to SVG, PDF or a square PNG and writes no measurements document. A `render`
 draws a square PNG preview and computes its measurements (see Outputs). Any other pair is
 `unsupported_conversion`.
 
@@ -132,6 +141,7 @@ The annotation font is the embedded Go Regular font. DXF drawings retain their o
 |---|---|---|
 | `convert` | `step` | `quality` |
 | `convert` | `iges` | `quality` |
+| `convert` | `stl` | — |
 | `convert` | `dxf` | `layout` |
 | `convert` | `dwg` | `layout` |
 | `render` | `step` | `view`, `size`, `quality`, `background`, `assume_unit`, `dimensions`, `progressive`, `render_mode`, `material`, `color`, `finish`, `body_surfaces` |
@@ -172,7 +182,7 @@ The draft is separate from `outputs`. It expires after 60 seconds and the protoc
 
 | role | format | when |
 |---|---|---|
-| `primary` | the requested target: `stl` for a 3D `convert`, `svg` or `pdf` for a DXF `convert`, `svg`, `pdf` or `png` for a DWG `convert`, `png` for every `render` | every successful job |
+| `primary` | the requested target: `stl` or `glb` for a 3D `convert`, `svg` or `pdf` for a DXF `convert`, `svg`, `pdf` or `png` for a DWG `convert`, `png` for every `render` | every successful job |
 | `measurements` | `json`, the document of docs/MEASUREMENTS.md | optional on a successful `render` |
 
 For STEP, IGES and STL renders, the scheduler supplies a second upload link when the approved
@@ -205,6 +215,9 @@ before the event of the current state.
 |---|---|---|---|---|
 | `convert` | `step` | `stl` | `guard` → `mesh` → `judge` | `3` |
 | `convert` | `iges` | `stl` | `guard` → `mesh` → `judge` | `3` |
+| `convert` | `step` | `glb` | `guard` → `mesh` → `judge` | `3` |
+| `convert` | `iges` | `glb` | `guard` → `mesh` → `judge` | `3` |
+| `convert` | `stl` | `glb` | `mesh` → `judge` | `2` |
 | `convert` | `dxf` | `svg` | `guard` → `dxf` → `ink` | `3` |
 | `convert` | `dxf` | `pdf` | `guard` → `dxf` → `ink` → `rsvg` → `judge` | `5` |
 | `render` | `step` | `png` | `guard` → `mesh` → `render` → `judge` | `4` |
@@ -236,6 +249,7 @@ route ends there and a `done` job reads `ink` 3/3. `dwg` → `svg` also has no `
 | `step` | `render` | 66060288 | 63 | 66060288 |
 | `iges` | `convert` | 125829120 | 120 | 125829120 |
 | `iges` | `render` | 125829120 | 120 | 125829120 |
+| `stl` | `convert` | 190840832 | 182 | 190840832 |
 | `stl` | `render` | 190840832 | 182 | 190840832 |
 | `dxf` | `convert` | 123731968 | 118 | 123731968 |
 | `dxf` | `render` | 123731968 | 118 | 123731968 |
