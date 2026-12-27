@@ -310,6 +310,18 @@ Existing PDF results open immediately. PDF.js displays static pages and
 slides using the layout and fonts available to LibreOffice. The browser
 limit is 64 MiB per buffered file. Standard quotas and retention apply.
 
+Open **Библиотека** to upload files or use **Сохранить в библиотеку**
+in job details. The client shares one library, including favorites.
+Read-only sessions see folders and saved results. Downloads and jobs
+require the same authenticated API connection. The worker receives a
+new task input and never accesses the library directly.
+
+Files remain until deleted. The built-in MinIO supports the conditional
+object writes used by the library. Preserve both `library/` and
+`library-index/` in object-store backups and leave them outside job file
+expiration rules. The per-client limit is 1,000 items and 100 MiB per file.
+See the [API reference](../../docs/API.md#file-library) for storage details.
+
 Choose **Читать книгу** for a reflowable EPUB or **Открыть Markdown**
 for formatted text with an **Оригинал** view. Both open local files and
 ZIP members in the browser. Search with Ctrl/Cmd+F or use **Оглавление**

@@ -97,6 +97,52 @@ A client needs a grant for the exact published version.
    when known. Terminal jobs keep `current_step: null`. Step numbers describe
    the order of operations and do not estimate percentage complete.
 
+## File library
+
+A library belongs to the client selected by authentication. Check the
+`X-Octoconv-Library` header on `GET /v1/formats`. Client keys and writable
+sessions receive `write`. A viewer receives `read`, sees folders and saved
+results, and cannot read source copies or direct uploads. All users with
+write access share folders, stars, names and deletions. IDs in another
+client's library return the same 404 as missing items. No endpoint accepts
+a client ID or storage key.
+
+| Request | Effect |
+|---|---|
+| `GET /v1/library` | List up to 50 files, newest first, all folder names and visible totals. Combine `folder` (UUID), `favorites=true`, `q` (case-insensitive substring) and `offset`. |
+| `POST /v1/library/folders` | Create a top-level folder with `name`. Names are unique regardless of case. |
+| `POST /v1/library/upload` | Send raw bytes with Content-Length, Content-Type `application/octet-stream` and `X-Octoconv-Filename` containing a percent-encoded UTF-8 basename. Optional `folder` query parameter. |
+| `POST /v1/library/files` | Copy one existing job artifact. Send `job_id`, `side` (source or result), zero-based `ordinal` and `folder_id`. The server resolves the key for the owned job. |
+| `GET /v1/library/{file_id}/content` | Download the selected file as an opaque, uncached attachment. |
+| `PUT /v1/library/{file_id}` | Supply the current `version`, new `name`, `folder_id` and `favorite` boolean. File extensions cannot be changed. A folder has an empty parent and cannot be starred. |
+| `DELETE /v1/library/{file_id}?version=…` | Delete the selected copy or an empty folder. Does not delete job files. |
+| `POST /v1/library/{file_id}/jobs` | Start a job with the same JSON fields as an input repeat. Core stages a fresh input and applies normal admission, format, option and quota checks. |
+
+For example, submit `{"operation":"archive","target":"zip"}` to the library
+job endpoint to pack the saved file with its current name. This requires
+the archive worker. The original library file is unchanged.
+
+Use an empty string for `folder_id` outside folders. On 409 refresh the
+listing before another edit. Conflicts also include duplicate folder names,
+nonempty folders and capacity exhaustion. Do not automatically retry
+uncertain writes. Library contents do not expire with the task or its files.
+Saving a result makes it visible to the client's read-only sessions as well.
+
+Each client has room for 1,000 files and folders combined, including pending
+writes and deletions. Each nonempty file can be up to 100 MiB. Direct uploads
+also respect the server's current upload limit and intake slots. Job creation
+can reject an otherwise valid library file if the selected conversion or
+multipart request exceeds a limit. The library has no effect on the advertised
+conversion pairs.
+
+The dedicated object store must support conditional PUT with If-Match
+and If-None-Match. Core uses `library/<client>/<file>` for immutable objects
+and `library-index/<client>.json` for a bounded per-client index. Back up
+and restore both prefixes together. A failed object removal can leave
+bytes in storage after the index hides the file. Subsequent saves, uploads
+and folder creation retry removal of up to four pending objects. Abandoned
+write reservations become eligible after ten minutes.
+
 ## Retained source files
 
 When `GET /v1/formats` advertises `X-Octoconv-Source-View: v1`, use
@@ -544,7 +590,7 @@ Do not share the bucket with other applications or add independent rules.
   `applied` means the store acknowledged this configuration. It does
   not mean expiration has finished.
 - `GET /v1/system/storage/usage` lists current objects in `uploads/`,
-  `results/` and `attempts/` using ListBucket. Only aggregate counts,
+  `results/`, `library/` and `attempts/` using ListBucket. Only aggregate counts,
   decimal byte strings and the sample time are returned. Each prefix is
   limited to 10,000 objects. When `partial` is true its totals are lower
   bounds. Failed scans and overlapping scans on the same Core replica

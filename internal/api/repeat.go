@@ -36,6 +36,9 @@ type repeatSource struct {
 }
 
 func (s *Server) loadRepeatSource(w http.ResponseWriter, r *http.Request) (repeatSource, bool) {
+	if id := chi.URLParam(r, "file_id"); id != "" {
+		return s.loadLibrarySource(w, r, id)
+	}
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		writeError(w, 400, errcode.InvalidRequest, "invalid job id")
@@ -161,7 +164,13 @@ func (s *Server) handleRepeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := convert.NormalizeFormat(request.Target)
-	engine, _, ok, err := s.resolveJobPair(ctx, request.Operation, source.job.SourceFormat, target)
+	format := source.job.SourceFormat
+	// Packing accepts the virtual "files" source. Keep the member's own
+	// format and filename intact for normal multipart intake.
+	if chi.URLParam(r, "file_id") != "" && request.Operation == convert.OperationArchive {
+		format = archiveSourceFormat
+	}
+	engine, _, ok, err := s.resolveJobPair(ctx, request.Operation, format, target)
 	if err != nil {
 		writeError(w, 500, errcode.InternalError, "failed to check conversion")
 		return
