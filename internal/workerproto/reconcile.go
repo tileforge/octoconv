@@ -269,7 +269,7 @@ func releaseExpiredLeases(ctx context.Context, pool *pgxpool.Pool, jobsRepo *job
 
 func releaseOneLease(ctx context.Context, pool *pgxpool.Pool, jobsRepo *jobs.Repo, holdID, jobID uuid.UUID, observe WorkerObserver) error {
 	var engine, capability, reason string
-	err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	err := jobsRepo.WithProtocolTx(ctx, func(tx *jobs.ProtocolTx) error {
 		var status string
 		if err := tx.QueryRow(ctx, `SELECT status, engine, coalesce(capability_id, '') FROM jobs WHERE id = $1 FOR UPDATE`, jobID).Scan(&status, &engine, &capability); err != nil {
 			return fmt.Errorf("lock expired job: %w", err)
@@ -354,7 +354,7 @@ func requeueCanceledActive(ctx context.Context, pool *pgxpool.Pool, jobsRepo *jo
 }
 
 func requeueOneCanceled(ctx context.Context, pool *pgxpool.Pool, jobsRepo *jobs.Repo, jobID uuid.UUID) error {
-	return pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	return jobsRepo.WithProtocolTx(ctx, func(tx *jobs.ProtocolTx) error {
 		var status string
 		var open int
 		var canceled int
@@ -376,7 +376,7 @@ func requeueOneCanceled(ctx context.Context, pool *pgxpool.Pool, jobsRepo *jobs.
 }
 
 // queueOrExhaust reports whether the retry budget ran out.
-func queueOrExhaust(ctx context.Context, tx pgx.Tx, jobsRepo *jobs.Repo, jobID uuid.UUID) (bool, error) {
+func queueOrExhaust(ctx context.Context, tx *jobs.ProtocolTx, jobsRepo *jobs.Repo, jobID uuid.UUID) (bool, error) {
 	var failed int
 	var retry bool
 	if err := tx.QueryRow(ctx, `

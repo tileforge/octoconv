@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/tileforge/octoconv/internal/convert"
+	"github.com/tileforge/octoconv/internal/jobs"
 )
 
 // ErrCapabilityConflict is returned when another worker already owns the
@@ -40,6 +41,7 @@ var outputRoles = map[string]struct{}{
 // Repo is the Postgres catalog and session store.
 type Repo struct {
 	pool *pgxpool.Pool
+	jobs *jobs.Repo
 }
 
 // ImagePDFCapability identifies the native PNG-to-PDF worker. It has no
@@ -69,7 +71,12 @@ type CompareResult struct {
 
 // NewRepo returns a catalog repository for the given pool.
 func NewRepo(pool *pgxpool.Pool) *Repo {
-	return &Repo{pool: pool}
+	return NewRepoWithJobs(pool, jobs.NewRepo(pool))
+}
+
+// NewRepoWithJobs shares the configured job observers with revocation.
+func NewRepoWithJobs(pool *pgxpool.Pool, jobRepo *jobs.Repo) *Repo {
+	return &Repo{pool: pool, jobs: jobRepo}
 }
 
 // Approve stores the exact manifest bytes, replacing a previous approval.

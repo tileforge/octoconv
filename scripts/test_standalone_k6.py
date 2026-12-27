@@ -72,9 +72,16 @@ class K6Test(unittest.TestCase):
     def test_dashboard_filters_job_series_by_run(self):
         dashboard = bench.load.DEPLOY / "benchmark/dashboard.json"
         charts = json.loads(dashboard.read_text())["panels"]
-        self.assertEqual(len(charts), 8)
+        self.assertEqual(len(charts), 12)
+        self.assertEqual(len(set(p["id"] for p in charts)), len(charts))
+        queries = [panel["targets"][0]["expr"] for panel in charts]
+        for name in ("octoconv_job_outcomes_total", "octoconv_job_duration_seconds_bucket", "octoconv_queue_depth"):
+            self.assertTrue(any(name in expr for expr in queries), name)
         for panel in charts:
             self.assertEqual(panel["datasource"]["uid"], "octoconv")
             expr = panel["targets"][0]["expr"]
+            if "octoconv_queue_depth" in expr:
+                self.assertIn('queue!="webhook"', expr)
+                self.assertTrue(panel["title"].startswith("Conversion queues"))
             if "k6_" in expr:
                 self.assertIn("$run", expr)
