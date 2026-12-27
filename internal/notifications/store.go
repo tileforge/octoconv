@@ -13,9 +13,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/tileforge/octoconv/internal/audit"
+	"github.com/tileforge/octoconv/internal/backups"
 )
 
 type Store struct {
+	backup    func() backups.Snapshot
 	hook      *Webhook
 	offline   func(engine, capability string)
 	pool      *pgxpool.Pool

@@ -231,8 +231,11 @@ func Listen(ctx context.Context, observe func(Operation)) (*Manager, error) {
 }
 
 // Bridge is used by docker compose exec -T. Either EOF ends the CLI process.
-func Bridge(ctx context.Context) error {
-	conn, err := net.DialTimeout("unix", socket, 3*time.Second)
+func Bridge(ctx context.Context) error { return BridgeTo(ctx, socket) }
+
+// BridgeTo connects a fixed host command to its private in-container socket.
+func BridgeTo(ctx context.Context, endpoint string) error {
+	conn, err := net.DialTimeout("unix", endpoint, 3*time.Second)
 	if err != nil {
 		return err
 	}

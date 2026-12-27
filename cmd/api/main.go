@@ -27,6 +27,7 @@ import (
 	"github.com/tileforge/octoconv/internal/api"
 	"github.com/tileforge/octoconv/internal/audit"
 	"github.com/tileforge/octoconv/internal/auth"
+	"github.com/tileforge/octoconv/internal/backups"
 	"github.com/tileforge/octoconv/internal/cancel"
 	"github.com/tileforge/octoconv/internal/clients"
 	"github.com/tileforge/octoconv/internal/convert"
@@ -415,6 +416,14 @@ func main() {
 		if observeWorker != nil {
 			inbox.SetOfflineObserver(func(engine, capability string) { observeWorker(engine, capability, "offline") })
 		}
+	}
+	if os.Getenv("OCTOCONV_STANDALONE_INSTALLER") == "1" {
+		manager, err := backups.Listen(ctx)
+		if err != nil {
+			log.Fatalf("backup manager: %v", err)
+		}
+		srv.SetBackups(manager)
+		inbox.SetBackupMonitor(manager.Snapshot)
 	}
 	inbox.SetWebhook(incidentHook)
 	go runNotifications(ctx, inbox, store, len(operatorIDs) > 0 || incidentHook != nil)

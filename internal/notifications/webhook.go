@@ -91,7 +91,7 @@ func (h *Webhook) capture(ctx context.Context, tx pgx.Tx, after int64) error {
     'event', CASE WHEN closed_at IS NULL THEN 'incident.opened' ELSE 'incident.closed' END,
     'incident_id', id, 'version', version::text, 'occurred_at', coalesce(closed_at,opened_at),
     'kind', kind, 'source', source, 'threshold', threshold,
-    'engine', CASE WHEN kind='storage' THEN ''
+    'engine', CASE WHEN source='storage' THEN ''
                    WHEN capability='octoconv.convert.imagepdf' THEN 'imagepdf'
                    WHEN engine='' THEN 'custom' ELSE engine END,
     'reason',reason)))
