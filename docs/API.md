@@ -643,6 +643,32 @@ All effective changes are recorded under `category=job` in the audit log.
 Upgrade all Core replicas before using the controls. Older schedulers
 ignore both pause and priority. Resume paused work before a downgrade.
 
+## Standalone backup management
+
+`GET /v1/formats` advertises `X-Octoconv-Backups: v1` to an administrator
+of an operator client or an operator API key on Standalone. Other clients
+receive 404. See the [host setup and recovery guide](../deploy/standalone/BACKUP.md).
+
+| Request | Behavior |
+|---|---|
+| `GET /v1/system/backups` | Read the manager connection, current revision, last operation, policy and up to 100 project archives. Timestamps are UTC Unix seconds. Offline data can be stale. |
+| `POST /v1/system/backups` | Send `revision`, `confirm: true`, `action` (create or verify) and `archive`. Use an empty string to create, or the exact listed basename to verify. |
+| `PUT /v1/system/backups` | Send `revision`, `confirm: true`, `daily`, `at` (HH:MM UTC), `keep` (0 or 2–365) and `max_age_hours` (0–8760). |
+
+A 202 means the command was sent to the host. Compare the operation ID and
+phase after reconnecting. Do not replay an uncertain write. The API can be
+unreachable while services stop for a consistent backup. Neither archive
+contents nor host paths and credentials are available through these routes.
+Restore is never accepted. A stale revision or active operation returns
+409. A disconnected manager returns 503.
+
+Storage notifications include `backup_failed`, `backup_stale` and
+`backup_offline` when the owner has activated the manager. These use
+the existing incident lifecycle and delivery settings. The sample's
+`oldest` field holds the latest good archive time or last contact time
+when available. A stale threshold is in hours, the offline threshold in
+minutes.
+
 ## Storage and file expiration
 
 `GET /v1/formats` advertises `X-Octoconv-Storage: v1` to operators. All

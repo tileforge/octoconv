@@ -20,6 +20,7 @@ import (
 	"github.com/minio/minio-go/v7/pkg/credentials"
 
 	"github.com/tileforge/octoconv/internal/audit"
+	"github.com/tileforge/octoconv/internal/backups"
 	"github.com/tileforge/octoconv/internal/db"
 	"github.com/tileforge/octoconv/internal/workerinstall"
 	"github.com/tileforge/octoconv/internal/workerproto"
@@ -104,6 +105,12 @@ func main() {
 			log.Fatal(err)
 		}
 		fmt.Println("ok")
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "backup-bridge" {
+		if err := workerinstall.BridgeTo(ctx, backups.Socket); err != nil {
+			log.Fatal(err)
+		}
 		return
 	}
 	if len(os.Args) == 2 && os.Args[1] == "installer-bridge" {

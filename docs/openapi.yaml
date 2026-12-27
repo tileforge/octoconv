@@ -176,7 +176,7 @@ components:
         worker_id: {type: string, format: uuid, description: Zero UUID for storage.}
         capability: {type: string}
         engine: {type: string}
-        kind: {type: string, enum: [offline, queue, errors, cpu, certificate, storage]}
+        kind: {type: string, enum: [offline, queue, errors, cpu, certificate, storage, backup_failed, backup_stale, backup_offline]}
         source: {type: string, enum: [workers, queue, monitoring, storage]}
         threshold: {type: integer}
         started_at: {type: string, format: date-time}
@@ -272,6 +272,49 @@ components:
         uploads_days: {$ref: "#/components/schemas/StorageDays"}
         results_days: {$ref: "#/components/schemas/StorageDays"}
         applied: {type: boolean, description: The bucket accepted this lifecycle configuration.}
+    BackupPolicy:
+      type: object
+      properties:
+        daily: {type: boolean}
+        at: {type: string, description: Daily UTC time in HH:MM format}
+        keep: {type: integer, minimum: 0, maximum: 365, description: Zero disables rotation. One is invalid.}
+        max_age_hours: {type: integer, minimum: 0, maximum: 8760, description: Zero disables stale backup alerts.}
+      required: [daily, at, keep, max_age_hours]
+    BackupOperation:
+      type: object
+      required: [id, action, phase, archive, at, scheduled]
+      properties:
+        id: {type: string, format: uuid}
+        action: {type: string, enum: [create, verify, settings]}
+        phase: {type: string, enum: [queued, running, done, failed, interrupted]}
+        archive: {type: string}
+        at: {type: integer, format: int64, description: Start time in Unix seconds.}
+        scheduled: {type: boolean}
+    BackupStatus:
+      type: object
+      required: [online, revision, policy, next, latest, count, failed, can_verify, items]
+      properties:
+        online: {type: boolean}
+        revision: {type: string}
+        policy: {$ref: "#/components/schemas/BackupPolicy"}
+        next: {type: integer, format: int64, description: Next automatic start in Unix seconds or zero.}
+        latest: {type: integer, format: int64, description: Most recent known good archive in Unix seconds or zero.}
+        can_verify: {type: boolean, description: A host identity is configured for full verification.}
+        count: {type: integer, minimum: 0}
+        failed: {type: boolean}
+        operation: {$ref: "#/components/schemas/BackupOperation"}
+        items:
+          type: [array, "null"]
+          maxItems: 100
+          items:
+            type: object
+            required: [name, created, bytes, managed, check]
+            properties:
+              name: {type: string, description: Archive basename only.}
+              created: {type: integer, format: int64}
+              bytes: {type: integer, format: int64}
+              managed: {type: boolean}
+              check: {type: string, enum: [unknown, saved, unchanged, verified, failed]}
     StorageTotal:
       type: object
       required: [objects, bytes, partial]
@@ -3976,6 +4019,9 @@ paths:
             X-Octoconv-Enrollment:
               description: Available to operators with remote enrollment administration enabled.
               schema: {type: string, enum: [v1]}
+            X-Octoconv-Backups:
+              description: Standalone administrator backup controls. The host manager can be offline.
+              schema: {type: string, enum: [v1]}
             X-Octoconv-Worker-Packages:
               description: Local worker packages are available to administrators. The host manager may be offline.
               schema: {type: string, enum: [v1]}
@@ -6156,6 +6202,111 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
 
+  /v1/system/backups:
+    get:
+      tags: [System]
+      operationId: getBackupStatus
+      summary: Read the latest host backup snapshot
+      responses:
+        "200":
+          description: Current status.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BackupStatus"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      tags: [System]
+      operationId: startBackupAction
+      summary: Create an encrypted cold backup or verify an existing copy
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision, confirm, action, archive]
+              properties:
+                revision: {type: string, format: uuid}
+                confirm: {type: boolean, const: true}
+                action: {type: string, enum: [create, verify]}
+                archive: {type: string, description: Empty for creation or a name shown by the manager.}
+      responses:
+        "202":
+          description: Request sent. Check the operation ID after reconnecting. Do not automatically retry.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BackupOperation"}
+        "400":
+          description: Invalid JSON body. The JSON body has 1250 ms to arrive in full once the server starts reading it. A body still incomplete then is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+        "409":
+          description: State changed or busy.
+        "422":
+          description: Invalid options or missing confirmation.
+        "503":
+          description: Host manager offline.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    put:
+      tags: [System]
+      operationId: configureBackupSchedule
+      summary: Set daily UTC time, retention and monitoring policy
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision, confirm, daily, at, keep, max_age_hours]
+              properties:
+                revision: {type: string, format: uuid}
+                confirm: {type: boolean, const: true}
+                daily: {type: boolean}
+                at: {type: string, description: HH:MM UTC}
+                keep: {type: integer, minimum: 0, maximum: 365, description: Zero or 2 through 365.}
+                max_age_hours: {type: integer, minimum: 0, maximum: 8760}
+      responses:
+        "202":
+          description: Request sent. Check the operation ID after reconnecting. Do not automatically retry.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BackupOperation"}
+        "400":
+          description: Invalid JSON body. The JSON body has 1250 ms to arrive in full once the server starts reading it. A body still incomplete then is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+        "409":
+          description: State changed or busy.
+        "422":
+          description: Invalid options or missing confirmation.
+        "503":
+          description: Host manager offline.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /v1/system/worker-packages:
     get:
       tags: [System]

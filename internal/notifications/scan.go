@@ -213,6 +213,9 @@ func (s *Store) Scan(parent context.Context, storage Storage) error {
 		if _, err = update(ctx, tx, prev, condition{kind: "storage", source: "storage", threshold: r.Storage, delay: r.Storage, breach: failed}); err != nil {
 			return err
 		}
+		if err := s.scanBackups(ctx, tx, now, prev); err != nil {
+			return err
+		}
 		for _, p := range prev {
 			if err = closeIncident(ctx, tx, p, "inactive"); err != nil {
 				return err

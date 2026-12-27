@@ -28,6 +28,58 @@ the file against unauthorized changes. Losing all matching identities
 makes recovery impossible. The backup host only needs the public file.
 Keep the archive and private key in separate locations.
 
+## Manage from the workspace
+
+An administrator on an operator client can open **Управление → Резервные
+копии** in the updated Standalone UI. Install the matching Core and UI first.
+The host owner starts the manager from the dedicated checkout with the
+same Docker context and Compose settings as the installation.
+
+```sh
+export OCTOCONV_BACKUP_RECIPIENTS="$HOME/.config/octoconv/recipients.txt"
+export OCTOCONV_BACKUP_DIR="$HOME/.local/share/octoconv/backups"
+mise run backup:manage
+```
+
+Keep this process running for scheduled and UI requests. Ctrl+C waits for
+the current operation. The manager reconnects to Core after restarts through
+a private Unix socket using Compose exec. The web app cannot provide a path,
+private key, Docker command, destination or restore target. Run only one
+scheduler per installation. Disable the example systemd timer if switching
+to the built-in schedule.
+
+- The initial policy has no schedule or automatic deletion. Set a daily
+  time in UTC and plan for downtime. If the manager misses that minute, it
+  reports an interruption and schedules the following day. It never retries
+  a failed create automatically. Stop new work and allow running jobs to
+  finish before the maintenance window.
+- The administrator confirms manual creation or a policy change. The UI,
+  API and workers stop during the backup. Keep the page open to reconnect
+  automatically. If the backend is unreachable, inspect the host and
+  `docker compose ps` before submitting any further actions.
+- The panel lists up to 100 recent encrypted archives of this Compose
+  project. The host records file size, modification time and SHA-256 of the
+  encrypted archive. A checksum match only detects changes since recording.
+  It cannot establish the trustworthiness of an archive or prove recovery.
+- Prefer full verification on a separate recovery machine using
+  `mise run backup:verify`. An owner who explicitly supplies
+  `OCTOCONV_BACKUP_IDENTITY` to the manager also enables full decryption
+  and structure checks on that host. Keep recovery identities protected and
+  outside the backup directory. No identity is transferred to the browser.
+- Keep 0 to retain every archive, or choose 2–365 managed copies. Rotation
+  runs only after a new successful backup, within the current Compose
+  project and recipients file fingerprint. Manual archives, different
+  recipients, links and changed files are excluded. This can leave more
+  archives than the configured number. Protect the private host status
+  file alongside the archives. Losing it disables automatic removal of
+  those older archives until they can be reviewed manually.
+- The operator notification center reports failures, no fresh managed or
+  verified archive within the selected hours (default 36, 0 disables that
+  check), and two minutes of lost contact with a previously connected
+  manager when scheduling or freshness monitoring is enabled. A running
+  Core is required for the in-app alerts. For a full host outage use
+  independent monitoring. Restoring a snapshot does not start a scheduler.
+
 ## Create and list
 
 Run from the dedicated checkout. Use the same Compose configuration as
@@ -145,6 +197,26 @@ Confirm worker identities and run a test conversion before reopening traffic.
 Without mise, use `python3 -I scripts/standalone_backup.py` with `create`,
 `list`, `verify FILE` or `restore FILE`. The installer remains independent
 of the backup dependencies.
+
+## Recovery drill
+
+Use a disposable installation and a fresh recovery project with separate
+volumes and ports. Record the original state before taking the snapshot.
+
+1. Create an administrator and a read-only user. Change the upload limit,
+   signed link lifetime and history page size from the defaults.
+2. Upload a known file to a folder, mark it as a favorite and create a
+   disabled rule pointing to that folder. Record the file bytes and the
+   automation journal. Avoid pending jobs and outstanding rule submissions.
+3. Create and verify a backup, then follow the clean-host procedure. Keep
+   the original stopped while the restored stack is reachable.
+4. Use an operator key on the recovery installation. Check the effective
+   settings and folder membership, download the saved file and compare its
+   bytes. Verify the same rule, disabled state and journal. Check that
+   both users and roles remain, passwords are cleared, no users are enabled
+   and old sessions are invalid.
+5. Confirm that no host schedule was enabled by the restore. Review alerts,
+   remote workers, credentials and expiration before enabling any access.
 
 ## Optional Linux schedule
 
