@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Bounded end-to-end conversion measurements for a disposable local Standalone project."""
 import argparse
-from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from collections import Counter, deque
+from concurrent.futures import ThreadPoolExecutor, wait
 import contextlib
 import datetime as dt
 from http.client import HTTPConnection, HTTPException
@@ -16,6 +16,7 @@ import secrets
 import struct
 import subprocess
 import sys
+from threading import Event
 import time
 from urllib.parse import parse_qs, urlsplit
 import uuid
@@ -50,18 +51,51 @@ def check_project(expected):
     return int(binding.split(":")[1]), endpoint
 
 
+def containers():
+    ids = sorted(compose("ps", "-q", "core", "ui").splitlines())
+    if len(ids) != 2:
+        raise ValueError("Expected one running Core and UI.")
+    return ids
+
+
 @contextlib.contextmanager
-def client():
+def connections(port, expected, count):
+    # Bind each slot to a live connection. A replacement on the same port
+    # must never receive a key through an implicit HTTP reconnect.
+    with contextlib.ExitStack() as stack:
+        slots = []
+        for _ in range(count):
+            conn = stack.enter_context(contextlib.closing(HTTPConnection("127.0.0.1", port, timeout=25)))
+            conn.connect()
+            conn.auto_open = False
+            slots.append(conn)
+        if containers() != expected:
+            raise ValueError("The benchmark deployment changed.")
+        yield slots
+
+
+@contextlib.contextmanager
+def client(project):
     def manage(*args):
         return compose("exec", "-T", "core", "/bin/sh", "/launcher", "clients", *args)
 
     label = "bench-" + secrets.token_hex(6)
-    output = manage("create", label).splitlines()
-    client_id = str(uuid.UUID(next(v for v in output if v.startswith("client id:")).split()[-1]))
+    client_id = None
+    revoked = False
+    print(f"Temporary client {label} in {project}", file=sys.stderr, flush=True)
     try:
+        output = manage("create", label).splitlines()
+        client_id = str(uuid.UUID(next(v for v in output if v.startswith("client id:")).split()[-1]))
         yield next(v for v in output if v.startswith("api key ")).split()[-1]
     finally:
-        manage("revoke", client_id, "primary")
+        try:
+            if client_id:
+                manage("revoke", client_id, "primary")
+                revoked = True
+        finally:
+            if not revoked:
+                print(f"Key cleanup unconfirmed for {client_id or label}. Discard the disposable project {project}.",
+                      file=sys.stderr, flush=True)
 
 
 def png(number):
@@ -121,23 +155,20 @@ def verify(case, files, data):
             and data.endswith(b"IEND\xaeB`\x82") and min(struct.unpack(">II", data[16:24])) > 0)
 
 
-def fetch(port, path, key=None, body=None, mime=None):
+def fetch(conn, path, key=None, body=None, mime=None):
     # No redirects. Credentials only go to Core routes on the local UI proxy.
     if not (path.startswith("/v1/") if key else path.startswith("/octoconv/results/")):
         raise ValueError("unexpected endpoint")
     headers = {"Authorization": "ApiKey " + key} if key else {}
     if mime:
         headers["Content-Type"] = mime
-    conn = HTTPConnection("127.0.0.1", port, timeout=25)
-    try:
-        conn.request("POST" if body else "GET", path, body=body, headers=headers)
-        response = conn.getresponse()
-        raw = response.read(LIMIT + 1)
-        if len(raw) > LIMIT:
-            raise ValueError("large response")
-        return response.status, raw
-    finally:
+    conn.request("POST" if body else "GET", path, body=body, headers=headers)
+    response = conn.getresponse()
+    raw = response.read(LIMIT + 1)
+    if len(raw) > LIMIT:
         conn.close()
+        raise ValueError("large response")
+    return response.status, raw
 
 
 def download_path(url, endpoint, job):
@@ -149,13 +180,13 @@ def download_path(url, endpoint, job):
     return link.path + "?" + link.query
 
 
-def execute(port, endpoint, key, case, prepared):
+def execute(conn, endpoint, key, case, prepared):
     files, body, mime = prepared
     start = time.monotonic()
     result = {"case": case, "bytes_in": sum(len(b) for _, b in files)}
     phase = "create"
     try:
-        status, raw = fetch(port, "/v1/jobs", key, body, mime)
+        status, raw = fetch(conn, "/v1/jobs", key, body, mime)
         result["admit_ms"] = round((time.monotonic() - start) * 1000, 2)
         if status != 202:
             return dict(result, outcome=f"create_{status}")
@@ -165,7 +196,7 @@ def execute(port, endpoint, key, case, prepared):
         delay = 0.10
         while time.monotonic() - start < 120:
             time.sleep(delay)
-            status, raw = fetch(port, "/v1/jobs/" + job, key)
+            status, raw = fetch(conn, "/v1/jobs/" + job, key)
             if status != 200:
                 return dict(result, outcome=f"poll_{status}")
             detail = json.loads(raw)
@@ -180,11 +211,15 @@ def execute(port, endpoint, key, case, prepared):
             return dict(result, outcome="timeout")
         phase = "download"
         path = download_path(detail["download_url"], endpoint, job)
-        status, data = fetch(port, path)
+        status, data = fetch(conn, path)
         if status != 200:
             return dict(result, outcome=f"download_{status}")
         phase = "verify"
-        valid = verify(case, files, data)
+        try:
+            valid = verify(case, files, data)
+        except (RuntimeError, EOFError) as exc:
+            # Encrypted or unsupported ZIP members can fail during testzip().
+            return dict(result, outcome="verify_" + type(exc).__name__)
         return dict(result, outcome="ok" if valid else "invalid_artifact", bytes_out=len(data),
                     elapsed_ms=round((time.monotonic() - start) * 1000, 2))
     except (HTTPException, OSError, ValueError, KeyError, TypeError, AttributeError, zipfile.BadZipFile, zlib.error) as exc:
@@ -195,21 +230,45 @@ def percentile(values, p):
     return sorted(values)[math.ceil(len(values) * p / 100) - 1] if values else None
 
 
-def measure(port, endpoint, key, cases, count, workers):
+def measure(port, endpoint, expected, key, cases, count, workers):
     token = secrets.token_hex(4)
-    samples = []
+    samples = deque()
     for index in range(count):
         case = cases[index % len(cases)]
         operation, target, files = fixture(case, index // len(cases), token + str(index))
         body, mime = encode(operation, target, files)
-        samples.append((case, (files, body, mime)))
-    start = time.monotonic()
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        rows = list(pool.map(lambda args: execute(port, endpoint, key, *args), samples))
+        samples.append((index, case, (files, body, mime)))
+
+    interrupted = Event()
+    rows = [None] * count
+
+    def run_slot(conn):
+        while not interrupted.is_set():
+            try:
+                index, case, prepared = samples.popleft()
+            except IndexError:
+                return
+            rows[index] = execute(conn, endpoint, key, case, prepared)
+
+    with connections(port, expected, min(count, workers)) as slots:
+        start = time.monotonic()
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            try:
+                futures = [pool.submit(run_slot, conn) for conn in slots]
+                wait(futures)
+            except KeyboardInterrupt:
+                # Let active requests finish before revocation. No further
+                # queued samples should be admitted after an interrupt.
+                interrupted.set()
+                pool.shutdown(cancel_futures=True)
+            else:
+                for future in futures:
+                    future.result()
     seconds = time.monotonic() - start
+    rows = [row for row in rows if row is not None]
     ok = [r for r in rows if r["outcome"] == "ok"]
     elapsed = [r["elapsed_ms"] for r in ok]
-    return dict(concurrency=workers, seconds=round(seconds, 3), jobs=len(rows),
+    return dict(concurrency=workers, seconds=round(seconds, 3), jobs=len(rows), interrupted=interrupted.is_set(),
                 outcomes=dict(Counter(r["outcome"] for r in rows)), goodput=round(len(ok) / seconds, 3),
                 p50_ms=percentile(elapsed, 50), p95_ms=percentile(elapsed, 95),
                 p99_ms=percentile(elapsed, 99), rows=rows)
@@ -226,13 +285,16 @@ def main():
     if (len(set(args.levels)) != len(args.levels) or len(args.cases) != len(set(args.cases))
             or args.count < len(args.cases)):
         parser.error("choose distinct levels and cases and include at least one job per case")
+    expected = containers()
     port, endpoint = check_project(args.project)
-    with args.output.open("x") as output, client() as key:
+    with args.output.open("x") as output, client(args.project) as key:
         for level in args.levels:
-            record = measure(port, endpoint, key, args.cases, args.count, level)
+            record = measure(port, endpoint, expected, key, args.cases, args.count, level)
             record["finished_utc"] = dt.datetime.now(dt.timezone.utc).isoformat()
             print(json.dumps({k: v for k, v in record.items() if k != "rows"}), flush=True)
             print(json.dumps(record), file=output, flush=True)
+            if record["interrupted"]:
+                sys.exit(130)
             if record["outcomes"] != {"ok": args.count}:
                 sys.exit("scenario failed, inspect the report before another stage")
 

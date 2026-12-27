@@ -37,7 +37,10 @@ mise run test:load -- --project "$COMPOSE_PROJECT_NAME" \
 The CLI checks the project name, the source UI's loopback binding and
 local storage. It creates one client per invocation and revokes its primary
 key on exit. It leaves jobs, clients and files in the disposable project.
-If the process is killed, discard that installation. Each run needs a new
+Ctrl-C stops new submissions, waits for active jobs and writes the partial
+level with `interrupted: true`. If the process is killed or key cleanup
+is unconfirmed, discard that installation. The CLI prints the project and
+temporary client label to stderr before requesting a key. Each run needs a new
 output path. Do not commit raw reports containing job IDs.
 
 | Case | Input and conversion | Verification |
@@ -95,7 +98,8 @@ the capacity test.
 Each JSON line covers one level with 1–200 jobs total. Cases rotate in the
 specified order. A free slot starts the next job immediately. Concurrency
 is capped at eight in-flight jobs. Fixture preparation is outside the timed
-region. Each job uses a POST, polling at 100–500 ms intervals, then a
+region. Each slot keeps one HTTP connection per level. A closed connection
+does not reconnect automatically. Each job uses a POST, polling at 100–500 ms intervals, then a
 same-origin download through the UI proxy. The runner never forwards an API
 key on the download. A 120-second polling budget and a 25-second socket
 timeout bound slow requests.

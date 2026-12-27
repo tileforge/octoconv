@@ -12,6 +12,8 @@ on:
       - scripts/test_standalone*.py
       - scripts/mise-test.sh
       - scripts/standalone_load.py
+      - internal/e2e/testdata/sample.docx
+      - internal/convert/testdata/cad/**/*.step
       - internal/backups/**
       - internal/api/backups*.go
       - scripts/standalone_workers.py

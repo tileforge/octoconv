@@ -1,9 +1,10 @@
 """Exercise the release load runner without Docker or a live API."""
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from io import BytesIO, StringIO
 import json
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 import uuid
@@ -90,15 +91,77 @@ class LoadTest(unittest.TestCase):
         self.assertNotIn("private", json.dumps(result))
         self.assertNotIn("Signature", json.dumps(result))
 
+    @patch.object(load.time, "sleep")
+    @patch.object(load, "fetch")
+    @patch.object(load, "verify")
+    def test_unreadable_zip_members(self, verify, fetch, sleep):
+        for problem in (RuntimeError, NotImplementedError, EOFError):
+            verify.side_effect = problem("unreadable")
+            fetch.side_effect = [(202, json.dumps({"job_id": JOB})),
+                                 (200, json.dumps({"job_id": JOB, "status": "done", "download_url": LINK})),
+                                 (200, b"archive")]
+            row = load.execute(None, ENDPOINT, "key", "archive", ([], b"body", "mime"))
+            self.assertEqual(row["outcome"], "verify_" + problem.__name__)
+
+    @patch.object(load, "containers", return_value=["core", "ui"])
+    @patch.object(load, "HTTPConnection")
+    def test_no_reconnect_or_replacement(self, http, containers):
+        with load.connections(8080, ["core", "ui"], 1) as slots:
+            self.assertFalse(slots[0].auto_open)
+            slots[0].connect.assert_called_once()
+        slots[0].close.assert_called_once()
+        with self.assertRaises(ValueError), load.connections(8080, ["core", "other"], 1):
+            self.fail("deployment changed before credentials could be sent")
+
+    @patch.object(load, "compose")
+    def test_failed_cleanup_hands_off_disposal(self, compose):
+        for replies, expected in (([TimeoutError()], "bench-"),
+                                  ([f"client id: {JOB}\napi key (once): private", TimeoutError()], JOB)):
+            compose.side_effect = replies
+            error = StringIO()
+            with redirect_stderr(error), self.assertRaises(TimeoutError), load.client(PROJECT):
+                pass
+            self.assertIn("Discard the disposable project " + PROJECT, error.getvalue())
+            self.assertIn(expected, error.getvalue())
+            self.assertNotIn("private", error.getvalue())
+
+    @patch.object(load, "connections", return_value=nullcontext([None]))
+    @patch.object(load, "wait")
+    @patch.object(load, "execute")
+    def test_interrupt_does_not_drain_the_queue(self, execute, wait, connections):
+        started = threading.Event()
+        stopped = threading.Event()
+
+        def run(*args):
+            started.set()
+            self.assertTrue(stopped.wait(3))
+            return {"outcome": "ok", "elapsed_ms": 1}
+
+        def interrupt(_):
+            self.assertTrue(started.wait(3))
+            raise KeyboardInterrupt
+
+        wait.side_effect = interrupt
+        execute.side_effect = run
+        # Signal completion only once the main thread has stopped admission.
+        with patch.object(load, "Event", return_value=stopped):
+            result = load.measure(8080, ENDPOINT, [], "private", ["archive"], 10, 1)
+        execute.assert_called_once()
+        self.assertTrue(result["interrupted"])
+        self.assertEqual(result["jobs"], 1)
+        self.assertEqual(result["outcomes"], {"ok": 1})
+
+    @patch.object(load, "containers", return_value=["core", "ui"])
+    @patch.object(load, "connections", return_value=nullcontext([None]))
     @patch.object(load, "check_project", return_value=(8080, ENDPOINT))
     @patch.object(load, "compose")
     @patch.object(load, "fetch", return_value=(429, b""))
-    def test_rejection_stops_next_stage_and_revokes_key(self, fetch, compose, check):
+    def test_rejection_stops_next_stage_and_revokes_key(self, fetch, compose, check, connections, containers):
         compose.side_effect = [f"client id: {JOB}\napi key (once): private", ""]
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / "measurements.jsonl"
             args = ["load", "--project", PROJECT, "--output", str(path), "--levels", "1", "4", "--count", "1"]
-            with patch("sys.argv", args), redirect_stdout(StringIO()), self.assertRaises(SystemExit):
+            with patch("sys.argv", args), redirect_stdout(StringIO()), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
                 load.main()
             result = json.loads(path.read_text())
             self.assertEqual(result["outcomes"], {"create_429": 1})
