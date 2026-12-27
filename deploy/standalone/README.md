@@ -300,6 +300,12 @@ stay pinned to STL export, including during restarts, renewals and remote joins.
 They can display STL results directly. Enabling GLB requires the v2 manifest
 and worker. Updating the container alone keeps the existing approval.
 
+Choose **Открыть таблицу** to inspect CSV or XLSX. The viewer reads the
+selected sheet, including saved formula results, with a 16 MiB file limit.
+Use **Исходник** to switch back to an accessible XLSX input from a PDF
+result. Queue and ZIP viewing work locally, including for CSV files with
+no conversion pair. The viewer never recalculates formulas or executes macros.
+
 Choose **Открыть ZIP** on a local upload or saved ZIP result to browse
 folders, search by path or text, preview a supported member and download
 individual files. In job history, **Посмотреть ZIP** prepares an archive

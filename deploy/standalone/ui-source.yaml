@@ -2,7 +2,7 @@
 # from tileforge/octoconv-ui before Compose starts any services.
 services:
   ui:
-    image: localhost/octoconv-ui:git-e258f387e0f38bcb8814ccdcccfa02880f504c00
+    image: localhost/octoconv-ui:git-b7ec4840eb03aa39a5336f1585db2d9fd41f3ad8
     pull_policy: never
     labels:
       io.octoconv.ui-source: "true"

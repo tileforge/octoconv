@@ -20,6 +20,9 @@ import (
 
 const maxViewSourceBytes = 64 << 20
 const maxTextSourceBytes = 4 << 20
+const maxSheetSourceBytes = 16 << 20
+
+func sheetSource(format string) bool { return format == "xlsx" || format == "csv" }
 
 func textSource(format string) bool {
 	switch format {
@@ -77,6 +80,7 @@ func (s *Server) viewInput(w http.ResponseWriter, r *http.Request, media bool) (
 		return jobs.Input{}, false
 	}
 	isText := textSource(job.SourceFormat)
+	isSheet := sheetSource(job.SourceFormat)
 	switch job.SourceFormat {
 	case "jpg", "jpeg", "png", "webp", "gif", "bmp", "avif", "pdf":
 		if media {
@@ -89,7 +93,7 @@ func (s *Server) viewInput(w http.ResponseWriter, r *http.Request, media bool) (
 			return jobs.Input{}, false
 		}
 	default:
-		if !isText || media {
+		if (!isText && !isSheet) || media {
 			sourceMissing(w)
 			return jobs.Input{}, false
 		}
@@ -104,7 +108,7 @@ func (s *Server) viewInput(w http.ResponseWriter, r *http.Request, media bool) (
 		return jobs.Input{}, false
 	}
 	in := inputs[0]
-	if in.SizeBytes <= 0 || ((media || isText) && (in.Format != job.SourceFormat || in.Filename == "" ||
+	if in.SizeBytes <= 0 || ((media || isText || isSheet) && (in.Format != job.SourceFormat || in.Filename == "" ||
 		in.ObjectKey != storage.InputKey(id, 0, in.Filename))) {
 		sourceMissing(w)
 		return jobs.Input{}, false
@@ -154,6 +158,10 @@ func (s *Server) handleViewSource(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	in, ok := s.viewInput(w, r.WithContext(ctx), false)
 	if !ok {
+		return
+	}
+	if sheetSource(in.Format) && in.SizeBytes > maxSheetSourceBytes {
+		writeError(w, 413, errcode.PayloadTooLarge, "spreadsheet source exceeds 16 MiB")
 		return
 	}
 	if textSource(in.Format) && in.SizeBytes > maxTextSourceBytes {
