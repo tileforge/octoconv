@@ -14,7 +14,16 @@ import (
 )
 
 func TestSheetSource(t *testing.T) {
-	for _, format := range []string{"csv", "xlsx"} {
+	testStoredDocuments(t, "X-Octoconv-Sheet-Source", maxSheetSourceBytes, "csv", "xlsx")
+}
+
+func TestEPUBSource(t *testing.T) {
+	testStoredDocuments(t, "X-Octoconv-EPUB-Source", maxViewSourceBytes, "epub")
+}
+
+func testStoredDocuments(t *testing.T, header string, limit int64, formats ...string) {
+	t.Helper()
+	for _, format := range formats {
 		t.Run(format, func(t *testing.T) {
 			id := uuid.New()
 			data := []byte("id,name\n1,Деталь")
@@ -41,13 +50,12 @@ func TestSheetSource(t *testing.T) {
 				}
 				return rec
 			}
-			const header = "X-Octoconv-Sheet-Source"
 			capabilities := get("/v1/formats", false, 200).Header()
 			if capabilities.Get("X-Octoconv-Media-Source") != "v1" {
 				t.Fatal("test requires a media-capable store")
 			}
 			if capabilities.Get(header) != "v1" || get("/v1/formats", true, 200).Header().Get(header) != "" {
-				t.Fatal("unexpected sheet capability")
+				t.Fatalf("unexpected source capability for %s", format)
 			}
 			prefix := "/v1/jobs/" + id.String()
 			path := prefix + "/source"
@@ -56,8 +64,11 @@ func TestSheetSource(t *testing.T) {
 			job.ClientID = uuid.New()
 			get(path, false, 404)
 			job.ClientID = resolver.client.ID
-			repo.inputs[0].SizeBytes = maxSheetSourceBytes + 1
+			repo.inputs[0].SizeBytes = limit + 1
 			get(path, false, 413)
+			repo.inputs[0] = in
+			repo.inputs[0].Ordinal = 1
+			get(path, false, 404)
 			repo.inputs[0] = in
 			repo.inputs[0].Format = "xlsm"
 			get(path, false, 404)

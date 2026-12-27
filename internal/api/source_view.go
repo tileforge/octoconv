@@ -80,7 +80,7 @@ func (s *Server) viewInput(w http.ResponseWriter, r *http.Request, media bool) (
 		return jobs.Input{}, false
 	}
 	isText := textSource(job.SourceFormat)
-	isSheet := sheetSource(job.SourceFormat)
+	isDocument := sheetSource(job.SourceFormat) || job.SourceFormat == "epub"
 	switch job.SourceFormat {
 	case "jpg", "jpeg", "png", "webp", "gif", "bmp", "avif", "pdf":
 		if media {
@@ -93,7 +93,7 @@ func (s *Server) viewInput(w http.ResponseWriter, r *http.Request, media bool) (
 			return jobs.Input{}, false
 		}
 	default:
-		if (!isText && !isSheet) || media {
+		if (!isText && !isDocument) || media {
 			sourceMissing(w)
 			return jobs.Input{}, false
 		}
@@ -108,7 +108,7 @@ func (s *Server) viewInput(w http.ResponseWriter, r *http.Request, media bool) (
 		return jobs.Input{}, false
 	}
 	in := inputs[0]
-	if in.SizeBytes <= 0 || ((media || isText || isSheet) && (in.Format != job.SourceFormat || in.Filename == "" ||
+	if in.SizeBytes <= 0 || ((media || isText || isDocument) && (in.Format != job.SourceFormat || in.Filename == "" ||
 		in.ObjectKey != storage.InputKey(id, 0, in.Filename))) {
 		sourceMissing(w)
 		return jobs.Input{}, false

@@ -110,7 +110,10 @@ The response is an untrusted, uncached binary attachment. JPEG, PNG,
 WebP, BMP, GIF, AVIF and PDF inputs up to 64 MiB are eligible.
 When `X-Octoconv-Text-Source: v1` is also present, the same endpoint can
 return retained TXT, JSON, SRT, VTT, Markdown, reStructuredText, Org and LaTeX
-inputs up to 4 MiB. Treat their contents as plain text.
+inputs up to 4 MiB. Treat Markdown and other text as untrusted data.
+With `X-Octoconv-EPUB-Source: v1`, the same route also accepts retained
+EPUB inputs up to 64 MiB. Core returns the original bytes. It never
+expands an EPUB or requests its linked resources.
 
 The `X-Octoconv-Sheet-Source: v1` header permits the same request for
 retained XLSX or CSV inputs up to 16 MiB. Only the original primary input

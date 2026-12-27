@@ -310,6 +310,14 @@ Existing PDF results open immediately. PDF.js displays static pages and
 slides using the layout and fonts available to LibreOffice. The browser
 limit is 64 MiB per buffered file. Standard quotas and retention apply.
 
+Choose **Читать книгу** for a reflowable EPUB or **Открыть Markdown**
+for formatted text with an **Оригинал** view. Both open local files and
+ZIP members in the browser. Search with Ctrl/Cmd+F or use **Оглавление**
+to navigate chapters. A retained primary EPUB can be opened by its owner
+when Core advertises `X-Octoconv-EPUB-Source: v1`. The EPUB limit is
+64 MiB. Markdown uses the existing 4 MiB text limit. The reader does not
+load external images, fonts or scripts.
+
 Choose **Открыть таблицу** to inspect CSV or XLSX. The viewer reads the
 selected sheet, including saved formula results, with a 16 MiB file limit.
 Use **Исходник** to switch back to an accessible XLSX input from a PDF
