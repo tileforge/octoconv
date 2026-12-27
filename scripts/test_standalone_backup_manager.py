@@ -102,3 +102,37 @@ class ManagementTest(unittest.TestCase):
             rotate.assert_not_called()
         self.assertTrue(self.reopen().snapshot()["failed"])
         self.assertIsNone(m.accept(op, 2))
+
+    def test_manual_verification_failure_and_interruption_recover_separately(self):
+        m = self.manager
+        file = self.record(1, "")
+        m.identity = self.dir / "recovery.key"
+        op = m.accept(self.command("verify", archive=file.name), 1)
+        with patch.object(app.backup, "decrypt", side_effect=app.tarfile.ReadError("empty file")):
+            m.perform(op)
+        self.assertTrue(m.snapshot()["failed"])
+        self.assertEqual(m.archives()[0]["check"], "failed")
+        with patch.object(app.backup, "decrypt", return_value=({"project": "site"}, 3, 12)):
+            m.perform(m.accept(self.command("verify", archive=file.name), 2))
+        self.assertFalse(m.snapshot()["failed"])
+        m.accept(self.command("verify", archive=file.name), 3)
+        self.manager = m = self.reopen()
+        self.assertTrue(m.snapshot()["failed"])
+        m.perform(m.accept(self.command("verify", archive=file.name), 4))
+        self.assertFalse(m.snapshot()["failed"])
+        with patch.object(m, "create", side_effect=app.Error("failed create")):
+            m.perform(m.accept(self.command("create"), 5))
+        m.perform(m.accept(self.command("verify", archive=file.name), 6))
+        self.assertTrue(m.snapshot()["failed"], "checking an older file must not hide a failed backup")
+
+    def test_disk_failure_never_publishes_acceptance(self):
+        m = self.manager
+        for action in ("settings", "create"):
+            req = self.command(action, policy=dict(app.DEFAULT, keep=7)) if action == "settings" else self.command(action)
+            before = json.dumps(m.state, sort_keys=True)
+            with patch.object(app, "save", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    m.accept(req, 42)
+            self.assertFalse(m.busy)
+            self.assertEqual(before, json.dumps(m.state, sort_keys=True))
+        self.assertEqual(m.accept(req, 43)["phase"], "running")

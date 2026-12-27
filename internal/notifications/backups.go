@@ -10,10 +10,10 @@ import (
 )
 
 type monitorState struct {
-	seen          time.Time
-	latest        *time.Time
-	hours         int
-	daily, failed bool
+	seen                   time.Time
+	latest                 *time.Time
+	hours                  int
+	daily, failed, offline bool
 }
 
 // SetBackupMonitor must run before the notification scanner starts.
@@ -24,7 +24,9 @@ func backupConditions(now time.Time, m monitorState) []condition {
 	return []condition{
 		{kind: "backup_failed", source: "storage", threshold: 1, breach: m.failed},
 		{kind: "backup_stale", source: "storage", threshold: m.hours, breach: late, sample: Sample{Oldest: m.latest}},
-		{kind: "backup_offline", source: "storage", threshold: 2, breach: (m.daily || m.hours > 0) && now.Sub(m.seen) >= 2*time.Minute, sample: Sample{Oldest: &m.seen}},
+		// A planned snapshot can stop Core for several minutes. Start the
+		// grace period when Core actually observes a disconnected manager.
+		{kind: "backup_offline", source: "storage", threshold: 2, delay: 2, breach: (m.daily || m.hours > 0) && m.offline, sample: Sample{Oldest: &m.seen}},
 	}
 }
 
@@ -49,6 +51,7 @@ func (s *Store) scanBackups(ctx context.Context, tx pgx.Tx, now time.Time, prev 
 			return err
 		}
 	} else {
+		m.offline = true
 		err := tx.QueryRow(ctx, `SELECT seen_at,latest_at,max_age_hours,daily,failed FROM standalone_backup_monitor WHERE singleton`).
 			Scan(&m.seen, &m.latest, &m.hours, &m.daily, &m.failed)
 		if errors.Is(err, pgx.ErrNoRows) {

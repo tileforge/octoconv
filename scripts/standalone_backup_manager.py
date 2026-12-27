@@ -15,6 +15,8 @@ import signal
 import stat
 import subprocess
 import sys
+import tarfile
+import zlib
 import tempfile
 import threading
 import time
@@ -90,12 +92,21 @@ class Manager:
         op = self.state.get("operation")
         if op and op["phase"] == "running":
             op["phase"] = "interrupted"
-            self.state["last_failure"] = True
+            self.failed_operation(op)
             self.commit()
 
-    def commit(self):
-        self.state["revision"] = str(uuid.uuid4())
-        save(self.path, self.state)
+    def failed_operation(self, op):
+        if op["action"] == "verify":
+            # A later successful check replaces this record. Preserve any
+            # trusted digest and never mask a separate creation failure.
+            self.state["records"].setdefault(op["archive"], {})["check"] = "failed"
+        else:
+            self.state["last_failure"] = True
+
+    def commit(self, proposed=None):
+        updated = dict(self.state if proposed is None else proposed, revision=str(uuid.uuid4()))
+        save(self.path, updated)
+        self.state = updated
 
     def archives(self):
         rows = []
@@ -112,7 +123,7 @@ class Manager:
                 continue
             rec = self.state["records"].get(file.name, {})
             check = rec.get("check", "unknown")
-            if rec and (info.st_size != rec["bytes"] or info.st_mtime_ns != rec["mtime"]):
+            if rec.get("digest") and (info.st_size != rec["bytes"] or info.st_mtime_ns != rec["mtime"]):
                 check = "failed"
             rows.append({"name": file.name, "created": int(created.timestamp()), "bytes": info.st_size,
                          "managed": bool(rec.get("owner")), "check": check})
@@ -140,7 +151,7 @@ class Manager:
             if not stat.S_ISREG(before.st_mode) or before.st_size == 0:
                 raise Error("Expected a non-empty regular archive.")
             digest = fingerprint(file)
-            if record and digest != record.get("digest"):
+            if record.get("digest") and digest != record["digest"]:
                 raise Error("Archive checksum mismatch.")
             level = "saved" if created else "unchanged"
             if not created and self.identity:
@@ -148,7 +159,7 @@ class Manager:
                 if meta["project"] != self.project:
                     raise Error("Archive belongs to another project.")
                 level = "verified"
-            elif not created and not record:
+            elif not created and not record.get("digest"):
                 raise Error("No trusted checksum. Verify with a recovery identity.")
             after = path.lstat()
             if not os.path.samestat(before, after) or before.st_mtime_ns != after.st_mtime_ns:
@@ -205,19 +216,15 @@ class Manager:
                 with self.lock:
                     self.state["records"][name] = result
             success = True
-        except (OSError, ValueError, Error, subprocess.SubprocessError) as exc:
+        except (OSError, ValueError, Error, EOFError, tarfile.TarError, zlib.error, subprocess.SubprocessError) as exc:
             print("Backup operation failed:", type(exc).__name__, file=sys.stderr, flush=True)
         finally:
             with self.lock:
                 self.state["operation"] = dict(op, phase="done" if success else "failed")
-                if op["action"] == "create":
-                    self.state["last_failure"] = not success
-                elif not success:
-                    rec = self.state["records"].get(op["archive"])
-                    if rec:
-                        rec["check"] = "failed"
-                    else:
-                        self.state["last_failure"] = True
+                if not success:
+                    self.failed_operation(op)
+                elif op["action"] == "create":
+                    self.state["last_failure"] = False
                 self.busy = False
                 self.commit()
 
@@ -227,40 +234,43 @@ class Manager:
                 return None
             if not scheduled and request.get("revision") != self.state["revision"]:
                 return None
+            # Publish neither the new revision nor the busy flag until
+            # the operation and schedule are durably recorded.
+            proposed = self.state.copy()
             action = request.get("action")
             name = request.get("archive", "")
             if action == "settings":
                 settings = request.get("policy")
                 if not policy(settings):
                     return None
-                self.state["policy"] = settings
-                self.state["next"] = next_due(now, settings["at"]) if settings["daily"] else 0
+                proposed["policy"] = settings
+                proposed["next"] = next_due(now, settings["at"]) if settings["daily"] else 0
             elif action == "verify":
                 if not isinstance(name, str) or not any(row["name"] == name for row in self.archives()[:100]):
                     return None
-                if not self.identity and not self.state["records"].get(name):
+                if not self.identity and not proposed["records"].get(name, {}).get("digest"):
                     return None
             elif action != "create" or name:
                 return None
             if scheduled:
-                if not self.state["policy"]["daily"] or not 0 < self.state["next"] <= now:
+                if not proposed["policy"]["daily"] or not 0 < proposed["next"] <= now:
                     return None
-                missed = now - self.state["next"] >= 60
-                self.state["next"] = next_due(now, self.state["policy"]["at"])
+                missed = now - proposed["next"] >= 60
+                proposed["next"] = next_due(now, proposed["policy"]["at"])
                 if missed:
                     # Never interrupt work outside the chosen UTC minute.
-                    self.state["last_failure"] = True
-                    self.state["operation"] = {"id": str(uuid.uuid4()), "action": "create",
+                    proposed["last_failure"] = True
+                    proposed["operation"] = {"id": str(uuid.uuid4()), "action": "create",
                                                "phase": "interrupted", "archive": "", "at": int(now),
                                                "scheduled": True}
-                    self.commit()
+                    self.commit(proposed)
                     return None
             op = {"id": str(uuid.uuid4()) if scheduled else str(uuid.UUID(request["id"])),
                   "action": action, "phase": "done" if action == "settings" else "running",
                   "archive": name, "at": int(now), "scheduled": scheduled}
-            self.state["operation"] = op
+            proposed["operation"] = op
+            self.commit(proposed)
             self.busy = action != "settings"
-            self.commit()
             return op
 
 

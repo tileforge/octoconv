@@ -646,8 +646,11 @@ ignore both pause and priority. Resume paused work before a downgrade.
 ## Standalone backup management
 
 `GET /v1/formats` advertises `X-Octoconv-Backups: v1` to an administrator
-of an operator client or an operator API key on Standalone. Other clients
-receive 404. See the [host setup and recovery guide](../deploy/standalone/BACKUP.md).
+of an operator client or an operator API key on Standalone. For other
+authenticated clients the formats request returns 200 without this header.
+Hide the controls when the header is absent. Calls to `/v1/system/backups`
+without the required role or server support return 404.
+See the [host setup and recovery guide](../deploy/standalone/BACKUP.md).
 
 | Request | Behavior |
 |---|---|
