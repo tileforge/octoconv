@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/tileforge/octoconv/internal/accounts"
@@ -17,6 +18,16 @@ import (
 	"github.com/tileforge/octoconv/internal/library"
 	"github.com/tileforge/octoconv/internal/storage"
 )
+
+type libraryResponse struct {
+	*httptest.ResponseRecorder
+	deadlines []time.Time
+}
+
+func (w *libraryResponse) SetWriteDeadline(deadline time.Time) error {
+	w.deadlines = append(w.deadlines, deadline)
+	return nil
+}
 
 type libraryStoreFake struct {
 	repeatStoreFake
@@ -102,7 +113,15 @@ func TestLibrary(t *testing.T) {
 		req.Header.Set("Content-Type", "application/octet-stream")
 		req.Header.Set("X-Octoconv-Filename", "sample.png")
 		rec := httptest.NewRecorder()
-		router.ServeHTTP(rec, req)
+		wrapped := &libraryResponse{ResponseRecorder: rec}
+		start := time.Now()
+		router.ServeHTTP(wrapped, req)
+		if want == 200 && strings.HasSuffix(path, "/content") {
+			values := wrapped.deadlines
+			if len(values) < 2 || values[0].Before(start) || values[0].After(time.Now().Add(2*time.Minute)) || !values[len(values)-1].IsZero() {
+				t.Fatalf("missing or unreleased library write deadline: %v", values)
+			}
+		}
 		if rec.Code != want {
 			t.Fatalf("%s %s returned %d instead of %d: %.240s", method, path, rec.Code, want, rec.Body.String())
 		}

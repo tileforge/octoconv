@@ -51,6 +51,12 @@ func (s *Server) libraryGate(next http.Handler) http.Handler {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 		defer cancel()
+		// Context cancellation stops storage reads, but a slow peer can
+		// also block Write while holding one of the shared library slots.
+		controller := http.NewResponseController(w)
+		deadline, _ := ctx.Deadline()
+		_ = controller.SetWriteDeadline(deadline)
+		defer controller.SetWriteDeadline(time.Time{})
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -159,6 +165,11 @@ func (s *Server) downloadLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer reader.Close()
+	if s.accounts != nil && !s.sessionActive(r) {
+		workspaceError(w, accounts.ErrDenied)
+		return
+	}
+	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'; frame-ancestors 'none'")
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": e.Name}))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
