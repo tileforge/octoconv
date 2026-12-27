@@ -300,6 +300,16 @@ stay pinned to STL export, including during restarts, renewals and remote joins.
 They can display STL results directly. Enabling GLB requires the v2 manifest
 and worker. Updating the container alone keeps the existing approval.
 
+With the document worker available for the corresponding PDF conversion,
+open a DOCX, ODT, PPTX or ODP in the queue or in job details. Confirm
+**Подготовить PDF** to prepare a regular job in history. The UI uses
+the retained input on the server when possible. Viewing a saved Office
+result requires downloading it and uploading it as a new input. The tab
+reuses the same job while the preview is cached in the current session.
+Existing PDF results open immediately. PDF.js displays static pages and
+slides using the layout and fonts available to LibreOffice. The browser
+limit is 64 MiB per buffered file. Standard quotas and retention apply.
+
 Choose **Открыть таблицу** to inspect CSV or XLSX. The viewer reads the
 selected sheet, including saved formula results, with a 16 MiB file limit.
 Use **Исходник** to switch back to an accessible XLSX input from a PDF
