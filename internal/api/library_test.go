@@ -239,3 +239,39 @@ func TestLibraryPagination(t *testing.T) {
 		t.Fatalf("%+v %v", p, err)
 	}
 }
+
+func TestLibraryAttachmentReusable(t *testing.T) {
+	id := uuid.New()
+	key := storage.InputKey(id, 1, "figure.PNG")
+	data := pngBytesFixture()
+	job := &jobs.Job{ID: id, Status: jobs.StatusDone, SourceFormat: "latex", TargetFormat: "pdf"}
+	repo := &repeatRepoFake{fakeRepo: fakeRepo{getJob: job}, inputs: []jobs.Input{
+		{Filename: "main.tex", ObjectKey: storage.InputKey(id, 0, "main.tex"), Format: "latex"},
+		{Ordinal: 1, Filename: "figure.PNG", ObjectKey: key, SizeBytes: int64(len(data))},
+	}}
+	store := libraryFake()
+	store.dataByKey[key] = data
+	srv, resolver := newTestServer(repo, store, &fakeQueue{})
+	srv.SetCapabilityCatalog(imageCatalog())
+	job.ClientID = resolver.client.ID
+	router := srv.Routes()
+	post := func(path, body string, want int) []byte {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, authed(httptest.NewRequest("POST", "/v1/library/"+path, strings.NewReader(body))))
+		if rec.Code != want {
+			t.Fatalf("status %d, want %d: %.140s", rec.Code, want, rec.Body.String())
+		}
+		return rec.Body.Bytes()
+	}
+	raw := post("files", `{"side":"source","job_id":"`+id.String()+`","ordinal":1,"folder_id":""}`, 201)
+	var item library.Entry
+	if err := json.Unmarshal(raw, &item); err != nil {
+		t.Fatal(err)
+	}
+	delete(store.dataByKey, key)
+	post(item.ID+"/jobs", `{"operation":"convert","target":"webp"}`, 202)
+	if item.Format != "png" || repo.created == nil || repo.created.SourceFormat != "png" || repo.created.TargetFormat != "webp" {
+		t.Fatal("attached PNG was not independently reusable")
+	}
+}

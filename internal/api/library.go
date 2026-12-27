@@ -74,6 +74,14 @@ func libraryError(w http.ResponseWriter, err error) {
 	}
 }
 
+// Attachments are stored without a detected format. A normalized suffix
+// is only a routing hint. Normal job intake still validates the bytes.
+func resolveLibraryFormat(e *library.Entry) {
+	if e.Format == "" {
+		e.Format = archiveInputFormat(e.Name)
+	}
+}
+
 func (s *Server) listLibrary(w http.ResponseWriter, r *http.Request) {
 	lib, _ := s.fileLibrary(r)
 	q := r.URL.Query()
@@ -90,6 +98,9 @@ func (s *Server) listLibrary(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		libraryError(w, err)
 		return
+	}
+	for i := range result.Files {
+		resolveLibraryFormat(&result.Files[i])
 	}
 	writeJSON(w, 200, result)
 }
@@ -249,6 +260,7 @@ func (s *Server) saveLibrary(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 413, errcode.PayloadTooLarge, "file exceeds library size limit")
 		return
 	}
+	resolveLibraryFormat(&item)
 	item.FolderID = folder
 	lib.Reclaim(ctx)
 	entry, err := lib.Add(ctx, item, func(dst string) error {
@@ -337,6 +349,7 @@ func (s *Server) loadLibrarySource(w http.ResponseWriter, r *http.Request, id st
 		libraryError(w, err)
 		return repeatSource{}, false
 	}
+	resolveLibraryFormat(&e)
 	return repeatSource{job: &jobs.Job{ClientID: lib.Client, SourceFormat: e.Format},
 		inputs: []jobs.Input{{Filename: e.Name, ObjectKey: lib.Key(e.ID), Format: e.Format, SizeBytes: e.Size}}, store: store}, true
 }
