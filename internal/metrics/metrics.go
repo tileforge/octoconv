@@ -59,6 +59,15 @@ var (
 	}, []string{"client_id", "engine", "reason"})
 )
 
+// RecordProtocolOutcome reports one committed Worker Protocol v2 job.
+// Anonymous jobs contribute only to the aggregate series.
+func RecordProtocolOutcome(client *uuid.UUID, engine, status string, elapsed time.Duration) {
+	RecordJobOutcome(engine, status, elapsed)
+	if client != nil {
+		RecordClientJobOutcome(client.String(), engine, status)
+	}
+}
+
 // RecordJobOutcome increments the job-outcome counter and observes the
 // conversion duration for the given engine and terminal status.
 func RecordJobOutcome(engine, status string, d time.Duration) {

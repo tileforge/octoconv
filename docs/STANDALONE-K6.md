@@ -78,8 +78,11 @@ of simultaneous conversions. It does not impose a fixed arrival rate.
 - A failed iteration, any HTTP 429, zero verified files or a mismatch with
   the Prometheus verified count fails the command. Use a new output path
   each time. Completed summaries are retained on threshold failures.
-- Grafana shows k6 results per run and CPU and resident memory for the
-  Core process across runs. Prometheus retains up to one day or 512 MB.
+- The Grafana run selector filters k6 data. Core panels cover the full
+  installation across runs. They show CPU, resident memory, terminal job
+  rate, duration p95 and [protocol queue depth](WORKER-PROTOCOL.md#prometheus-metrics).
+  Core duration excludes initial queueing, polling and download. Prometheus
+  retains up to one day or 512 MB.
   Metrics exclude raw URLs, job IDs and client credentials.
 
 The temporary client key is passed over stdin to a container using the UI

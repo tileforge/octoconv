@@ -329,8 +329,8 @@ func TestImageBacklogAddsToAsynq(t *testing.T) {
 		"image":    {Pending: 1, Active: 1, Scheduled: 3, Retry: 1, Archived: 4},
 		"document": {Pending: 5, Active: 6, Scheduled: 7, Retry: 8, Archived: 9},
 	}}
-	c.SetImageBacklog(func() (ImageBacklog, error) {
-		return ImageBacklog{Pending: 2, Active: 3, Retry: 4}, nil
+	c.SetProtocolBacklog(func() (map[string]Backlog, error) {
+		return map[string]Backlog{"image": {Pending: 2, Active: 3, Retry: 4}}, nil
 	})
 	got := collectGauges(t, c)
 	if got["image/pending"] != 3 || got["image/active"] != 4 || got["image/retry"] != 5 {
@@ -350,8 +350,8 @@ func TestImageBacklogSurvivesInspectorError(t *testing.T) {
 	if len(collectGauges(t, c)) != 0 {
 		t.Fatal("nil backlog emitted a gauge")
 	}
-	c.SetImageBacklog(func() (ImageBacklog, error) {
-		return ImageBacklog{Pending: 4, Active: 1, Retry: 2}, nil
+	c.SetProtocolBacklog(func() (map[string]Backlog, error) {
+		return map[string]Backlog{"image": {Pending: 4, Active: 1, Retry: 2}}, nil
 	})
 	got := collectGauges(t, c)
 	if got["image/pending"] != 4 || got["image/active"] != 1 || got["image/retry"] != 2 {
@@ -366,8 +366,8 @@ func TestImageBacklogSurvivesInspectorError(t *testing.T) {
 	if _, ok := got["document/pending"]; ok {
 		t.Fatal("document emitted")
 	}
-	c.SetImageBacklog(func() (ImageBacklog, error) {
-		return ImageBacklog{}, errors.New("backlog")
+	c.SetProtocolBacklog(func() (map[string]Backlog, error) {
+		return nil, errors.New("backlog")
 	})
 	if len(collectGauges(t, c)) != 0 {
 		t.Fatal("callback error emitted a gauge")
@@ -381,11 +381,11 @@ func TestQueueDepthLabelsStayQueueAndState(t *testing.T) {
 	c.inspector = staticInspector{info: map[string]asynq.QueueInfo{
 		"image": {Pending: 1},
 	}}
-	c.SetImageBacklog(func() (ImageBacklog, error) {
+	c.SetProtocolBacklog(func() (map[string]Backlog, error) {
 		if jobA == jobB {
-			return ImageBacklog{}, errors.New("same job")
+			return nil, errors.New("same job")
 		}
-		return ImageBacklog{Pending: 2}, nil
+		return map[string]Backlog{"image": {Pending: 2}}, nil
 	})
 	reg := prometheus.NewRegistry()
 	if err := reg.Register(c); err != nil {

@@ -192,20 +192,8 @@ func main() {
 	rdb := redis.NewClient(&redis.Options{Addr: redisOpt.Addr})
 	defer rdb.Close()
 
-	// KEDA-01/D-01/D-02/D-06 (Phase 35): the queue-depth collector now lives
-	// solely on the always-on api process, registered for EVERY engine-class
-	// queue — a worker Deployment scaled to genuine 0 replicas by KEDA would
-	// otherwise have no pod exposing the metric KEDA needs to scale it back
-	// up. The queue list is DERIVED from queue.AllConvertQueues() rather than
-	// hand-listed: this call is variadic, so a hand-maintained list can
-	// silently drop an engine class with no compile error (RESEARCH.md
-	// Pitfall 2) -- queue.TestAllConvertQueuesCoversEveryEngine guards the
-	// derivation itself. webhook is not an engine class and is therefore not
-	// covered by AllConvertQueues(), so it is appended explicitly here; it is
-	// included even though webhook-worker is never KEDA-scaled (D-01 in
-	// PROJECT.md), so its depth stays observable. Matching every worker's
-	// existing precedent, the Inspector is never closed — Collect() is
-	// pull-based/lazy, invoked once per scrape.
+	// The API owns queue gauges even when workers are scaled to zero.
+	// Protocol queues come from PostgreSQL. Asynq still handles webhooks.
 	depth := metrics.NewQueueDepthCollector(asynq.NewInspector(redisOpt),
 		append(queue.AllConvertQueues(), queue.QueueWebhook)...)
 
@@ -388,14 +376,13 @@ func main() {
 		log.Printf("⚠️  QUOTA_ENFORCEMENT_DISABLED=true: quota enforcement is disabled service-wide; verdicts are still computed and counted, no request is rejected")
 	}
 	jobsRepo.SetQuotaEnforcementDisabled(quotaDisabled)
-	// This closure is the ONLY bridge between internal/jobs and
-	// internal/metrics -- it exists so the repository package keeps no
-	// metrics dependency of its own (internal/jobs/admission.go).
+	// Keep the repository independent of the Prometheus registry.
+	jobsRepo.SetProtocolObserver(metrics.RecordProtocolOutcome)
 	jobsRepo.SetQuotaObserver(func(clientID uuid.UUID, engine, reason string) {
 		metrics.RecordQuotaWouldReject(clientID.String(), engine, reason)
 	})
 
-	workerCatalog := workerproto.NewRepo(pool)
+	workerCatalog := workerproto.NewRepoWithJobs(pool, jobsRepo)
 	var observeWorker workerproto.WorkerObserver
 	if reporter.WorkersEnabled() {
 		observeWorker = reporter.ReportWorker
@@ -447,14 +434,18 @@ func main() {
 	wfStore.SetJobs(jobsRepo)
 	srv.SetWorkflows(wfStore)
 	automationDone := srv.StartLibraryAutomation(ctx, clientRepo.Enabled)
-	depth.SetImageBacklog(func() (metrics.ImageBacklog, error) {
+	depth.SetProtocolBacklog(func() (map[string]metrics.Backlog, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		pending, active, retry, err := workerCatalog.ImageBacklog(ctx)
+		snapshot, err := workerCatalog.ProtocolBacklog(ctx)
 		if err != nil {
-			return metrics.ImageBacklog{}, err
+			return nil, err
 		}
-		return metrics.ImageBacklog{Pending: pending, Active: active, Retry: retry}, nil
+		counts := make(map[string]metrics.Backlog, len(snapshot))
+		for queue, count := range snapshot {
+			counts[queue] = metrics.Backlog(count)
+		}
+		return counts, nil
 	})
 	prometheus.MustRegister(depth)
 

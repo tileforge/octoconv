@@ -596,7 +596,7 @@ func readStoredComplete(ctx context.Context, q queryRower, sessionID uuid.UUID, 
 func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemptID uuid.UUID, bodyHash string, arts []completeArtifact, extensions json.RawMessage) ([]byte, error) {
 	var body []byte
 	var dropExtra int
-	err := pgx.BeginTxFunc(ctx, h.repo.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	err := h.jobsRepo.WithProtocolTx(ctx, func(tx *jobs.ProtocolTx) error {
 		if err := lockAttemptIO(ctx, tx, attemptID); err != nil {
 			return err
 		}
@@ -931,7 +931,7 @@ func (h *Handler) removeUnnamedCopies(ctx context.Context, tx pgx.Tx, dsts ...st
 	return nil
 }
 
-func (h *Handler) acceptCopied(ctx context.Context, tx pgx.Tx, jobID, attemptID uuid.UUID, pieces []completeArtifact, dsts []string, gotSizes []int64, optional []jobs.Output) error {
+func (h *Handler) acceptCopied(ctx context.Context, tx *jobs.ProtocolTx, jobID, attemptID uuid.UUID, pieces []completeArtifact, dsts []string, gotSizes []int64, optional []jobs.Output) error {
 	out := jobs.Output{
 		Ordinal:     0,
 		ObjectKey:   dsts[0],
@@ -1428,7 +1428,7 @@ func (h *Handler) failLiveAttempt(ctx context.Context, sessionID, attemptID uuid
 		clientCode = "engine_error"
 	}
 	var engine, capability string
-	err := pgx.BeginTxFunc(ctx, h.repo.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	err := h.jobsRepo.WithProtocolTx(ctx, func(tx *jobs.ProtocolTx) error {
 		jobID, err := lockReportingJob(ctx, tx, attemptID, sessionID)
 		if err != nil {
 			return err
@@ -1456,7 +1456,7 @@ func (h *Handler) failLiveAttempt(ctx context.Context, sessionID, attemptID uuid
 func (h *Handler) requeueLiveAttempt(ctx context.Context, sessionID, attemptID uuid.UUID, message string) error {
 	exhausted := false
 	var engine, capability string
-	err := pgx.BeginTxFunc(ctx, h.repo.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	err := h.jobsRepo.WithProtocolTx(ctx, func(tx *jobs.ProtocolTx) error {
 		jobID, err := lockReportingJob(ctx, tx, attemptID, sessionID)
 		if err != nil {
 			return err
@@ -1774,7 +1774,7 @@ func (h *Handler) consumePullRate(ctx context.Context, sessionID uuid.UUID) (boo
 
 func (h *Handler) pullCandidate(ctx context.Context, sess storedSession, pullID uuid.UUID, bodyHash string, freeSlots int64, skipped []uuid.UUID, reserved, storeEmpty bool) (pullStep, error) {
 	var step pullStep
-	err := pgx.BeginTxFunc(ctx, h.repo.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	err := h.jobsRepo.WithProtocolTx(ctx, func(tx *jobs.ProtocolTx) error {
 		if err := lockOpenSession(ctx, tx, sess.ID); err != nil {
 			return err
 		}
@@ -1908,7 +1908,7 @@ type claimDecision struct {
 	emptyNow  bool
 }
 
-func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, freeSlots int64, skipped []uuid.UUID) (claimDecision, error) {
+func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess storedSession, freeSlots int64, skipped []uuid.UUID) (claimDecision, error) {
 	cancelIDs, err := canceledAttempts(ctx, tx, sess.ID)
 	if err != nil {
 		return claimDecision{}, err
@@ -2865,8 +2865,7 @@ func decodeRaw(w http.ResponseWriter, raw []byte, dst any) bool {
 	return true
 }
 
-const imageBacklogSQL = `
-SELECT
+const protocolCounts = `
     count(*) FILTER (
         WHERE status = 'queued'
           AND NOT queue_paused
@@ -2885,8 +2884,7 @@ SELECT
     )
 FROM jobs
 WHERE dispatch_owner = 'protocol'
-  AND engine = 'image'
-  AND capability_id IS DISTINCT FROM 'octoconv.convert.imagepdf'
+  AND status IN ('queued', 'active')
   AND (
       workflow_snapshot_id IS NULL
       OR (
@@ -2900,6 +2898,11 @@ WHERE dispatch_owner = 'protocol'
           ) = 1
       )
   )
+`
+
+const imageBacklogSQL = `SELECT ` + protocolCounts + `
+  AND engine = 'image'
+  AND capability_id IS DISTINCT FROM 'octoconv.convert.imagepdf'
   AND ($1::uuid IS NULL OR id = $1)`
 
 // ImageBacklog counts protocol image jobs that are still eligible to run.

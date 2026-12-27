@@ -243,7 +243,7 @@ func (r *Repo) RevokeWorker(ctx context.Context, workerID uuid.UUID) error {
 }
 
 func (r *Repo) revoke(ctx context.Context, workerID uuid.UUID, deny func(pgx.Tx) error) error {
-	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+	return r.jobs.WithProtocolTx(ctx, func(tx *jobs.ProtocolTx) error {
 		if err := lockSessionAdmission(ctx, tx, workerID); err != nil {
 			return err
 		}
@@ -345,7 +345,7 @@ func (r *Repo) revoke(ctx context.Context, workerID uuid.UUID, deny func(pgx.Tx)
 	})
 }
 
-func (r *Repo) requeueRevokedJob(ctx context.Context, tx pgx.Tx, jobID uuid.UUID) error {
+func (r *Repo) requeueRevokedJob(ctx context.Context, tx *jobs.ProtocolTx, jobID uuid.UUID) error {
 	var status string
 	var retry bool
 	err := tx.QueryRow(ctx, `
@@ -368,7 +368,7 @@ func (r *Repo) requeueRevokedJob(ctx context.Context, tx pgx.Tx, jobID uuid.UUID
 		return nil
 	}
 	if !retry {
-		return jobs.NewRepo(r.pool).FailProtocolIn(ctx, tx, jobID, "reconciler_exhausted", "protocol budget exhausted")
+		return r.jobs.FailProtocolIn(ctx, tx, jobID, "reconciler_exhausted", "protocol budget exhausted")
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE jobs

@@ -88,6 +88,46 @@
       "fieldConfig": {"defaults": {"unit": "bytes", "min": 0, "custom": {"fillOpacity": 9, "lineWidth": 2}}, "overrides": []},
       "options": {"tooltip": {"mode": "multi"}, "legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table"}},
       "targets": [{"refId": "A", "expr": "process_resident_memory_bytes{job=\"core\"}", "legendFormat": "Resident memory", "datasource": {"type": "prometheus", "uid": "octoconv"}}]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Core · terminal jobs per second",
+      "datasource": {"type": "prometheus", "uid": "octoconv"},
+      "gridPos": {"x": 0, "y": 32, "w": 12, "h": 8},
+      "fieldConfig": {"defaults": {"unit": "ops", "min": 0, "custom": {"fillOpacity": 9, "lineWidth": 2}}, "overrides": []},
+      "options": {"tooltip": {"mode": "multi"}, "legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table"}},
+      "targets": [{"refId": "A", "expr": "sum by (engine, status) (rate(octoconv_job_outcomes_total{job=\"core\"}[1m])) > 0", "legendFormat": "{{engine}} · {{status}}", "datasource": {"type": "prometheus", "uid": "octoconv"}}]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Core · time from first start to finish · p95",
+      "datasource": {"type": "prometheus", "uid": "octoconv"},
+      "gridPos": {"x": 12, "y": 32, "w": 12, "h": 8},
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0, "custom": {"fillOpacity": 9, "lineWidth": 2}}, "overrides": []},
+      "options": {"tooltip": {"mode": "multi"}, "legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table"}},
+      "targets": [{"refId": "A", "expr": "histogram_quantile(0.95, sum by (le, engine) (rate(octoconv_job_duration_seconds_bucket{job=\"core\",status=\"done\"}[1m])))", "legendFormat": "{{engine}}", "datasource": {"type": "prometheus", "uid": "octoconv"}}]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Protocol · queue depth by state",
+      "datasource": {"type": "prometheus", "uid": "octoconv"},
+      "gridPos": {"x": 0, "y": 40, "w": 12, "h": 8},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0, "custom": {"fillOpacity": 9, "lineWidth": 2}}, "overrides": []},
+      "options": {"tooltip": {"mode": "multi"}, "legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table"}},
+      "targets": [{"refId": "A", "expr": "sum by (state) (octoconv_queue_depth{job=\"core\",queue!=\"webhook\",state=~\"pending|active|retry\"})", "legendFormat": "{{state}}", "datasource": {"type": "prometheus", "uid": "octoconv"}}]
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Protocol · peak waiting jobs by queue · 1 min",
+      "datasource": {"type": "prometheus", "uid": "octoconv"},
+      "gridPos": {"x": 12, "y": 40, "w": 12, "h": 8},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0, "custom": {"fillOpacity": 9, "lineWidth": 2}}, "overrides": []},
+      "options": {"tooltip": {"mode": "multi"}, "legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table"}},
+      "targets": [{"refId": "A", "expr": "max_over_time(octoconv_queue_depth{job=\"core\",queue!=\"webhook\",state=\"pending\"}[1m]) > 0", "legendFormat": "{{queue}}", "datasource": {"type": "prometheus", "uid": "octoconv"}}]
     }
   ]
 }

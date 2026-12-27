@@ -468,6 +468,40 @@ Finite file access is the File access section. Every issued link stays inside th
 
 Draining and wakeup are dial-out behaviors. `control.drain` stops new pulls, lets in-flight work finish, and ends with session delete. `control.terminate` stops local work by `stopped`, not by `fail`. Wakeup means infrastructure scales a worker and that worker dials out. The core never opens a connection to the worker. Three missed heartbeats show the instance offline for display only and leave the session and the lease running. A missed heartbeat does not remove a capability from the catalog.
 
+## Prometheus metrics
+
+Core reports terminal transitions after the database commit. A failed
+transaction, replayed completion, transient failure, or intermediate workflow
+step emits no outcome. If an operator retries a failed job manually, its next
+committed terminal transition counts as a new outcome.
+
+| Series | Meaning |
+|---|---|
+| `octoconv_job_outcomes_total{engine,status}` | Committed done, failed and canceled transitions by the job's engine |
+| `octoconv_job_duration_seconds{engine,status}` | Histogram from the first recorded start to the terminal transition, including subsequent waits between attempts or workflow steps |
+| `octoconv_client_job_outcomes_total{client_id,engine,status}` | Outcomes with a client, using the existing bounded client label allocator |
+| `octoconv_queue_depth{queue,state}` | Pending, active and deferred retry counts by engine, including zeroes for idle engines |
+
+Duration uses PostgreSQL time. Jobs that never started contribute zero.
+The counters and histogram are local to the Core process handling a
+transition and reset on restart. Aggregate rates across replicas. For durable
+accounting use the transactional daily usage records. The benchmark's
+Prometheus configuration excludes per-client labels.
+
+Each Core queries the same protocol queues, so use `max` across replicas
+for depth. A scrape excludes expired work and paused queued jobs. Pending
+jobs are eligible by time, retries have a future `not_before`, and active
+jobs are already assigned. ImagePDF has a separate `imagepdf` queue.
+The webhook queue still comes from Asynq. If PostgreSQL is unavailable the
+collector omits the protocol gauges for that scrape.
+
+```promql
+sum by (engine, status) (rate(octoconv_job_outcomes_total[5m]))
+max by (queue, state) (octoconv_queue_depth{queue!="webhook"})
+```
+
+[Standalone k6 tests](STANDALONE-K6.md) provide a disposable local dashboard.
+
 ## Migration
 
 The in-repo image command is retired. The repository is `tileforge/octoconv-worker-image`. The capability is `octoconv.convert.image` version `1`.

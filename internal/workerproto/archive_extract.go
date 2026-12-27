@@ -225,7 +225,7 @@ func (h *Handler) archiveMemberNames(ctx context.Context, sources []storedJobInp
 	return zipFileMemberNames(bytes.NewReader(body), int64(len(body)))
 }
 
-func (h *Handler) acceptUnpack(ctx context.Context, tx pgx.Tx, sess storedSession, jobID, attemptID uuid.UUID, key, bodyHash string, body *[]byte, ex archiveExtraction, arts []completeArtifact) (bool, error) {
+func (h *Handler) acceptUnpack(ctx context.Context, tx *jobs.ProtocolTx, sess storedSession, jobID, attemptID uuid.UUID, key, bodyHash string, body *[]byte, ex archiveExtraction, arts []completeArtifact) (bool, error) {
 	dsts, gotSizes, ok, err := h.copyUnpackArtifacts(ctx, tx, jobID, attemptID, ex, arts)
 	if err != nil || !ok {
 		return false, err
@@ -423,7 +423,7 @@ func memberOverByteCeiling(ex archiveExtraction, size int64) (string, bool) {
 	return convert.ByteCeilingMessage(ex.Source, limit, perFormat), true
 }
 
-func (h *Handler) acceptConvertEntry(ctx context.Context, tx pgx.Tx, jobID, attemptID uuid.UUID, ex archiveExtraction, dsts []string, gotSizes []int64, clientID *uuid.UUID, engine string, admitted *int64) error {
+func (h *Handler) acceptConvertEntry(ctx context.Context, tx *jobs.ProtocolTx, jobID, attemptID uuid.UUID, ex archiveExtraction, dsts []string, gotSizes []int64, clientID *uuid.UUID, engine string, admitted *int64) error {
 	if engine == convert.EngineProbe {
 		if len(dsts) != 2 || len(gotSizes) != 2 {
 			return &completeFailure{status: 409, code: "artifact_rejected"}
@@ -494,7 +494,7 @@ func (h *Handler) acceptConvertEntry(ctx context.Context, tx pgx.Tx, jobID, atte
 	return h.admitThenReplace(ctx, tx, jobID, attemptID, clientID, engine, convert.EngineArchive, archiveCapabilityID, 1, admitted, dsts, raw, rows)
 }
 
-func (h *Handler) admitThenReplace(ctx context.Context, tx pgx.Tx, jobID, attemptID uuid.UUID, clientID *uuid.UUID, engine, next, capabilityID string, capabilityVersion int, admitted *int64, dsts []string, options []byte, rows []jobInputRow) error {
+func (h *Handler) admitThenReplace(ctx context.Context, tx *jobs.ProtocolTx, jobID, attemptID uuid.UUID, clientID *uuid.UUID, engine, next, capabilityID string, capabilityVersion int, admitted *int64, dsts []string, options []byte, rows []jobInputRow) error {
 	stopped, err := h.admitOrFail(ctx, tx, jobID, clientID, engine, next, admitted, dsts)
 	if err != nil || stopped {
 		return err
@@ -510,7 +510,7 @@ func (h *Handler) admitThenReplace(ctx context.Context, tx pgx.Tx, jobID, attemp
 	return requeueExtraction(ctx, tx, jobID, attemptID, next, capabilityID, capabilityVersion, options)
 }
 
-func (h *Handler) admitOrFail(ctx context.Context, tx pgx.Tx, jobID uuid.UUID, clientID *uuid.UUID, engine, next string, admitted *int64, dsts []string) (bool, error) {
+func (h *Handler) admitOrFail(ctx context.Context, tx *jobs.ProtocolTx, jobID uuid.UUID, clientID *uuid.UUID, engine, next string, admitted *int64, dsts []string) (bool, error) {
 	quotaErr := h.admitChangedEngine(ctx, tx, clientID, engine, next, admitted)
 	reason := jobs.QuotaReason(quotaErr)
 	if quotaErr != nil && reason == "" {
