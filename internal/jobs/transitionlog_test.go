@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -315,6 +316,11 @@ func TestTerminalRecordsAlwaysCarryADuration(t *testing.T) {
 		if err := r.MarkActive(ctx, id); err != nil {
 			t.Fatalf("MarkActive: %v", err)
 		}
+		// A fast local database can finish two transactions in the same
+		// millisecond. Set a known age on the same clock as the transition.
+		if _, err := r.pool.Exec(ctx, `UPDATE jobs SET started_at = now() - interval '2 seconds' WHERE id = $1`, id); err != nil {
+			t.Fatal(err)
+		}
 		buf := captureLog(t)
 		// The reconciler's call exactly: it never ran the job, so it says so
 		// rather than passing a zero that cannot be told from a measurement
@@ -323,12 +329,11 @@ func TestTerminalRecordsAlwaysCarryADuration(t *testing.T) {
 			t.Fatalf("MarkFailedUnmeasured: %v", err)
 		}
 		line := recordFor(t, buf, "job failed")
-		if !strings.Contains(line, "duration_ms=") {
-			t.Fatalf("a stale ACTIVE job failed by the reconciler reports no duration, though "+
-				"started_at is in the locked row: %s", line)
-		}
-		if strings.Contains(line, "duration_ms=0 ") || strings.HasSuffix(line, "duration_ms=0") {
-			t.Fatalf("it reports zero rather than the time the job had actually been running: %s", line)
+		_, raw, found := strings.Cut(line, "duration_ms=")
+		ms, _, _ := strings.Cut(strings.TrimSpace(raw), " ")
+		n, err := strconv.ParseInt(ms, 10, 64)
+		if !found || err != nil || n < 2000 {
+			t.Fatalf("expected at least two seconds from the locked row: %s", line)
 		}
 	})
 

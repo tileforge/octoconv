@@ -501,14 +501,15 @@ func TestDeployedTransportCapsCoverEveryAdvertisedCeiling(t *testing.T) {
 			}
 		}
 	}
-	tracer := convert.OperationRender + " " + convert.EngineCAD + " stl->png"
-	if largest.limit != int64(convert.CADMaxSTLBytes) || len(atLargest) != 1 || !atLargest[tracer] {
+	preview := convert.OperationRender + " " + convert.EngineCAD + " stl->png"
+	model := convert.OperationConvert + " " + convert.EngineCAD + " stl->glb"
+	if largest.limit != int64(convert.CADMaxSTLBytes) || len(atLargest) != 2 || !atLargest[preview] || !atLargest[model] {
 		at := make([]string, 0, len(atLargest))
 		for k := range atLargest {
 			at = append(at, k)
 		}
 		sort.Strings(at)
-		t.Errorf("the largest non-exempt ceiling is %d on %s, want convert.CADMaxSTLBytes %d on %s alone: TestChartTransportCapsAdmitTheLargestCeilingFile no longer posts the worst case", largest.limit, strings.Join(at, ", "), int64(convert.CADMaxSTLBytes), tracer)
+		t.Errorf("the largest non-exempt ceiling is %d on %s, want convert.CADMaxSTLBytes %d on exactly %s and %s", largest.limit, strings.Join(at, ", "), int64(convert.CADMaxSTLBytes), preview, model)
 	}
 
 	needed := map[string]map[string]bool{}
