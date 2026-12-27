@@ -44,6 +44,24 @@ assert ui["ports"][0]["host_ip"] == "127.0.0.1"
 '
 )
 
+# Grafana and Prometheus may start before Core. Docker must not give
+# either one the private address Core uses for the metrics listener.
+(
+    cd "$root/deploy/standalone"
+    docker compose --env-file /dev/null -f compose.yaml -f ui-source.yaml -f benchmark.yaml --profile ui config --format json |
+        python3 -c '
+import ipaddress, json, sys
+cfg = json.load(sys.stdin)
+core = cfg["services"]["core"]
+ip = ipaddress.ip_address(core["networks"]["monitor"]["ipv4_address"])
+network = cfg["networks"]["monitor"]
+pool, = network["ipam"]["config"]
+assert network["internal"] and ip in ipaddress.ip_network(pool["subnet"])
+assert ip not in ipaddress.ip_network(pool["ip_range"])
+assert core["environment"]["METRICS_ADDR"] == f"{ip}:9090"
+'
+)
+
 # The public repository won't contain a PR until it merges. Serve that exact
 # tree as a local Git origin and produce the next revision there as well.
 mkdir "$upstream"

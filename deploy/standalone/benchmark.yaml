@@ -51,7 +51,10 @@ networks:
   monitor:
     internal: true
     ipam:
-      config: [{subnet: "${STANDALONE_SUBNET_PREFIX:-10.232.254}.96/28"}]
+      # Keep Core's fixed .98 outside the dynamic pool, even on cold starts.
+      config:
+        - subnet: "${STANDALONE_SUBNET_PREFIX:-10.232.254}.96/28"
+          ip_range: "${STANDALONE_SUBNET_PREFIX:-10.232.254}.104/29"
   ingest:
     internal: true
     ipam:
