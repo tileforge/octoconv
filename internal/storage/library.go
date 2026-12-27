@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/minio/minio-go/v7"
@@ -51,4 +52,23 @@ func (c *Client) WriteLibraryIndex(ctx context.Context, client uuid.UUID, data [
 		return false, err
 	}
 	return true, nil
+}
+
+// WalkLibraries supports recovery after restarts. Only server-generated client
+// keys are visited. File contents and result prefixes are never enumerated.
+func (c *Client) WalkLibraries(ctx context.Context, visit func(uuid.UUID) bool) error {
+	const prefix = "library-index/"
+	for info := range c.mc.ListObjectsIter(ctx, c.bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true}) {
+		if info.Err != nil {
+			return info.Err
+		}
+		id, err := uuid.Parse(strings.TrimSuffix(strings.TrimPrefix(info.Key, prefix), ".json"))
+		if err != nil || id == uuid.Nil || indexKey(id) != info.Key {
+			continue
+		}
+		if !visit(id) {
+			break
+		}
+	}
+	return ctx.Err()
 }

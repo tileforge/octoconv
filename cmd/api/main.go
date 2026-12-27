@@ -437,6 +437,7 @@ func main() {
 	wfStore := workflow.NewStore(pool)
 	wfStore.SetJobs(jobsRepo)
 	srv.SetWorkflows(wfStore)
+	automationDone := srv.StartLibraryAutomation(ctx, clientRepo.Enabled)
 	depth.SetImageBacklog(func() (metrics.ImageBacklog, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -591,6 +592,10 @@ func main() {
 	defer cancel()
 	select {
 	case <-reconcileDone:
+	case <-shutdownCtx.Done():
+	}
+	select {
+	case <-automationDone:
 	case <-shutdownCtx.Done():
 	}
 	select {

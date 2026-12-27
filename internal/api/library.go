@@ -67,7 +67,7 @@ func libraryError(w http.ResponseWriter, err error) {
 		sourceMissing(w)
 	case errors.Is(err, library.ErrInvalid):
 		writeError(w, 422, errcode.InvalidRequest, "invalid library item")
-	case errors.Is(err, library.ErrConflict), errors.Is(err, library.ErrNotEmpty), errors.Is(err, library.ErrFull), errors.Is(err, library.ErrDuplicate):
+	case errors.Is(err, library.ErrDuplicateRule), errors.Is(err, library.ErrRuleLimit), errors.Is(err, library.ErrFolderUsed), errors.Is(err, library.ErrConflict), errors.Is(err, library.ErrNotEmpty), errors.Is(err, library.ErrFull), errors.Is(err, library.ErrDuplicate):
 		writeError(w, 409, errcode.InvalidRequest, err.Error())
 	default:
 		writeError(w, 503, errcode.InternalError, "library storage unavailable")
@@ -136,6 +136,7 @@ func (s *Server) updateLibrary(w http.ResponseWriter, r *http.Request) {
 		libraryError(w, err)
 		return
 	}
+	s.notifyAutomation(w, lib, entry)
 	writeJSON(w, 200, entry)
 }
 
@@ -235,6 +236,7 @@ func (s *Server) uploadLibrary(w http.ResponseWriter, r *http.Request) {
 		libraryError(w, err)
 		return
 	}
+	s.notifyAutomation(w, lib, entry)
 	writeJSON(w, 201, entry)
 }
 
@@ -276,6 +278,7 @@ func (s *Server) saveLibrary(w http.ResponseWriter, r *http.Request) {
 		libraryError(w, err)
 		return
 	}
+	s.notifyAutomation(w, lib, entry)
 	writeJSON(w, 201, entry)
 }
 

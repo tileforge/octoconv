@@ -61,3 +61,14 @@ func (r *Repo) RevokeAccessKey(ctx context.Context, id uuid.UUID, ref string) er
 		return revokeKey(ctx, tx, id, ref, false)
 	})
 }
+
+// Enabled checks a client at dispatch time, independently of the credential
+// used to create a shared rule. No API key is stored in the automation queue.
+func (r *Repo) Enabled(ctx context.Context, id uuid.UUID) (bool, error) {
+	var enabled bool
+	err := r.pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM clients WHERE id=$1 AND disabled_at IS NULL)", id).Scan(&enabled)
+	if err != nil {
+		return false, fmt.Errorf("check enabled client: %w", err)
+	}
+	return enabled, nil
+}

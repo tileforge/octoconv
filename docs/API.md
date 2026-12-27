@@ -143,6 +143,71 @@ bytes in storage after the index hides the file. Subsequent saves, uploads
 and folder creation retry removal of up to four pending objects. Abandoned
 write reservations become eligible after ten minutes.
 
+## Library automation
+
+On `GET /v1/formats`, `X-Octoconv-Automations: v1` indicates rule management
+for the current authenticated client. Library writers share rules and the
+submission journal. Viewers and clients on older installations cannot manage
+rules. The caller never supplies a client ID, file key, callback or credentials
+for the background processor.
+
+| Request | Effect |
+|---|---|
+| `GET /v1/library/rules` | List the client's rules and recent runs, newest runs first |
+| `POST /v1/library/rules` | Create a rule and return its generated ID and revision |
+| `PUT /v1/library/rules/{rule_id}` | Replace the rule with all fields and its current `version` UUID |
+| `DELETE /v1/library/rules/{rule_id}?version=…` | Delete the rule and preserve its recent history |
+
+For example, to convert newly uploaded JPEG files in any folder to WebP,
+send this JSON to the create endpoint.
+
+```json
+{
+  "name": "WebP for web",
+  "event": "upload",
+  "folder_id": "",
+  "source": "jpg",
+  "operation": "convert",
+  "target": "webp",
+  "workflow": "",
+  "enabled": true
+}
+```
+
+Use `upload` for a direct upload, `source` or `result` for a copy saved
+from a job, and `move` for a file entering a different, nonempty folder ID.
+An empty folder ID on the first three events matches every folder, including
+unfiled items. Match the normalized source format. Direct uploads use the file
+extension as a routing hint. A matching library write returns
+`X-Octoconv-Rule-Matched: v1`. Read the journal to check admission.
+Renames, stars, pre-existing files and job completion never trigger rules.
+A new job result only enters the library through a separate explicit save.
+
+For a single action, select a supported `convert`, `render` or `sanitize`
+pair with default options. To use a workflow, set `operation` to the empty
+string, `workflow` to its exact granted `name@version`, and `source` and
+`target` to the chain's first input and last output. The server derives
+the deadline from the chain budget plus 15 minutes. Client status, grants,
+admission policy, file size and quotas are checked when dispatching the job.
+Disabling or editing a rule skips events still waiting for that version.
+Already claimed submissions and created jobs continue independently.
+A folder referenced by a rule must be detached from the rule before deletion.
+
+The library's conditional index write records the file and matching events
+together. One dispatcher per Core replica claims work. A startup scan and
+a two-minute recovery scan handle missed notifications. Up to 32 rules and
+64 waiting or starting submissions are allowed per client. A full queue
+records a rejection and leaves the file in the library. The journal also
+retains the last 50 settled submission records. A submitted job can later
+fail or expire. Use its `job_id` with the ordinary status endpoint.
+A claim without an acknowledgment after five minutes becomes `unknown`
+on a recovery pass. Inspect the job history before resubmitting manually.
+
+The first rule upgrades only that client's library index to schema 2.
+Upgrade all Core replicas before enabling rules. Earlier Core versions reject
+a version 2 index to avoid overwriting its rules and runs. Keep the library
+objects and index together when backing up the installation.
+
 ## Retained source files
 
 When `GET /v1/formats` advertises `X-Octoconv-Source-View: v1`, use
