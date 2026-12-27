@@ -80,5 +80,8 @@ class K6Test(unittest.TestCase):
         for panel in charts:
             self.assertEqual(panel["datasource"]["uid"], "octoconv")
             expr = panel["targets"][0]["expr"]
+            if "octoconv_queue_depth" in expr:
+                self.assertIn('queue!="webhook"', expr)
+                self.assertTrue(panel["title"].startswith("Conversion queues"))
             if "k6_" in expr:
                 self.assertIn("$run", expr)

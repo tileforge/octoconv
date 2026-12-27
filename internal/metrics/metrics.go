@@ -4,6 +4,7 @@ package metrics
 
 import (
 	"os"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -21,9 +22,12 @@ var (
 	}, []string{"engine", "status"})
 
 	jobDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{
-		Name:    "octoconv_job_duration_seconds",
-		Help:    "Wall-clock duration of a conversion attempt, labeled by engine and status.",
-		Buckets: prometheus.DefBuckets,
+		Name: "octoconv_job_duration_seconds",
+		Help: "Elapsed seconds for a legacy conversion attempt or a terminal protocol job, labeled by engine and status.",
+		// Retain every existing bound. Protocol workflows can take several
+		// attempts and include waits well above the default 10-second cap.
+		Buckets: append(slices.Clone(prometheus.DefBuckets),
+			15, 30, 45, 60, 90, 120, 180, 300, 600, 1200, 1800, 3600, 7200),
 	}, []string{"engine", "status"})
 
 	webhookDeliveries = promauto.NewCounterVec(prometheus.CounterOpts{

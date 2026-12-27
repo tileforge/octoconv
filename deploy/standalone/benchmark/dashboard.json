@@ -112,7 +112,7 @@
     {
       "id": 11,
       "type": "timeseries",
-      "title": "Protocol · queue depth by state",
+      "title": "Conversion queues · depth by state",
       "datasource": {"type": "prometheus", "uid": "octoconv"},
       "gridPos": {"x": 0, "y": 40, "w": 12, "h": 8},
       "fieldConfig": {"defaults": {"unit": "short", "min": 0, "custom": {"fillOpacity": 9, "lineWidth": 2}}, "overrides": []},
@@ -122,7 +122,7 @@
     {
       "id": 12,
       "type": "timeseries",
-      "title": "Protocol · peak waiting jobs by queue · 1 min",
+      "title": "Conversion queues · peak waiting jobs · 1 min",
       "datasource": {"type": "prometheus", "uid": "octoconv"},
       "gridPos": {"x": 12, "y": 40, "w": 12, "h": 8},
       "fieldConfig": {"defaults": {"unit": "short", "min": 0, "custom": {"fillOpacity": 9, "lineWidth": 2}}, "overrides": []},

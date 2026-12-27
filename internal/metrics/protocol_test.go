@@ -50,3 +50,35 @@ func TestProtocolQueuesWithoutAsynq(t *testing.T) {
 		t.Fatal("missing idle queue")
 	}
 }
+
+func TestProtocolDurationBuckets(t *testing.T) {
+	const engine, status = "cad", "done"
+	hist := jobDuration.WithLabelValues(engine, status).(prometheus.Histogram)
+	snapshot := func() map[float64]uint64 {
+		t.Helper()
+		var m dto.Metric
+		if err := hist.Write(&m); err != nil {
+			t.Fatal(err)
+		}
+		counts := make(map[float64]uint64)
+		for _, b := range m.GetHistogram().GetBucket() {
+			counts[b.GetUpperBound()] = b.GetCumulativeCount()
+		}
+		return counts
+	}
+	before := snapshot()
+	for _, seconds := range []time.Duration{1, 30, 90, 120, 600, 3600} {
+		RecordProtocolOutcome(nil, engine, status, seconds*time.Second)
+	}
+	after := snapshot()
+	for _, bound := range prometheus.DefBuckets {
+		if _, ok := after[bound]; !ok {
+			t.Errorf("lost existing bucket %g", bound)
+		}
+	}
+	for bound, want := range map[float64]uint64{10: 1, 30: 2, 60: 2, 90: 3, 120: 4, 600: 5, 3600: 6} {
+		if got := after[bound] - before[bound]; got != want {
+			t.Errorf("at %g seconds got %d observations, want %d", bound, got, want)
+		}
+	}
+}

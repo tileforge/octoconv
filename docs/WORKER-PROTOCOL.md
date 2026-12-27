@@ -482,7 +482,10 @@ committed terminal transition counts as a new outcome.
 | `octoconv_client_job_outcomes_total{client_id,engine,status}` | Outcomes with a client, using the existing bounded client label allocator |
 | `octoconv_queue_depth{queue,state}` | Pending, active and deferred retry counts by engine, including zeroes for idle engines |
 
-Duration uses PostgreSQL time. Jobs that never started contribute zero.
+Protocol duration uses PostgreSQL time. Jobs that never started contribute
+zero. The histogram retains the original buckets and adds finite bounds
+through two hours. Use `histogram_quantile` after all replicas have the
+new buckets and the query window has elapsed.
 The counters and histogram are local to the Core process handling a
 transition and reset on restart. Aggregate rates across replicas. For durable
 accounting use the transactional daily usage records. The benchmark's
@@ -492,8 +495,11 @@ Each Core queries the same protocol queues, so use `max` across replicas
 for depth. A scrape excludes expired work and paused queued jobs. Pending
 jobs are eligible by time, retries have a future `not_before`, and active
 jobs are already assigned. ImagePDF has a separate `imagepdf` queue.
-The webhook queue still comes from Asynq. If PostgreSQL is unavailable the
-collector omits the protocol gauges for that scrape.
+The webhook queue still comes from Asynq. If a queue has both sources,
+the gauge adds the two counts. A source that fails during a scrape is
+omitted. A remaining source can therefore show a partial count. On
+Standalone, all conversion queues currently use only Worker Protocol v2.
+A missing series indicates unavailable data, while an idle queue reports zero.
 
 ```promql
 sum by (engine, status) (rate(octoconv_job_outcomes_total[5m]))
