@@ -21,6 +21,8 @@ out of reports.
    against the pinned source. See [UI setup](../deploy/standalone/README.md#web-workspace)
    for access requirements.
 
+For sustained traffic, spikes and a live Grafana dashboard, see [Standalone k6 tests](STANDALONE-K6.md).
+
 ## Local load test
 
 Choose a unique Compose project with the `octoconv-bench-` prefix. On a fresh
