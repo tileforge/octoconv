@@ -22,7 +22,9 @@ func TestSheetSource(t *testing.T) {
 			in.ObjectKey = storage.InputKey(id, 0, in.Filename)
 			job := &jobs.Job{ID: id, SourceFormat: format, Status: jobs.StatusDone}
 			repo := &repeatRepoFake{fakeRepo: fakeRepo{getJob: job}, inputs: []jobs.Input{in}}
-			store := &repeatStoreFake{available: true, dataByKey: map[string][]byte{in.ObjectKey: data}}
+			store := &mediaStoreFake{}
+			store.available = true
+			store.dataByKey = map[string][]byte{in.ObjectKey: data}
 			srv, resolver := newTestServer(repo, store, &fakeQueue{})
 			job.ClientID = resolver.client.ID
 			router := srv.Routes()
@@ -40,7 +42,11 @@ func TestSheetSource(t *testing.T) {
 				return rec
 			}
 			const header = "X-Octoconv-Sheet-Source"
-			if get("/v1/formats", false, 200).Header().Get(header) != "v1" || get("/v1/formats", true, 200).Header().Get(header) != "" {
+			capabilities := get("/v1/formats", false, 200).Header()
+			if capabilities.Get("X-Octoconv-Media-Source") != "v1" {
+				t.Fatal("test requires a media-capable store")
+			}
+			if capabilities.Get(header) != "v1" || get("/v1/formats", true, 200).Header().Get(header) != "" {
 				t.Fatal("unexpected sheet capability")
 			}
 			prefix := "/v1/jobs/" + id.String()
@@ -58,7 +64,7 @@ func TestSheetSource(t *testing.T) {
 			repo.inputs[0] = in
 			repo.inputs[0].ObjectKey = storage.InputKey(uuid.New(), 0, in.Filename)
 			get(path, false, 404)
-			if store.reads != 0 {
+			if store.reads != 0 || store.probes != 0 || store.calls != 0 {
 				t.Fatal("invalid source accessed storage")
 			}
 			repo.inputs[0] = in
