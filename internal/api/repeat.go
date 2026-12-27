@@ -36,6 +36,9 @@ type repeatSource struct {
 }
 
 func (s *Server) loadRepeatSource(w http.ResponseWriter, r *http.Request) (repeatSource, bool) {
+	if id := chi.URLParam(r, "file_id"); id != "" {
+		return s.loadLibrarySource(w, r, id)
+	}
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		writeError(w, 400, errcode.InvalidRequest, "invalid job id")

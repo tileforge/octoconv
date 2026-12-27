@@ -23,6 +23,7 @@ type Total struct {
 type Usage struct {
 	Uploads   Total     `json:"uploads"`
 	Results   Total     `json:"results"`
+	Library   Total     `json:"library"`
 	Attempts  Total     `json:"attempts"`
 	SampledAt time.Time `json:"sampled_at"`
 }
@@ -51,7 +52,7 @@ func countObjects(ctx context.Context, objects iter.Seq[minio.ObjectInfo]) (Tota
 
 func (c *Client) Usage(ctx context.Context) (Usage, error) {
 	var usage Usage
-	for prefix, total := range map[string]*Total{"uploads/": &usage.Uploads, "results/": &usage.Results, "attempts/": &usage.Attempts} {
+	for prefix, total := range map[string]*Total{"uploads/": &usage.Uploads, "results/": &usage.Results, "attempts/": &usage.Attempts, "library/": &usage.Library} {
 		var err error
 		*total, err = countObjects(ctx, c.mc.ListObjectsIter(ctx, c.bucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true}))
 		if err != nil {

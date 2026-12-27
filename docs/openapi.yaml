@@ -287,6 +287,31 @@ components:
         uploads: {$ref: "#/components/schemas/StorageTotal"}
         results: {$ref: "#/components/schemas/StorageTotal"}
         attempts: {$ref: "#/components/schemas/StorageTotal"}
+        library: {$ref: "#/components/schemas/StorageTotal"}
+    LibraryEntry:
+      type: object
+      required: [id, version, kind, name, folder_id, favorite, size_bytes, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        version: {type: string, format: uuid}
+        kind: {type: string, enum: [folder, upload, source, result]}
+        name: {type: string}
+        folder_id: {type: string, description: Empty for unfiled entries.}
+        favorite: {type: boolean}
+        format: {type: string}
+        size_bytes: {type: integer, format: int64}
+        created_at: {type: string, format: date-time}
+    LibraryPage:
+      type: object
+      required: [files, folders, total, count, favorites, bytes, limit]
+      properties:
+        files: {type: array, items: {$ref: "#/components/schemas/LibraryEntry"}}
+        folders: {type: array, items: {$ref: "#/components/schemas/LibraryEntry"}}
+        count: {type: integer, description: All visible files.}
+        total: {type: integer, description: Files matching the active filters.}
+        favorites: {type: integer}
+        bytes: {type: integer, format: int64}
+        limit: {type: integer}
     QueuedJob:
       type: object
       additionalProperties: false
@@ -2549,6 +2574,325 @@ paths:
         "503":
           description: Source storage temporarily unavailable.
 
+  /v1/library:
+    get:
+      summary: Browse the authenticated client library, newest first
+      parameters:
+        - {name: folder, in: query, required: false, schema: {type: string}}
+        - {name: q, in: query, required: false, schema: {type: string}}
+        - {name: favorites, in: query, required: false, schema: {type: boolean}}
+        - {name: offset, in: query, required: false, schema: {type: integer}}
+      responses:
+        "200":
+          description: Success.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LibraryPage"}
+        "400":
+          description: Invalid request or missing file length.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Stale version, duplicate folder, nonempty folder or library at capacity.
+        "422":
+          description: Invalid name, folder or operation.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Storage temporarily unavailable.
+  /v1/library/folders:
+    post:
+      summary: Create an empty folder
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: {type: string}
+      responses:
+        "201":
+          description: Success.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LibraryEntry"}
+        "400":
+          description: Invalid selection or invalid JSON body. The JSON body has 1250 ms to arrive in full once the server starts reading it. A body still incomplete then is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Stale version, duplicate folder, nonempty folder or library at capacity.
+        "422":
+          description: Invalid name, folder or operation.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Storage temporarily unavailable.
+  /v1/library/files:
+    post:
+      summary: Save an independent copy of a job input or output
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [job_id, side, ordinal, folder_id]
+              properties:
+                job_id: {type: string, format: uuid}
+                side: {type: string, enum: [source, result]}
+                ordinal: {type: integer, minimum: 0}
+                folder_id: {type: string}
+      responses:
+        "201":
+          description: Success.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LibraryEntry"}
+        "400":
+          description: Invalid selection or invalid JSON body. The JSON body has 1250 ms to arrive in full once the server starts reading it. A body still incomplete then is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Stale version, duplicate folder, nonempty folder or library at capacity.
+        "413":
+          description: File exceeds the allowed size.
+        "422":
+          description: Invalid name, folder or operation.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Storage temporarily unavailable.
+  /v1/library/upload:
+    post:
+      summary: Upload a file with Content-Length and a percent-encoded UTF-8 filename
+      parameters:
+        - {name: X-Octoconv-Filename, in: header, required: true, schema: {type: string}}
+        - {name: folder, in: query, required: false, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        "201":
+          description: Success.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LibraryEntry"}
+        "400":
+          description: Invalid request or missing file length.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Stale version, duplicate folder, nonempty folder or library at capacity.
+        "413":
+          description: File exceeds the allowed size.
+        "422":
+          description: Invalid name, folder or operation.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Storage temporarily unavailable.
+  /v1/library/{file_id}:
+    put:
+      summary: Update a file or rename a folder with its current version
+      parameters:
+        - {name: file_id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, version, folder_id, favorite]
+              properties:
+                name: {type: string}
+                version: {type: string, format: uuid}
+                folder_id: {type: string}
+                favorite: {type: boolean}
+      responses:
+        "200":
+          description: Success.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LibraryEntry"}
+        "400":
+          description: Invalid selection or invalid JSON body. The JSON body has 1250 ms to arrive in full once the server starts reading it. A body still incomplete then is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Stale version, duplicate folder, nonempty folder or library at capacity.
+        "422":
+          description: Invalid name, folder or operation.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Storage temporarily unavailable.
+    delete:
+      summary: Delete a library copy or an empty folder
+      parameters:
+        - {name: file_id, in: path, required: true, schema: {type: string}}
+        - {name: version, in: query, required: true, schema: {type: string}}
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Stale version, duplicate folder, nonempty folder or library at capacity.
+        "422":
+          description: Invalid name, folder or operation.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Storage temporarily unavailable.
+  /v1/library/{file_id}/content:
+    get:
+      summary: Download an opaque attachment from the client library
+      parameters:
+        - {name: file_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: Success.
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Stale version, duplicate folder, nonempty folder or library at capacity.
+        "422":
+          description: Invalid name, folder or operation.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Storage temporarily unavailable.
+  /v1/library/{file_id}/jobs:
+    post:
+      summary: Submit a new job using a saved library file
+      description: Uses current conversion, upload and quota checks. The source copy stays in the library.
+      parameters:
+        - {name: file_id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [operation, target]
+              properties:
+                operation:
+                  type: string
+                target:
+                  type: string
+                preview:
+                  $ref: '#/components/schemas/ConversionPreview'
+                opts:
+                  type: object
+                  additionalProperties: true
+      responses:
+        "201":
+          description: >-
+            The create handler answers 201 for a workflow admission.
+            Repeat calls that handler. A repeat form has no workflow
+            field, so a repeat request takes the one-step result.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [job_id, status]
+                properties:
+                  job_id:
+                    type: string
+                    format: uuid
+                  status:
+                    type: string
+                    enum: [queued]
+        "202":
+          description: New queued task, same response shape as POST /v1/jobs
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobCreated"
+        "400":
+          description: Invalid selection, or invalid JSON body. The JSON body has 1250 ms to arrive in full once the server starts reading it; a body still incomplete then is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+        "401":
+          description: Invalid API key
+        "404":
+          description: Missing or foreign task
+        "409":
+          description: Task is not terminal or input set is unavailable
+        "413":
+          description: Original sources exceed repeat or normal intake limits
+        "415":
+          description: Unsupported content type
+        "422":
+          description: Current conversion, options or input validation rejected the request
+        "429":
+          description: Request rate or repeat preparation capacity exhausted
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          description: Repository failure
+        "501":
+          description: Repeat unavailable on this server
+        "503":
+          description: Source storage temporarily unavailable or admission paused before a repeat.
+          headers:
+            Retry-After: {schema: {type: integer}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /v1/jobs/{id}/repeat:
     parameters:
       - in: path
@@ -3454,6 +3798,9 @@ paths:
             X-Octoconv-Media-Source:
               description: Signed playback links for retained primary audio and video inputs.
               schema: {type: string, enum: [v1]}
+            X-Octoconv-Library:
+              description: Client file library access. Read-only sessions see saved results.
+              schema: {type: string, enum: [read, write]}
             X-Octoconv-EPUB-Source:
               description: Read retained primary EPUB inputs for an owned job.
               schema: {type: string, enum: [v1]}

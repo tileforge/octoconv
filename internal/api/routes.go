@@ -97,6 +97,18 @@ func (s *Server) Routes() chi.Router {
 			r.Use(s.inspectRateLimit())
 			r.Post("/inspect", s.handleInspect)
 		})
+		r.Group(func(r chi.Router) {
+			r.Use(s.libraryGate)
+			r.Get("/library", s.listLibrary)
+			r.Post("/library/folders", s.createFolder)
+			r.Post("/library/files", s.saveLibrary)
+			r.Post("/library/upload", s.uploadLibrary)
+			r.Get("/library/{file_id}/content", s.downloadLibrary)
+			r.Put("/library/{file_id}", s.updateLibrary)
+			r.Delete("/library/{file_id}", s.deleteLibrary)
+
+		})
+		r.Post("/library/{file_id}/jobs", s.handleRepeat)
 		r.Get("/jobs", s.handleListJobs)
 		r.Get("/jobs/{id}", s.handleGetJob)
 		r.Get("/jobs/{id}/workflow", s.handleJobWorkflow)
