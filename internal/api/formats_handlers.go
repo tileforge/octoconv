@@ -28,6 +28,9 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 			access = "read"
 		}
 		w.Header().Set("X-Octoconv-Library", access)
+		if !lib.ReadOnly && s.automation != nil {
+			w.Header().Set("X-Octoconv-Automations", "v1")
+		}
 	}
 	if s.mediaSourceAllowed(r) {
 		w.Header().Set("X-Octoconv-Media-Source", "v1")

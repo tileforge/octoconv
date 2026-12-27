@@ -29,10 +29,12 @@ type repeatStorage interface {
 }
 
 type repeatSource struct {
-	job    *jobs.Job
-	inputs []jobs.Input
-	store  repeatStorage
-	paths  []string
+	job      *jobs.Job
+	inputs   []jobs.Input
+	store    repeatStorage
+	paths    []string
+	workflow string
+	deadline string
 }
 
 func (s *Server) loadRepeatSource(w http.ResponseWriter, r *http.Request) (repeatSource, bool) {
@@ -196,6 +198,13 @@ func (s *Server) handleRepeat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 422, errcode.InvalidRequest, "conversion cannot consume original attachments")
 		return
 	}
+	s.submitStored(w, r, source, engine, uploadLimit, request.Operation, target, forwardOpts, request.Preview)
+}
+
+// Both manual and automatic submissions stage through the ordinary intake.
+// This keeps signature checks, current quotas and task ownership identical.
+func (s *Server) submitStored(w http.ResponseWriter, r *http.Request, source repeatSource, engine string, uploadLimit int64, operation, target string, opts, preview json.RawMessage) {
+	ctx := r.Context()
 	var total int64
 	for index, in := range source.inputs {
 		if in.Ordinal != index || in.SizeBytes < 0 || in.SizeBytes > min(uploadLimit, 100<<20)-total || len(in.Filename) > maxInputFilenameBytes || strings.ContainsAny(in.Filename, "\r\n") {
@@ -262,7 +271,7 @@ func (s *Server) handleRepeat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	body, contentType, err := repeatMultipart(source, files, request.Operation, target, forwardOpts, request.Preview)
+	body, contentType, err := repeatMultipart(source, files, operation, target, opts, preview)
 	if err != nil {
 		writeError(w, 500, errcode.InternalError, "failed to prepare request")
 		return
@@ -329,7 +338,7 @@ func repeatForwardedSource(job *jobs.Job) string {
 func repeatMultipart(source repeatSource, files []*os.File, operation, target string, opts, preview json.RawMessage) (io.Reader, string, error) {
 	var buffer bytes.Buffer
 	writer := multipart.NewWriter(&buffer)
-	for _, field := range [][2]string{{"operation", operation}, {"source", repeatForwardedSource(source.job)}, {"target", target}, {"opts", string(opts)}, {"preview", string(preview)}} {
+	for _, field := range [][2]string{{formFieldWorkflow, source.workflow}, {formFieldDeadline, source.deadline}, {"operation", operation}, {"source", repeatForwardedSource(source.job)}, {"target", target}, {"opts", string(opts)}, {"preview", string(preview)}} {
 		if field[1] != "" {
 			if err := writer.WriteField(field[0], field[1]); err != nil {
 				return nil, "", err

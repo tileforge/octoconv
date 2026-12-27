@@ -100,6 +100,10 @@ func (s *Server) Routes() chi.Router {
 		r.Group(func(r chi.Router) {
 			r.Use(s.libraryGate)
 			r.Get("/library", s.listLibrary)
+			r.Get("/library/rules", s.listAutomation)
+			r.Post("/library/rules", s.createAutomation)
+			r.Put("/library/rules/{rule_id}", s.editAutomation)
+			r.Delete("/library/rules/{rule_id}", s.deleteAutomation)
 			r.Post("/library/folders", s.createFolder)
 			r.Post("/library/files", s.saveLibrary)
 			r.Post("/library/upload", s.uploadLibrary)

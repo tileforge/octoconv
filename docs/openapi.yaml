@@ -288,6 +288,39 @@ components:
         results: {$ref: "#/components/schemas/StorageTotal"}
         attempts: {$ref: "#/components/schemas/StorageTotal"}
         library: {$ref: "#/components/schemas/StorageTotal"}
+    AutomationRule:
+      type: object
+      required: [id, version, name, event, folder_id, enabled, source, operation, target, workflow]
+      properties:
+        id: {type: string, format: uuid}
+        version: {type: string, format: uuid}
+        name: {type: string}
+        event: {type: string, enum: [upload, source, result, move]}
+        folder_id: {type: string, description: Empty matches every folder except for move rules which require a destination.}
+        enabled: {type: boolean}
+        source: {type: string}
+        operation: {type: string, description: convert or render or sanitize. Empty for a workflow.}
+        target: {type: string}
+        workflow: {type: string, description: Granted name@version or empty for a single operation.}
+    AutomationRun:
+      type: object
+      required: [id, rule, file_id, filename, created_at, state]
+      properties:
+        id: {type: string, format: uuid}
+        rule: {$ref: "#/components/schemas/AutomationRule"}
+        file_id: {type: string, format: uuid}
+        filename: {type: string}
+        created_at: {type: string, format: date-time}
+        started_at: {type: string, format: date-time}
+        state: {type: string, enum: [queued, starting, submitted, skipped, rejected, unknown]}
+        reason: {type: string}
+        job_id: {type: string, format: uuid}
+    AutomationLog:
+      type: object
+      required: [rules, runs]
+      properties:
+        rules: {type: array, items: {$ref: "#/components/schemas/AutomationRule"}}
+        runs: {type: array, items: {$ref: "#/components/schemas/AutomationRun"}}
     LibraryEntry:
       type: object
       required: [id, version, kind, name, folder_id, favorite, size_bytes, created_at]
@@ -2606,6 +2639,145 @@ paths:
           $ref: "#/components/responses/InternalError"
         "503":
           description: Storage temporarily unavailable.
+  /v1/library/rules:
+    get:
+      summary: List rules and recent automatic submissions for the current client
+      responses:
+        "200":
+          description: Success.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AutomationLog"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Concurrent edit, duplicate rule or capacity limit.
+        "422":
+          description: Invalid rule, workflow reference or format pair.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Service temporarily unavailable.
+    post:
+      summary: Create a library processing rule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, event, folder_id, enabled, source, operation, target, workflow]
+              properties:
+                name: {type: string}
+                event: {type: string, enum: [upload, source, result, move]}
+                folder_id: {type: string}
+                enabled: {type: boolean}
+                source: {type: string}
+                operation: {type: string}
+                target: {type: string}
+                workflow: {type: string}
+      responses:
+        "201":
+          description: Success.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AutomationRule"}
+        "400":
+          description: Invalid JSON body. The JSON body has 1250 ms to arrive in full once the server starts reading it. A body still incomplete then is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Concurrent edit, duplicate rule or capacity limit.
+        "422":
+          description: Invalid rule, workflow reference or format pair.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Service temporarily unavailable.
+  /v1/library/rules/{rule_id}:
+    put:
+      summary: Replace a rule using its current version
+      parameters:
+        - {name: rule_id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, event, folder_id, enabled, source, operation, target, workflow, version]
+              properties:
+                name: {type: string}
+                event: {type: string, enum: [upload, source, result, move]}
+                folder_id: {type: string}
+                enabled: {type: boolean}
+                source: {type: string}
+                operation: {type: string}
+                target: {type: string}
+                workflow: {type: string}
+                version: {type: string, format: uuid}
+      responses:
+        "200":
+          description: Success.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AutomationRule"}
+        "400":
+          description: Invalid JSON body. The JSON body has 1250 ms to arrive in full once the server starts reading it. A body still incomplete then is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Concurrent edit, duplicate rule or capacity limit.
+        "422":
+          description: Invalid rule, workflow reference or format pair.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Service temporarily unavailable.
+    delete:
+      summary: Delete a rule using its current version
+      parameters:
+        - {name: rule_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: version, in: query, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "204":
+          description: Success.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Concurrent edit, duplicate rule or capacity limit.
+        "422":
+          description: Invalid rule, workflow reference or format pair.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Service temporarily unavailable.
   /v1/library/folders:
     post:
       summary: Create an empty folder
@@ -2662,6 +2834,10 @@ paths:
       responses:
         "201":
           description: Success.
+          headers:
+            X-Octoconv-Rule-Matched:
+              description: At least one rule matched. See the automation journal for admission status.
+              schema: {type: string, enum: [v1]}
           content:
             application/json:
               schema: {$ref: "#/components/schemas/LibraryEntry"}
@@ -2699,6 +2875,10 @@ paths:
       responses:
         "201":
           description: Success.
+          headers:
+            X-Octoconv-Rule-Matched:
+              description: At least one rule matched. See the automation journal for admission status.
+              schema: {type: string, enum: [v1]}
           content:
             application/json:
               schema: {$ref: "#/components/schemas/LibraryEntry"}
@@ -2743,6 +2923,10 @@ paths:
       responses:
         "200":
           description: Success.
+          headers:
+            X-Octoconv-Rule-Matched:
+              description: At least one rule matched. See the automation journal for admission status.
+              schema: {type: string, enum: [v1]}
           content:
             application/json:
               schema: {$ref: "#/components/schemas/LibraryEntry"}
@@ -3797,6 +3981,9 @@ paths:
               schema: {type: string, enum: [v1]}
             X-Octoconv-Media-Source:
               description: Signed playback links for retained primary audio and video inputs.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Automations:
+              description: Manage shared client rules for library events.
               schema: {type: string, enum: [v1]}
             X-Octoconv-Library:
               description: Client file library access. Read-only sessions see saved results.

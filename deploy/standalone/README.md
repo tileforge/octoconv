@@ -310,6 +310,17 @@ Existing PDF results open immediately. PDF.js displays static pages and
 slides using the layout and fonts available to LibreOffice. The browser
 limit is 64 MiB per buffered file. Standard quotas and retention apply.
 
+Under **Библиотека → Автоматизация**, create a rule for uploads, saved job
+inputs or results, or moves into a folder. Choose an operation or an exact
+workflow version granted to the client. Enable the rule explicitly. Existing
+files stay untouched. Follow **Журнал запусков** to the created job.
+
+Core runs the dispatcher automatically, even with the browser closed.
+There is no new container or service credential. All Core replicas must be
+upgraded before creating a rule. This upgrades the client's library index to
+schema 2, which earlier Core versions cannot read. See [library automation](../../docs/API.md#library-automation)
+for limits and recovery.
+
 Open **Библиотека** to upload files or use **Сохранить в библиотеку**
 in job details. The client shares one library, including favorites.
 Read-only sessions see folders and saved results. Downloads and jobs

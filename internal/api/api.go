@@ -145,6 +145,7 @@ type HealthDeps struct {
 
 // Server holds the API dependencies and configuration.
 type Server struct {
+	automation      *automationRunner
 	accounts        *accounts.Store
 	workspaceOrigin string
 	diagnostics     *diagnostics.Reporter

@@ -49,6 +49,7 @@ type Store interface {
 }
 
 type Entry struct {
+	Matched  bool      `json:"-"`
 	ID       string    `json:"id"`
 	Version  string    `json:"version"`
 	Name     string    `json:"name"`
@@ -74,6 +75,8 @@ type Filter struct {
 	Offset           int
 }
 type catalog struct {
+	Rules   []Rule           `json:"rules,omitempty"`
+	Runs    []Run            `json:"runs,omitempty"`
 	Schema  int              `json:"schema"`
 	Entries map[string]Entry `json:"entries"`
 	// A reservation is not visible to readers. Failed copies and deletes
@@ -103,10 +106,10 @@ func (l Library) read(ctx context.Context) (catalog, string, error) {
 		return catalog{}, "", err
 	}
 	if etag == "" && len(data) == 0 {
-		return catalog{1, make(map[string]Entry), make(map[string]time.Time)}, "", nil
+		return catalog{Schema: 1, Entries: make(map[string]Entry), Pending: make(map[string]time.Time)}, "", nil
 	}
 	var c catalog
-	if etag == "" || json.Unmarshal(data, &c) != nil || c.Schema != 1 || c.Entries == nil || c.Pending == nil {
+	if etag == "" || json.Unmarshal(data, &c) != nil || (c.Schema != 1 && c.Schema != 2) || c.Entries == nil || c.Pending == nil {
 		return catalog{}, "", errors.New("invalid library index")
 	}
 	for id, e := range c.Entries {
@@ -118,7 +121,7 @@ func (l Library) read(ctx context.Context) (catalog, string, error) {
 }
 
 // CAS retries only pure metadata changes. The copy or upload runs once.
-func (l Library) change(ctx context.Context, fn func(catalog) error) error {
+func (l Library) change(ctx context.Context, fn func(*catalog) error) error {
 	if l.ReadOnly {
 		return ErrMissing
 	}
@@ -127,7 +130,7 @@ func (l Library) change(ctx context.Context, fn func(catalog) error) error {
 		if err != nil {
 			return err
 		}
-		if err = fn(c); err != nil {
+		if err = fn(&c); err != nil {
 			return err
 		}
 		if len(c.Entries)+len(c.Pending) > MaxEntries {
@@ -231,13 +234,13 @@ func (c catalog) put(e Entry) error {
 
 func (l Library) CreateFolder(ctx context.Context, name string) (Entry, error) {
 	e := Entry{ID: uuid.NewString(), Version: uuid.NewString(), Name: name, Kind: Folder, Created: time.Now().UTC()}
-	err := l.change(ctx, func(c catalog) error { return c.put(e) })
+	err := l.change(ctx, func(c *catalog) error { return c.put(e) })
 	return e, err
 }
 
 func (l Library) Update(ctx context.Context, id, version, name, folder string, favorite bool) (Entry, error) {
 	var updated Entry
-	err := l.change(ctx, func(c catalog) error {
+	err := l.change(ctx, func(c *catalog) error {
 		e, ok := c.Entries[id]
 		if !ok {
 			return ErrMissing
@@ -248,9 +251,16 @@ func (l Library) Update(ctx context.Context, id, version, name, folder string, f
 		if e.Kind != Folder && !strings.EqualFold(path.Ext(name), path.Ext(e.Name)) {
 			return ErrInvalid
 		}
+		moved := e.Kind != Folder && e.FolderID != folder && folder != ""
 		e.Name, e.FolderID, e.Favorite, e.Version = name, folder, favorite, uuid.NewString()
+		if err := c.put(e); err != nil {
+			return err
+		}
+		if moved {
+			e.Matched = c.emit(e, Moved)
+		}
 		updated = e
-		return c.put(e)
+		return nil
 	})
 	return updated, err
 }
@@ -282,12 +292,12 @@ func (l Library) discard(ctx context.Context, id string) {
 	if l.Store.Remove(ctx, l.Key(id)) != nil {
 		return
 	}
-	_ = l.change(ctx, func(c catalog) error { delete(c.Pending, id); return nil })
+	_ = l.change(ctx, func(c *catalog) error { delete(c.Pending, id); return nil })
 }
 
 func (l Library) Delete(ctx context.Context, id, version string) error {
 	file := false
-	err := l.change(ctx, func(c catalog) error {
+	err := l.change(ctx, func(c *catalog) error {
 		e, ok := c.Entries[id]
 		if !ok {
 			return ErrMissing
@@ -296,6 +306,11 @@ func (l Library) Delete(ctx context.Context, id, version string) error {
 			return ErrConflict
 		}
 		if e.Kind == Folder {
+			for _, rule := range c.Rules {
+				if rule.FolderID == id {
+					return ErrFolderUsed
+				}
+			}
 			for _, other := range c.Entries {
 				if other.FolderID == id {
 					return ErrNotEmpty
@@ -322,7 +337,7 @@ func (l Library) Add(ctx context.Context, e Entry, write func(string) error) (En
 		return Entry{}, ErrInvalid
 	}
 	e.ID, e.Version, e.Created = uuid.NewString(), uuid.NewString(), time.Now().UTC()
-	err := l.change(ctx, func(c catalog) error {
+	err := l.change(ctx, func(c *catalog) error {
 		if e.FolderID != "" && c.Entries[e.FolderID].Kind != Folder {
 			return ErrMissing
 		}
@@ -342,12 +357,16 @@ func (l Library) Add(ctx context.Context, e Entry, write func(string) error) (En
 		l.discard(ctx, e.ID)
 		return Entry{}, fmt.Errorf("library object size mismatch")
 	}
-	err = l.change(ctx, func(c catalog) error {
+	err = l.change(ctx, func(c *catalog) error {
 		if _, ok := c.Pending[e.ID]; !ok {
 			return ErrConflict
 		}
 		delete(c.Pending, e.ID)
-		return c.put(e)
+		if err := c.put(e); err != nil {
+			return err
+		}
+		e.Matched = c.emit(e, e.Kind)
+		return nil
 	})
 	return e, err
 }

@@ -70,13 +70,46 @@ func TestLibraryStorage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, err = l.SaveRule(ctx, library.Rule{Name: "Book", Event: library.Source, Source: "md", Target: "epub", Operation: "convert", Enabled: true, FolderID: folder.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
 	input := InputKey(uuid.New(), 0, "test.md")
 	content := []byte("Пример")
 	if err = c.Upload(ctx, input, bytes.NewReader(content), int64(len(content)), "text/plain"); err != nil {
 		t.Fatal(err)
 	}
-	file, err := l.Add(ctx, library.Entry{Kind: library.Source, Name: "test.md", Size: int64(len(content)), FolderID: folder.ID}, func(dst string) error { return c.Copy(ctx, input, dst) })
+	file, err := l.Add(ctx, library.Entry{Kind: library.Source, Format: "md", Name: "test.md", Size: int64(len(content)), FolderID: folder.ID}, func(dst string) error { return c.Copy(ctx, input, dst) })
 	if err != nil {
+		t.Fatal(err)
+	}
+	seen := false
+	if err := c.WalkLibraries(ctx, func(id uuid.UUID) bool {
+		if id == l.Client {
+			seen = true
+		}
+		return true
+	}); err != nil || !seen {
+		t.Fatalf("recovery scan did not find the library: %v", err)
+	}
+	// Two replicas may observe the same pending event through wakeup and scan.
+	type result struct {
+		run   library.Run
+		found bool
+		err   error
+	}
+	claims := make(chan result, 2)
+	for range 2 {
+		go func() { r, found, err := l.Claim(ctx); claims <- result{r, found, err} }()
+	}
+	a, b := <-claims, <-claims
+	if a.err != nil || b.err != nil || a.found == b.found {
+		t.Fatalf("expected exactly one claim: %+v %+v", a, b)
+	}
+	if !a.found {
+		a = b
+	}
+	if err := l.Finish(ctx, a.run.ID, library.Submitted, "", uuid.NewString()); err != nil {
 		t.Fatal(err)
 	}
 	if err = c.Remove(ctx, input); err != nil {
