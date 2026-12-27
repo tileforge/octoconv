@@ -118,6 +118,10 @@ a client ID or storage key.
 | `DELETE /v1/library/{file_id}?version=…` | Delete the selected copy or an empty folder. Does not delete job files. |
 | `POST /v1/library/{file_id}/jobs` | Start a job with the same JSON fields as an input repeat. Core stages a fresh input and applies normal admission, format, option and quota checks. |
 
+For example, submit `{"operation":"archive","target":"zip"}` to the library
+job endpoint to pack the saved file with its current name. This requires
+the archive worker. The original library file is unchanged.
+
 Use an empty string for `folder_id` outside folders. On 409 refresh the
 listing before another edit. Conflicts also include duplicate folder names,
 nonempty folders and capacity exhaustion. Do not automatically retry

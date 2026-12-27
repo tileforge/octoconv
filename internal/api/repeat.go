@@ -164,7 +164,13 @@ func (s *Server) handleRepeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := convert.NormalizeFormat(request.Target)
-	engine, _, ok, err := s.resolveJobPair(ctx, request.Operation, source.job.SourceFormat, target)
+	format := source.job.SourceFormat
+	// Packing accepts the virtual "files" source. Keep the member's own
+	// format and filename intact for normal multipart intake.
+	if chi.URLParam(r, "file_id") != "" && request.Operation == convert.OperationArchive {
+		format = archiveSourceFormat
+	}
+	engine, _, ok, err := s.resolveJobPair(ctx, request.Operation, format, target)
 	if err != nil {
 		writeError(w, 500, errcode.InternalError, "failed to check conversion")
 		return

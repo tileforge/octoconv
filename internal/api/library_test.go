@@ -70,6 +70,19 @@ func (s *libraryStoreFake) Copy(_ context.Context, from, to string) error {
 	s.dataByKey[to] = bytes.Clone(data)
 	return nil
 }
+func (s *libraryStoreFake) ObjectExists(_ context.Context, key string) (bool, error) {
+	_, ok := s.dataByKey[key]
+	return ok, nil
+}
+
+func (s *libraryStoreFake) Download(_ context.Context, key string) (io.ReadCloser, error) {
+	data, ok := s.dataByKey[key]
+	if !ok {
+		return nil, storage.ErrNotFound
+	}
+	return io.NopCloser(bytes.NewReader(data)), nil
+}
+
 func (s *libraryStoreFake) ObjectSize(_ context.Context, key string) (int64, error) {
 	b, ok := s.dataByKey[key]
 	if !ok {
@@ -273,5 +286,42 @@ func TestLibraryAttachmentReusable(t *testing.T) {
 	post(item.ID+"/jobs", `{"operation":"convert","target":"webp"}`, 202)
 	if item.Format != "png" || repo.created == nil || repo.created.SourceFormat != "png" || repo.created.TargetFormat != "webp" {
 		t.Fatal("attached PNG was not independently reusable")
+	}
+}
+
+func TestLibraryArchive(t *testing.T) {
+	repo := &repeatRepoFake{}
+	store := libraryFake()
+	srv, resolver := newTestServer(repo, store, &fakeQueue{})
+	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch()})
+	lib := library.Library{Client: resolver.client.ID, Store: store}
+	data := "saved note"
+	e, err := lib.Add(t.Context(), library.Entry{Kind: library.Upload, Name: "note.txt", Format: "txt", Size: int64(len(data))}, func(key string) error {
+		return store.Upload(t.Context(), key, strings.NewReader(data), int64(len(data)), "")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := srv.Routes()
+	pack := func(want int) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/v1/library/"+e.ID+"/jobs", strings.NewReader(`{"operation":"archive","target":"zip"}`))
+		router.ServeHTTP(rec, authed(req))
+		if rec.Code != want {
+			t.Fatalf("status %d, want %d: %.150s", rec.Code, want, rec.Body.String())
+		}
+	}
+	pack(202)
+	if repo.created == nil || repo.created.SourceFormat != archiveSourceFormat || repo.created.Operation != "archive" ||
+		repo.created.TargetFormat != "zip" || len(repo.created.Inputs) != 1 || repo.created.Inputs[0].Filename != "note.txt" ||
+		repo.created.Inputs[0].Format != "txt" || string(store.dataByKey[repo.created.Inputs[0].ObjectKey]) != data {
+		t.Fatal("archive must contain the exact saved file")
+	}
+	delete(store.dataByKey, lib.Key(e.ID))
+	repo.created = nil
+	pack(409)
+	if repo.created != nil {
+		t.Fatal("missing object admitted")
 	}
 }
