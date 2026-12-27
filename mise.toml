@@ -14,6 +14,10 @@ run = "./octoconv install"
 description = "Start Standalone with the pinned operator UI built from source"
 run = "./octoconv install --ui-source"
 
+[tasks."test:load"]
+description = "Measure end-to-end jobs in a disposable local Standalone installation"
+run = "python3 -I scripts/standalone_load.py"
+
 [tasks."smoke:ui"]
 description = "Check UI, API proxy and a ZIP conversion on a disposable installation"
 run = "cd deploy/standalone && bash smoke.sh --ui"
