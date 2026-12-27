@@ -1,0 +1,80 @@
+"""Run the k6 orchestration tests without a Docker daemon."""
+from contextlib import nullcontext, redirect_stdout
+from io import StringIO
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import standalone_k6 as bench
+
+
+class K6Test(unittest.TestCase):
+    def test_inputs_use_real_fixtures(self):
+        for kind in bench.load.CASES:
+            payload = bench.payload(kind, 0, "abc")
+            self.assertEqual(payload["kind"], kind)
+            self.assertTrue(payload["mime"].startswith("multipart/form-data; boundary="))
+            self.assertTrue(payload["body"])
+
+    @patch.object(bench.subprocess, "check_output", return_value="runner\n")
+    def test_pinned_network_and_no_credential_argument(self, create):
+        with self.assertRaises(ValueError):
+            bench.create("unrelated")
+        self.assertEqual(bench.create("b" * 64), "runner")
+        command = create.call_args.args[0]
+        self.assertIn("container:" + "b" * 64, command)
+        self.assertIn("--read-only", command)
+        self.assertIn("--tmpfs", command)
+        self.assertNotIn("docker.sock", " ".join(command))
+
+    @patch.object(bench, "query", return_value=0)
+    @patch.object(bench.load, "check_project", return_value=(8080, "files.localhost:19100"))
+    @patch.object(bench.load, "containers", return_value=["a", "b"])
+    @patch.object(bench.load, "client")
+    def test_missing_metrics_blocks_load_before_issuing_key(self, client, *_):
+        with self.assertRaises(SystemExit):
+            bench.run("octoconv-bench-test", {})
+        client.assert_not_called()
+
+    @patch.object(bench, "query", return_value=1)
+    @patch.object(bench.load, "check_project", return_value=(8080, "files.localhost:19100"))
+    @patch.object(bench.load, "containers", return_value=["a", "b"])
+    @patch.object(bench.load, "compose", return_value="a")
+    @patch.object(bench.load, "client", return_value=nullcontext("private"))
+    @patch.object(bench, "create", return_value="runner")
+    @patch.object(bench.subprocess, "run")
+    def test_interrupt_discards_only_test_container(self, run, *_):
+        run.side_effect = [KeyboardInterrupt(), None]
+        with self.assertRaises(KeyboardInterrupt):
+            bench.run("octoconv-bench-test", {"profile": "smoke"})
+        launch, cleanup = run.call_args_list
+        self.assertNotIn("private", str(launch.args))
+        self.assertEqual(json.loads(launch.kwargs["input"])["key"], "private")
+        self.assertEqual(cleanup.args[0], ["docker", "rm", "-f", "runner"])
+
+    @patch.object(bench, "run")
+    @patch.object(bench, "query")
+    def test_failed_threshold_or_missing_write_preserves_summary(self, query, run):
+        for status, observed in ((99, 1), (0, None), (0, 2)):
+            run.return_value = {"exit_code": status, "verified": 1, "iterations": 1}
+            query.return_value = observed
+            with tempfile.TemporaryDirectory() as root:
+                path = Path(root) / "out.json"
+                argv = ["k6", "--project", "octoconv-bench-test", "--output", str(path)]
+                with patch("sys.argv", argv), redirect_stdout(StringIO()), self.assertRaises(SystemExit):
+                    bench.main()
+                self.assertEqual(json.loads(path.read_text())["prometheus_verified"], observed)
+                with patch("sys.argv", argv), self.assertRaises(FileExistsError):
+                    bench.main()
+
+    def test_dashboard_filters_job_series_by_run(self):
+        dashboard = bench.load.DEPLOY / "benchmark/dashboard.json"
+        charts = json.loads(dashboard.read_text())["panels"]
+        self.assertEqual(len(charts), 8)
+        for panel in charts:
+            self.assertEqual(panel["datasource"]["uid"], "octoconv")
+            expr = panel["targets"][0]["expr"]
+            if "k6_" in expr:
+                self.assertIn("$run", expr)

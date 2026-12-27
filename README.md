@@ -161,6 +161,7 @@ mise from a dedicated checkout. They use the same Docker volumes and
 | `mise run up:ui` | Build and start the pinned UI locally. Add engines with `mise run up:ui -- --profiles image,av,cad` on first install. |
 | `mise run smoke:ui` | Check the UI and a ZIP conversion on a disposable installation |
 | [`mise run test:load`](docs/STANDALONE-READINESS.md) | Measure conversions and verify results on a disposable local installation |
+| [`mise run test:k6`](docs/STANDALONE-K6.md) | Run local k6 scenarios and inspect results in Grafana |
 | [`mise run workers:manage`](deploy/standalone/README.md#manage-local-workers-in-the-workspace) | Connect the host installer to the workspace for local worker installs and updates |
 | `mise run status` | List containers and worker sessions |
 | `mise run backup` | [Stop the stack, encrypt a snapshot and restart](deploy/standalone/BACKUP.md) |

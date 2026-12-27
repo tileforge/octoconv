@@ -1,0 +1,64 @@
+# Disposable benchmarks only. No host ports for metrics or remote write.
+services:
+  core:
+    networks:
+      monitor:
+        ipv4_address: "${STANDALONE_SUBNET_PREFIX:-10.232.254}.98"
+    environment:
+      METRICS_ADDR: "${STANDALONE_SUBNET_PREFIX:-10.232.254}.98:9090"
+      RATE_LIMIT_IP_RPM: "${BENCH_IP_RPM:-60}"
+      RATE_LIMIT_CLIENT_RPM: "${BENCH_CLIENT_RPM:-120}"
+  ui:
+    networks:
+      - ingest
+  prometheus:
+    image: prom/prometheus:v3.13.1@sha256:3c42b892cf723fa54d2f262c37a0e1f80aa8c8ddb1da7b9b0df9455a35a7f893
+    command:
+      - --config.file=/etc/prometheus/bench.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=1d
+      - --storage.tsdb.retention.size=512MB
+      - --web.enable-remote-write-receiver
+    networks: [monitor, ingest]
+    volumes:
+      - ./benchmark/prometheus.yml:/etc/prometheus/bench.yml:ro
+      - bench-series:/prometheus
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+  grafana:
+    image: grafana/grafana@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
+    ports:
+      - "127.0.0.1:${BENCH_GRAFANA_PORT:-33000}:3000"
+    networks: [monitor, dashboard]
+    environment:
+      GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION: "true"
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    volumes:
+      - ./benchmark/source.yml:/etc/grafana/provisioning/datasources/bench.yml:ro
+      - ./benchmark/provider.yml:/etc/grafana/provisioning/dashboards/bench.yml:ro
+      - ./benchmark/dashboard.json:/etc/grafana/bench/standalone.json:ro
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+networks:
+  monitor:
+    internal: true
+    ipam:
+      config: [{subnet: "${STANDALONE_SUBNET_PREFIX:-10.232.254}.96/28"}]
+  ingest:
+    internal: true
+    ipam:
+      config: [{subnet: "${STANDALONE_SUBNET_PREFIX:-10.232.254}.112/28"}]
+  # Docker only publishes host ports on a non-internal bridge.
+  dashboard:
+    ipam:
+      config: [{subnet: "${STANDALONE_SUBNET_PREFIX:-10.232.254}.128/28"}]
+volumes:
+  bench-series:
