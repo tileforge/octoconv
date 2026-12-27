@@ -29,6 +29,7 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Octoconv-Source-View", "v1")
 		w.Header().Set("X-Octoconv-Text-Source", "v1")
 		w.Header().Set("X-Octoconv-Sheet-Source", "v1")
+		w.Header().Set("X-Octoconv-EPUB-Source", "v1")
 	}
 	if _, ok := s.catalog.(availabilityCatalog); ok {
 		w.Header().Set("X-Octoconv-Capabilities", "v1")

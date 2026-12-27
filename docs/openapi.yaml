@@ -2515,13 +2515,14 @@ paths:
     get:
       tags: [Jobs]
       operationId: getJobSource
-      summary: Read an owned job's retained primary image, PDF, text or spreadsheet
+      summary: Read an owned job's retained primary image, PDF, text, spreadsheet or EPUB
       description: >-
         Available for client API keys and non-viewer sessions. Returns only input zero,
         as an untrusted attachment. Images and PDFs are limited to 64 MiB.
         With X-Octoconv-Text-Source v1, TXT, JSON, SRT, VTT, Markdown,
         reStructuredText, Org and LaTeX are limited to 4 MiB.
         With X-Octoconv-Sheet-Source v1, XLSX and CSV are limited to 16 MiB.
+        With X-Octoconv-EPUB-Source v1, EPUB is limited to 64 MiB.
         No URLs or object keys are exposed.
       parameters:
         - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
@@ -3452,6 +3453,9 @@ paths:
               schema: {type: string, enum: [v1]}
             X-Octoconv-Media-Source:
               description: Signed playback links for retained primary audio and video inputs.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-EPUB-Source:
+              description: Read retained primary EPUB inputs for an owned job.
               schema: {type: string, enum: [v1]}
             X-Octoconv-Sheet-Source:
               description: Read retained primary XLSX and CSV inputs for an owned job.
