@@ -110,8 +110,13 @@ The response is an untrusted, uncached binary attachment. JPEG, PNG,
 WebP, BMP, GIF, AVIF and PDF inputs up to 64 MiB are eligible.
 When `X-Octoconv-Text-Source: v1` is also present, the same endpoint can
 return retained TXT, JSON, SRT, VTT, Markdown, reStructuredText, Org and LaTeX
-inputs up to 4 MiB. This does not register new conversion pairs. Treat their
-contents as plain text. Results use existing signed download links. Up to four
+inputs up to 4 MiB. Treat their contents as plain text.
+
+The `X-Octoconv-Sheet-Source: v1` header permits the same request for
+retained XLSX or CSV inputs up to 16 MiB. Only the original primary input
+is returned. This adds no conversion pairs. The browser can also open
+local CSV files without a conversion job. Results use existing signed
+download links. Up to four
 requests stream per Core process with a two-minute deadline. Opening an
 input does not create a job. Result links and retention settings are unchanged.
 
