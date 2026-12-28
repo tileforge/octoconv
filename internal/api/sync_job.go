@@ -19,25 +19,6 @@ import (
 	"github.com/tileforge/octoconv/internal/jobs"
 )
 
-// Admission errors go directly to the caller. A successful admission leaves
-// the choice of response to the endpoint, after intake has released its slot.
-type admittedJob struct {
-	id       uuid.UUID
-	workflow bool
-	response map[string]any
-}
-
-func respondAdmission(w http.ResponseWriter, job admittedJob) {
-	if job.id == uuid.Nil {
-		return
-	}
-	if job.workflow {
-		writeJSON(w, http.StatusCreated, job.response)
-		return
-	}
-	writeJSON(w, http.StatusAccepted, job.response)
-}
-
 func resultWait(q url.Values) (time.Duration, bool) {
 	if !q.Has("wait") {
 		return 5 * time.Second, true

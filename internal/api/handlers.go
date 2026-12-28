@@ -163,15 +163,33 @@ func cadProtocolJob(engine, operation, capabilityID string, capabilityVersion in
 	return capabilityVersion == 3
 }
 
-// handleCreateJob accepts a multipart upload (fields: file, target), validates
-// the conversion pair before touching storage, uploads the input to S3, records
-// the job in Postgres (queued) and enqueues the conversion task.
-func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
-	var accepted admittedJob
-	s.admitJob(w, r, &accepted)
-	respondAdmission(w, accepted)
+// A normal upload answers inside its intake slot. Waiting endpoints capture
+// the admission instead and release the multipart form before polling.
+type admittedJob struct {
+	id       uuid.UUID
+	workflow bool
+	response map[string]any
+	reply    func(http.ResponseWriter, admittedJob)
 }
 
+func respondAdmission(w http.ResponseWriter, job admittedJob) {
+	if job.id == uuid.Nil {
+		return
+	}
+	resp := job.response
+	if job.workflow {
+		writeJSON(w, http.StatusCreated, resp)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, resp)
+}
+
+func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
+	s.admitJob(w, r, &admittedJob{reply: respondAdmission})
+}
+
+// admitJob validates the conversion pair before touching storage, uploads
+// the input to S3, records the job in Postgres and dispatches the work.
 func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admittedJob) {
 	ctx := r.Context()
 	rc, start := s.armIntakeDeadline(w)
@@ -199,6 +217,9 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 		dropMultipartForm(r)
 		<-s.createIntakeSem
 	}()
+	if accepted.reply != nil {
+		defer func() { accepted.reply(w, *accepted) }()
+	}
 
 	uploadLimit, allowed := s.jobAdmission(w, ctx)
 	if !allowed {

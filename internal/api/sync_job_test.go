@@ -172,3 +172,32 @@ func TestSyncJobTransfer(t *testing.T) {
 		})
 	}
 }
+
+// A waiting request must never hold a multipart intake slot. The regular
+// 202 path has the opposite invariant, checked in spill_slots_test.go.
+type checkingWaitRepo struct {
+	fakeRepo
+	check func()
+}
+
+func (r *checkingWaitRepo) Get(ctx context.Context, id uuid.UUID) (*jobs.Job, error) {
+	r.check()
+	return r.fakeRepo.Get(ctx, id)
+}
+func TestSyncJobPollAfterIntake(t *testing.T) {
+	id := uuid.New()
+	repo := &checkingWaitRepo{fakeRepo: fakeRepo{createdID: id}}
+	srv, client := newTestServer(repo, &fakeStorage{}, &fakeQueue{})
+	srv.SetCapabilityCatalog(imageCatalog())
+	repo.getJob = &jobs.Job{ID: id, ClientID: client.client.ID, Status: jobs.StatusCanceled}
+	checked := false
+	repo.check = func() {
+		checked = true
+		if len(srv.createIntakeSem) != 0 || len(srv.syncSlots) != 1 {
+			t.Fatal("polling inside the wrong slot")
+		}
+	}
+	if rec := submitSync(t, srv, ""); rec.Code != 409 || !checked {
+		t.Fatalf("reply %d, poll observed %v", rec.Code, checked)
+	}
+}
