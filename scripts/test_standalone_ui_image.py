@@ -25,6 +25,8 @@ class RegistryPin(unittest.TestCase):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
         folder = Path(work.name)
+        self.overlay = folder / "ui-source.yaml"
+        self.overlay.write_text("first pin")
         self.path = folder / "compose.yaml"
         self.old = image.IMAGE + ":v0.4.0@sha256:" + "d" * 64
         self.source = 'image: "${OCTOCONV_UI_IMAGE:-' + self.old + '}"\n'
@@ -51,6 +53,18 @@ class RegistryPin(unittest.TestCase):
     def test_matching_pair_changes_only_default(self):
         image.promote(self.ref)
         self.assertEqual(self.path.read_text(), self.source.replace(self.old, self.ref))
+
+    def test_overlay_changed_while_checking_registry(self):
+        with patch.object(image, "verify", side_effect=lambda *_: self.overlay.write_text("newer pin")):
+            self.rejected(self.ref)
+        self.assertEqual(self.overlay.read_text(), "newer pin")
+        self.assertEqual(len(list(image.DEPLOY.iterdir())), 2)
+
+    def test_write_failure_never_truncates_compose(self):
+        with patch.object(image.os, "fsync", side_effect=OSError("disk full")), self.assertRaises(OSError):
+            image.promote(self.ref)
+        self.assertEqual(self.path.read_text(), self.source)
+        self.assertEqual(len(list(image.DEPLOY.iterdir())), 2)
 
     def test_invalid_ref_or_moving_tag(self):
         for wrong in ("latest", self.old, self.ref + "/extra", self.ref.replace("tileforge", "other"),

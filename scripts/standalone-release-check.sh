@@ -19,9 +19,17 @@ dc() { (cd "$deploy" && docker compose "$@"); }
 cleanup() {
     local rc=$?
     if [[ -f "$deploy/.env" ]]; then
-        dc down --volumes --rmi local --timeout 20 || rc=1
+        if ! dc down --volumes --rmi local --timeout 20; then
+            printf 'Cleanup failed. Preserved %s. Retry with\n' "$tmp" >&2
+            printf 'cd %q && docker compose -p %q down --volumes --rmi local --timeout 20\n' \
+                "$deploy" "$COMPOSE_PROJECT_NAME" >&2
+            exit 1
+        fi
     fi
     rm -rf "$tmp"
+    if [[ "$rc" == 0 ]]; then
+        printf '%s\n' "$report"
+    fi
     exit "$rc"
 }
 trap cleanup EXIT
@@ -40,7 +48,7 @@ cmp "$deploy/.env" "$tmp/settings"
 grep -q 'Reusing local OctoConv UI from' "$tmp/repeat"
 (cd "$deploy" && bash smoke.sh --ui) | tee "$tmp/smoke"
 grep -qFx 'UI download matches verified storage bytes' "$tmp/smoke"
-docker inspect "$(dc ps -q ui)" | python3 -c '
+report=$(docker inspect "$(dc ps -q ui)" | python3 -c '
 import json, re, sys
 ui, = json.load(sys.stdin)
 labels = ui["Config"]["Labels"]
@@ -55,4 +63,4 @@ if (ui["Image"] != sys.argv[2]
     sys.exit("UI provenance mismatch")
 print(json.dumps(dict(core=sys.argv[1], ui=revision, version=version, tested_core=tested,
                       image_id=ui["Image"], platform=sys.argv[3]), sort_keys=True))
-' "$revision" "$before" "$platform"
+' "$revision" "$before" "$platform")

@@ -198,9 +198,10 @@ mise run up:ui
 This starts the UI and the default ZIP worker. On a first install,
 `./octoconv install --profiles ui` and a shell setting of
 `COMPOSE_PROFILES=ui` select the same source overlay. The installer saves
-the selection in `.env`. This default applies when there is no prior state,
-no `.env` and no explicit `COMPOSE_FILE`, `COMPOSE_ENV_FILES` or
-`OCTOCONV_UI_IMAGE`. Existing installs and updates keep their settings.
+the selection in `.env`. This default applies when there are no existing
+project containers or persistent volumes, no installer state or `.env`
+and no explicit `COMPOSE_FILE`, `COMPOSE_ENV_FILES`,
+`COMPOSE_PATH_SEPARATOR` or `OCTOCONV_UI_IMAGE`. Existing installs and updates keep their settings.
 The pinned UI version and tested Core commit are checked against the
 UI package, lockfile and Standalone fixture before a new image is built.
 

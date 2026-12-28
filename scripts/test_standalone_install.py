@@ -160,7 +160,7 @@ class Settings(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.path = Path(folder.name)
+        self.path = Path(folder.name).resolve()
         self.env = self.path / ".env"
         deploy = patch.object(app, "DEPLOY", self.path)
         deploy.start()
@@ -169,11 +169,13 @@ class Settings(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
-    def test_new_ui_selection_preserves_explicit_overrides_and_previous_deployments(self):
+    @patch.object(app, "read_compose", return_value=json.dumps(model("ui")))
+    @patch.object(app, "output", return_value="")
+    def test_new_ui_selection_preserves_explicit_overrides_and_previous_deployments(self, *_):
         state = self.path / "state.json"
         args = argparse.Namespace(command="install", profiles="ui,image")
         self.assertTrue(app.prefer_ui_source(args, state))
-        for flag in ("COMPOSE_FILE", "COMPOSE_ENV_FILES", "OCTOCONV_UI_IMAGE"):
+        for flag in ("COMPOSE_FILE", "COMPOSE_ENV_FILES", "COMPOSE_PATH_SEPARATOR", "OCTOCONV_UI_IMAGE"):
             with patch.dict(os.environ, {flag: "custom"}):
                 self.assertFalse(app.prefer_ui_source(args, state))
         args.profiles = None
@@ -189,6 +191,23 @@ class Settings(unittest.TestCase):
         self.env.unlink()
         state.touch()
         self.assertFalse(app.prefer_ui_source(args, state))
+
+    def test_direct_compose_preserves_image_without_settings_file(self):
+        args = argparse.Namespace(command="install", profiles=None)
+        config = model("ui")
+        with patch.dict(os.environ, {"COMPOSE_PROFILES": "ui"}), \
+                patch.object(app, "read_compose", return_value=json.dumps(config)):
+            for owners, volumes in [(str(self.path), ""), ("", "local_pgdata")]:
+                with patch.object(app, "output", side_effect=[owners, volumes]):
+                    self.assertFalse(app.prefer_ui_source(args, self.path / "state.json"))
+                    self.assertFalse(self.env.exists())
+
+    def test_source_rejects_custom_path_separator_before_writing_settings(self):
+        with patch.dict(os.environ, {"COMPOSE_PATH_SEPARATOR": ";"}), \
+                patch.object(app, "read_compose", return_value="ui"):
+            with self.assertRaisesRegex(app.InstallError, "COMPOSE_PATH_SEPARATOR"):
+                app.settings("ui", ui_source=True)
+        self.assertFalse(self.env.exists())
 
     def test_create_private_profile_file_and_reuse(self):
         with patch.object(app, "read_compose", side_effect=["ui\ncad", json.dumps(model("ui,cad"))] * 2):

@@ -43,8 +43,13 @@ def prefer_ui_source(args, state_path):
     if args.command != "install" or state_path.exists() or (DEPLOY / ".env").exists():
         return False
     profiles = args.profiles if args.profiles is not None else os.environ.get("COMPOSE_PROFILES", "")
-    overrides = ("COMPOSE_FILE", "COMPOSE_ENV_FILES", "OCTOCONV_UI_IMAGE")
-    return "ui" in profiles.split(",") and not any(os.environ.get(key) for key in overrides)
+    overrides = ("COMPOSE_FILE", "COMPOSE_ENV_FILES", "OCTOCONV_UI_IMAGE", "COMPOSE_PATH_SEPARATOR")
+    if "ui" not in profiles.split(",") or any(os.environ.get(key) for key in overrides):
+        return False
+    # Direct Compose users may have durable resources without an installer
+    # state file or .env. Check before persisting a new source preference.
+    model = json.loads(read_compose("config", "--format", "json"))
+    return check_project(model, updating=False, fresh_only=True) is not None
 
 
 def settings(profiles, *, ui_source=False):
@@ -57,6 +62,8 @@ def settings(profiles, *, ui_source=False):
             # Compose gives shell settings precedence over the new .env.
             os.environ["COMPOSE_PROFILES"] = "ui," + inherited if inherited else "ui"
     if ui_source and not env.exists():
+        if os.environ.get("COMPOSE_PATH_SEPARATOR", ":") != ":":
+            raise InstallError("Unset COMPOSE_PATH_SEPARATOR before a new --ui-source install.")
         if os.environ.get("COMPOSE_FILE") or os.environ.get("OCTOCONV_UI_IMAGE"):
             raise InstallError("Unset COMPOSE_FILE and OCTOCONV_UI_IMAGE before a new --ui-source install.")
         if profiles is None:
@@ -192,7 +199,7 @@ def compile_ui(image, revision, pair=None):
         return {"image": image, "id": iid.read_text().strip(), "pair": pair}
 
 
-def check_project(model, *, updating, previous=None):
+def check_project(model, *, updating, previous=None, fresh_only=False):
     """Avoid adopting a different checkout or silently bootstrapping empty volumes."""
     project = model["name"]
     owners = output("docker", "ps", "-a", "--filter", f"label=com.docker.compose.project={project}",
@@ -216,6 +223,8 @@ def check_project(model, *, updating, previous=None):
     else:
         required.update(names[key] for key in names.keys() & known.keys())
     existing = set(output("docker", "volume", "ls", "--format", "{{.Name}}").splitlines())
+    if fresh_only and (owners or set(names.values()) & existing):
+        return None
     if updating or previous is not None or set(names.values()) & existing:
         missing = required - existing
         if missing:

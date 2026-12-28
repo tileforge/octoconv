@@ -53,8 +53,9 @@ This pairing can be tested before either repository publishes a release.
    compares a ZIP downloaded through the UI with the direct storage copy.
    The JSON line records the Core commit, UI commit, UI version, previously
    tested Core revision and local UI image ID. Keep this record with the
-   candidate. Each run checks the native host platform. The script removes
-   the temporary project and its volumes on exit.
+   candidate. Each run checks the native host platform. The script reports
+   success only after removing the test project and its volumes. If teardown
+   fails it retains the checkout and prints the command to retry cleanup.
 
    This check requires read access to UI. An existing Git checkout containing
    the pinned commit can be supplied through `OCTOCONV_UI_REPO`. Use
@@ -77,7 +78,8 @@ git diff -- deploy/standalone/compose.yaml
 This checks the tag digest, both Linux platforms and the source, version,
 UI commit and tested Core labels of each image. It changes only the local
 registry default. Review the change in a PR and verify that image on a fresh
-registry installation with `mise run smoke:ui`. Keep the previous digest
+registry installation with `mise run smoke:ui`. The proxy download is
+required for official images newer than v0.4.0. Keep the previous digest
 until the new version exists. Neither command publishes a tag or image.
 
 ## Image names

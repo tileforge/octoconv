@@ -2,11 +2,13 @@
 """Promote a published UI index matching the Standalone source pin. No registry writes."""
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import runpy
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 DEPLOY = ROOT / "deploy" / "standalone"
@@ -63,14 +65,27 @@ def verify(reference, labels):
 
 def promote(reference):
     path = DEPLOY / "compose.yaml"
+    overlay = DEPLOY / "ui-source.yaml"
+    pin = overlay.read_bytes()
     text = path.read_text()
     matches = list(REFERENCE.finditer(text))
     if len(matches) != 1 or "${OCTOCONV_UI_IMAGE:-" + matches[0][0] + "}" not in text:
         raise ValueError("Expected exactly one registry UI default.")
     verify(reference, expected())
-    if path.read_text() != text:
-        raise ValueError("Compose changed during verification.")
-    path.write_text(text.replace(matches[0][0], reference))
+    # A partial write must never truncate the working Compose definition.
+    with tempfile.NamedTemporaryFile(mode="w", dir=DEPLOY, delete=False) as pending:
+        replacement = Path(pending.name)
+        try:
+            pending.write(text.replace(matches[0][0], reference))
+            pending.flush()
+            os.fsync(pending.fileno())
+            pending.close()
+            replacement.chmod(path.stat().st_mode & 0o777)
+            if overlay.read_bytes() != pin or path.read_text() != text:
+                raise ValueError("UI or Compose pin changed during verification.")
+            os.replace(replacement, path)
+        finally:
+            replacement.unlink(missing_ok=True)
     print("Verified both platform images. Review the local change to deploy/standalone/compose.yaml.")
 
 
