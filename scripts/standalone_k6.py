@@ -61,6 +61,14 @@ def create(ui):
     ], text=True).strip()
 
 
+def launch_budget(spec):
+    # Share the warm phase deadlines with k6. Leave the full gracefulStop
+    # after the scenario plus one minute for Docker and the final export.
+    duration = spec["minutes"] * 60 if spec["profile"] == "soak" else 480
+    phases = {"setupSeconds": 180, "teardownSeconds": 120} if spec.get("workload") == "warm" else {}
+    return duration + 180 + 60 + sum(phases.values()), phases
+
+
 def run(project, spec):
     ids = load.containers()
     _, spec["endpoint"] = load.check_project(project)
@@ -74,9 +82,10 @@ def run(project, spec):
         try:
             if ids != load.containers():
                 raise SystemExit("The deployment changed.")
+            timeout, phases = launch_budget(spec)
             proc = subprocess.run(["docker", "start", "-ai", container], capture_output=True,
-                                  input=json.dumps(dict(spec, key=key)), text=True,
-                                  timeout=(spec["minutes"] * 60 if spec["profile"] == "soak" else 480) + 240)
+                                  input=json.dumps(dict(spec, key=key, **phases)), text=True,
+                                  timeout=timeout)
         finally:
             subprocess.run(["docker", "rm", "-f", container], check=True, stdout=subprocess.DEVNULL)
     # k6 stderr may contain signed URLs on a failed download. Only expose aggregates.

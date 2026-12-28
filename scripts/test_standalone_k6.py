@@ -12,6 +12,15 @@ import standalone_k6 as bench
 
 
 class K6Test(unittest.TestCase):
+    def test_launcher_allows_warm_setup_drain_and_cleanup(self):
+        for profile, minutes, duration in (("soak", 1, 60), ("soak", 60, 3600), ("smoke", 30, 480)):
+            spec = dict(profile=profile, minutes=minutes, workload="warm")
+            budget, phases = bench.launch_budget(spec)
+            self.assertEqual(phases, {"setupSeconds": 180, "teardownSeconds": 120})
+            self.assertEqual(budget, duration + 180 + 180 + 120 + 60)
+            spec["workload"] = "mixed"
+            self.assertEqual(bench.launch_budget(spec), (duration + 240, {}))
+
     def test_inputs_use_real_fixtures(self):
         for kind in bench.load.CASES:
             payload = bench.payload(kind, 0, "abc")

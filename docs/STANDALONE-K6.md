@@ -119,7 +119,9 @@ The original workloads and `async` submit one job per user at a time,
 poll its ID and download the signed result through the UI. A throttled
 status check respects Retry-After. Each HTTP request has a 25-second
 timeout, extended by the selected wait for a synchronous POST. Allow up
-to three minutes for in-flight jobs when a stage ends. This closed-loop
+to three minutes for in-flight jobs when a stage ends. The launcher also
+reserves three minutes for warm setup and two minutes for cleanup.
+This closed-loop
 workload bounds concurrency and does not impose a fixed arrival rate.
 
 - `elapsed_ms` measures the full iteration through format checks.

@@ -5,7 +5,8 @@ import { b64decode } from 'k6/encoding';
 import { Counter, Trend, Rate } from 'k6/metrics';
 import { scenario, convert, syncConvert, previewPair, preview, upload, removeUpload } from './scenarios.js';
 
-const { profile, workload, run, minutes, endpoint, key, inputs, wait, users } = JSON.parse(open('/tmp/run.json'));
+const { profile, workload, run, minutes, endpoint, key, inputs, wait, users,
+        setupSeconds, teardownSeconds } = JSON.parse(open('/tmp/run.json'));
 const url = 'http://127.0.0.1:8080';
 const payloads = inputs.map(group => group.map(input => ({...input, body: b64decode(input.body)})));
 const verified = new Counter('oc_verified'), admitted = new Counter('oc_admitted');
@@ -23,7 +24,9 @@ export const options = {
     summaryTrendStats: ['med', 'p(95)', 'p(99)', 'max'],
     thresholds: {oc_success: ['rate==1'], oc_verified: ['count>0'], oc_throttled: ['count==0']},
     maxRedirects: 0,
-    setupTimeout: '3m',
+    ...(workload === 'warm' ? {
+        setupTimeout: setupSeconds + 's', teardownTimeout: teardownSeconds + 's',
+    } : {}),
 };
 
 function request(stage, path, input) {
