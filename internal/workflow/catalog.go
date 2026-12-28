@@ -36,6 +36,13 @@ type GrantedDefinition struct {
 
 // Both publication and discovery use the same engine admission rules.
 func stepEngine(id string, version int, legacy *string, operation, source, target string, budgets map[string]time.Duration) (string, bool) {
+	if id == workerproto.DocParseCapability || workerproto.DocParsePair(operation, source, target) {
+		budget, ok := budgets[convert.EngineDocument]
+		valid := ok && budget > 0 && budget <= time.Duration(workerproto.FileLinkMaxTTLSeconds)*time.Second &&
+			legacy == nil && id == workerproto.DocParseCapability && version == 1 &&
+			workerproto.DocParsePair(operation, source, target)
+		return convert.EngineDocument, valid
+	}
 	if id == imagepdfCapability {
 		if legacy != nil || version != 1 || !workerproto.ImagePDFPair(operation, source, target) {
 			return "", false

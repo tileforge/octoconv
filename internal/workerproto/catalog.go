@@ -458,6 +458,9 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 			return parsedManifest{}, errors.New("approve manifest: duplicate format")
 		}
 		seen[key] = struct{}{}
+		if DocParsePair(parsed.clientOperation, source, target) != (parsed.id == DocParseCapability) {
+			return parsedManifest{}, errors.New("approve manifest: invalid DocParse pair")
+		}
 		if target == "glb" && (parsed.id != "octoconv.convert.cad" || parsed.version != 2 || parsed.legacyOp != convert.OperationConvert || parsed.clientOperation != convert.OperationConvert || parsed.legacyEngine != convert.EngineCAD) {
 			return parsedManifest{}, errors.New("approve manifest: invalid CAD model capability")
 		}
@@ -472,6 +475,14 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 			}
 		}
 		parsed.formats = append(parsed.formats, storedFormat{source: source, target: target})
+	}
+	if parsed.id == DocParseCapability {
+		if parsed.version != 1 || parsed.hasLegacy || len(parsed.formats) != 2 ||
+			len(inputs) != 1 || inputs[0].role != "source" || inputs[0].min != 1 || inputs[0].max != 1 ||
+			len(outputs) != 1 || outputs[0].role != "primary" || outputs[0].min != 1 || outputs[0].max != 1 ||
+			schema.Validate(map[string]any{}) != nil {
+			return parsedManifest{}, errors.New("approve manifest: invalid DocParse capability")
+		}
 	}
 	if parsed.id == ImagePDFCapability {
 		if parsed.version != 1 || parsed.hasLegacy || len(parsed.formats) != 1 ||

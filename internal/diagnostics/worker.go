@@ -35,6 +35,8 @@ func (r *Reporter) ReportWorker(engine, capability, reason string) {
 		return
 	}
 	switch {
+	case engine == convert.EngineDocument && capability == "octoconv.convert.docparse":
+		engine = "docparse"
 	case engine == convert.EngineImage && capability == "octoconv.convert.imagepdf":
 		engine = "imagepdf"
 	case reason == "offline" && engine == "" && capability != "":

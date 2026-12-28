@@ -50,7 +50,8 @@ const observations = `WITH live AS (
  AND minute<date_trunc('minute',now()) AND cpu_percent IS NOT NULL
  GROUP BY worker_id HAVING count(*)=5
 )
-SELECT i.worker_id,c.id,coalesce(c.legacy_engine,CASE WHEN c.id='octoconv.convert.imagepdf' THEN 'image' ELSE '' END),
+SELECT i.worker_id,c.id,coalesce(c.legacy_engine,CASE WHEN c.id='octoconv.convert.imagepdf' THEN 'image'
+             WHEN c.id='octoconv.convert.docparse' THEN 'document' ELSE '' END),
  coalesce(l.ready,0),coalesce(l.draining,0),l.expires,coalesce(w.queued,0),w.oldest,coalesce(o.failed,0),
  coalesce(o.finished,0),u.cpu
 FROM worker_identities i JOIN worker_capabilities c USING(worker_id)

@@ -564,10 +564,21 @@ included. The optional profiles use these capabilities.
 | `audio` | Local transcription with the worker's packaged model |
 | `av` | Audio and video conversion |
 | `ocr` | Text recognition |
+| `docparse` | PDF to Markdown and structured JSON with Russian and English OCR |
 | `html` | HTML to PDF |
 | `pandoc` | Document format conversion |
 | `probe` | Content sanitization |
 | `tectonic` | LaTeX to PDF |
+
+Enable `docparse` for [Docling PDF conversion](https://github.com/tileforge/octoconv-worker-docparse).
+It has a separate worker identity and shares the document quota and timeout.
+It works without the LibreOffice or OCR profiles. A fresh installation can use
+`./octoconv install --profiles ui,docparse --timeout 900`. For an existing
+installation append `docparse` to its profile list and keep all existing settings.
+The image build fetches CPU packages and checksum-verified models. Allow
+space for the image and a 6 GiB container memory limit. The parser requires
+Linux Landlock ABI 3 or newer and seccomp. The first-page preview is optional.
+See [supported document outputs](../../docs/FORMATS.md#pdf-document-structure).
 
 Document and ImagePDF are independent of the `image` profile. For both
 workers set `COMPOSE_PROFILES=document,imagepdf` and rebuild. The Document

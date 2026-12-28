@@ -9,6 +9,7 @@ render="$family-render"
 case "$1" in
     worker-image) source_file=internal/e2e/testdata/text_sample.png; target=jpg ;;
     worker-imagepdf) source_file=internal/e2e/testdata/text_sample.png; target=pdf; render="" ;;
+    worker-docparse) source_file=internal/convert/testdata/ocr/born_digital.pdf; target=md; render="" ;;
     worker-document) source_file=internal/e2e/testdata/sample.docx; target=pdf ;;
     worker-html) source_file=internal/e2e/testdata/sample.html; target=pdf ;;
     worker-ocr) source_file=internal/convert/testdata/ocr/born_digital.pdf; target=txt ;;
@@ -123,6 +124,15 @@ jq -e --arg target "$target" --argjson motion "$motion" '
 download_result "$(jq -er '.outputs[] | select(.role=="preview" and .animated==false and .width==1280) | .url' "$tmp/result")" "$tmp/output.png"
 check_png
 echo "Verified automatic previews for $family"
+
+if [[ "$family" == docparse ]]; then
+    download_result "$(jq -er .download_url "$tmp/result")" "$tmp/output.md"
+    grep -Fq 'extractable text' "$tmp/output.md"
+    job=$(api -F target=json -F "file=@$source_file" "$base/jobs" | jq -er .job_id)
+    wait_job "$job"
+    download_result "$(jq -er .download_url "$tmp/result")" "$tmp/output.json"
+    jq -e '(.pages | length) == 1 and any(.texts[]; .prov[0].page_no == 1 and (.text | contains("extractable text")))' "$tmp/output.json"
+fi
 
 if [[ "$family" == pandoc ]]; then
     job=$(api -F target=docx -F "file=@$source_file" "$base/jobs" | jq -er .job_id)

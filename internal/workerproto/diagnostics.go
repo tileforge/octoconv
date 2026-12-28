@@ -14,9 +14,9 @@ func failureReason(capability, code, message string) string {
 	if code != "engine_error" {
 		return ""
 	}
-	// The native image-PDF worker differentiates file transfers from a
+	// The protocol-only workers differentiate file transfers from a
 	// failed conversion ("convert") with these two fixed tokens.
-	if capability == ImagePDFCapability && (message == "input" || message == "output") {
+	if (capability == ImagePDFCapability || capability == DocParseCapability) && (message == "input" || message == "output") {
 		return "transfer_failed"
 	}
 	switch message {

@@ -25,6 +25,7 @@ TOOLS = {
     "worker-cad": ["cad-worker", "cad-guard", "cad-mesh", "cad-render", "cad-stl"],
     "worker-caddraw": ["cad-worker", "cad-guard", "cad-dxf", "cad-dwg", "rsvg-convert"],
     "worker-imagepdf": ["python"],
+    "worker-docparse": ["python", "tesseract"],
     "worker-archive": ["archive-worker"],
     "worker-audio": ["audio-worker", "whisper-cli", "ffmpeg"],
     "worker-av": ["av-worker", "ffmpeg", "ffprobe"],
@@ -158,6 +159,8 @@ def build(name, arch, version, revision):
         "check", *TOOLS.get(name, [name]))
     if name == "core":
         run(*smoke, "octoconv worker --help")
+    if name == "worker-docparse":
+        run(*smoke, "python fetch_models.py && python -c 'import octoconv_worker_docparse, docling'")
     if name == "worker-imagepdf":
         run(*smoke, "python -c 'import octoconv_worker_imagepdf, img2pdf, pypdf, jsonschema'")
 
