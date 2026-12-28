@@ -157,6 +157,14 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	for _, target := range s.docParseTargets(r.Context()) {
+		for _, view := range []map[string]engineFormats{engines, operations[convert.OperationConvert]} {
+			f := view[convert.EngineDocument]
+			f.Pairs = append(f.Pairs, [2]string{"pdf", target})
+			view[convert.EngineDocument] = f
+		}
+	}
+
 	// operations is a second, purely additive key in the SAME map literal
 	// passed to writeJSON. Key order in this literal has no effect on the
 	// wire: json.Encoder sorts map[string]any keys lexicographically, and

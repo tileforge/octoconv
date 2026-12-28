@@ -22,7 +22,8 @@ class CatalogTests(unittest.TestCase):
 
     def test_all_recipes(self):
         plan = images.recipes(self.services)
-        self.assertEqual(len(plan), 17)
+        self.assertEqual(len(plan), 18)
+        self.assertEqual(plan["worker-docparse"], self.services["docparse"]["build"])
         self.assertEqual(plan["worker-cad"]["dockerfile"], "Dockerfile")
         self.assertEqual(plan["worker-caddraw"]["dockerfile"], "Dockerfile.drawing")
         self.assertIn("chromium-headless-shell", plan["worker-html"]["dockerfile_inline"])

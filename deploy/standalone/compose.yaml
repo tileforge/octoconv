@@ -50,6 +50,7 @@ services:
       - tls-document:/provision/document
       - tls-document-render:/provision/document-render
       - tls-imagepdf:/provision/imagepdf
+      - tls-docparse:/provision/docparse
       - tls-cad-convert:/provision/cad-convert
       - tls-cad-render:/provision/cad-render
       - tls-caddraw-convert:/provision/caddraw-convert
@@ -90,6 +91,7 @@ services:
       - tls-document:/provision/document
       - tls-document-render:/provision/document-render
       - tls-imagepdf:/provision/imagepdf
+      - tls-docparse:/provision/docparse
       - tls-cad-convert:/provision/cad-convert
       - tls-cad-render:/provision/cad-render
       - tls-caddraw-convert:/provision/caddraw-convert
@@ -262,6 +264,23 @@ services:
     profiles: [document-render]
     volumes:
       - tls-document-render:/identity:ro
+
+  docparse:
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-8fcf167441cb"
+    profiles: [docparse]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-docparse.git#8fcf167441cb7d94711391651fd95551a038ce9a
+    entrypoint: ["/bin/sh", "/launcher", "worker", "DOCPARSE", "python", "-m", "octoconv_worker_docparse"]
+    read_only: true
+    mem_limit: 6g
+    pids_limit: 256
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=512m
+    volumes:
+      - tls-docparse:/identity:ro
 
   imagepdf:
     <<: *worker
@@ -572,6 +591,7 @@ volumes:
   tls-document:
   tls-document-render:
   tls-imagepdf:
+  tls-docparse:
   tls-cad-convert:
   tls-cad-render:
   tls-caddraw-convert:

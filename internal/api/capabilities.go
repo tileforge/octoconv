@@ -68,6 +68,11 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 			if valid {
 				row.Engine = convert.EngineCAD
 			}
+		} else if workerproto.DocParsePair(op, from, to) {
+			valid = owner.MatchesDocParse() && s.previewBudgetFits(convert.EngineDocument)
+			if valid {
+				row.Engine = convert.EngineDocument
+			}
 		} else if workerproto.ImagePDFPair(op, from, to) {
 			valid = s.imagePDFAdmission && workerproto.ImageBudgetFits(s.engineTimeouts[convert.EngineImage]) &&
 				owner.CapabilityID == workerproto.ImagePDFCapability && owner.CapabilityVersion == 1 && owner.LegacyEngine == "" && owner.LegacyOperation == ""

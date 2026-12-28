@@ -564,10 +564,21 @@ included. The optional profiles use these capabilities.
 | `audio` | Local transcription with the worker's packaged model |
 | `av` | Audio and video conversion |
 | `ocr` | Text recognition |
+| `docparse` | PDF to Markdown and structured JSON with Russian and English OCR |
 | `html` | HTML to PDF |
 | `pandoc` | Document format conversion |
 | `probe` | Content sanitization |
 | `tectonic` | LaTeX to PDF |
+
+Enable `docparse` for [Docling PDF conversion](https://github.com/tileforge/octoconv-worker-docparse).
+It has a separate worker identity and shares the document quota and timeout.
+It works without the LibreOffice or OCR profiles. A fresh installation can use
+`./octoconv install --profiles ui,docparse --timeout 900`. For an existing
+installation append `docparse` to its profile list and keep all existing settings.
+The image build fetches CPU packages and checksum-verified models. Allow
+space for the image and a 6 GiB container memory limit. The parser requires
+Linux Landlock ABI 3 or newer and seccomp. The first-page preview is optional.
+See [supported document outputs](../../docs/FORMATS.md#pdf-document-structure).
 
 Document and ImagePDF are independent of the `image` profile. For both
 workers set `COMPOSE_PROFILES=document,imagepdf` and rebuild. The Document
@@ -575,6 +586,20 @@ worker requires Linux Landlock ABI 3 or newer. Keep the two temporary
 filesystems private to each Document container. The startup check must
 successfully render a sample and verify denied access outside the job.
 Webhook delivery remains a separate service.
+
+DocParse appears in conversion discovery and workflows after a live session
+matches the current manifest. Starting a new installation without a ready
+parser leaves the two pairs unavailable.
+
+Before downgrading to a Core without DocParse support, stop new submissions
+and workflow triggers, then drain all pending DocParse jobs and workflow
+steps while the current Core is still running. Run
+`docker compose exec -T core octoconv worker disable docparse`. Verify disabled
+dispatch with `octoconv worker status docparse` inside Core and confirm both
+pairs are absent from `GET /v1/formats`. Stop every DocParse replica and
+remove the profile with the current installer before changing Core versions.
+An older Core cannot enforce the document quota for this capability or
+disable a persisted approval by removing an unknown profile.
 
 ImagePDF requires the approved `octoconv.convert.imagepdf` manifest.
 Standalone runs admission and scheduling in the same Core container, so

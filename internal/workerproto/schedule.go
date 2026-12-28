@@ -1978,11 +1978,14 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 		skipped = []uuid.UUID{}
 	}
 	engine := ""
-	if capabilityID == ImagePDFCapability {
+	if capabilityID == ImagePDFCapability || capabilityID == DocParseCapability {
 		if capabilityVersion != 1 || legacyEngine != nil || sess.ManifestSHA != digest {
 			return claimDecision{wire: emptyPull(cancelIDs), emptyNow: true}, nil
 		}
 		engine = convert.EngineImage
+		if capabilityID == DocParseCapability {
+			engine = convert.EngineDocument
+		}
 	} else if legacyEngine != nil {
 		engine = *legacyEngine
 	}
@@ -2185,13 +2188,17 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 	if err != nil {
 		return claimDecision{}, err
 	}
-	if capabilityID == ImagePDFCapability {
+	if capabilityID == ImagePDFCapability || capabilityID == DocParseCapability {
 		raw := earlyOpts
 		if earlyExtracting && earlyEx.Phase == "convert" {
 			raw = pairParameters(earlyEx)
 		}
 		params, err := assignmentParameters(raw)
-		if earlyEngine != convert.EngineImage || inputFormat != "png" || outputFormat != "pdf" || err != nil || len(params) != 0 {
+		validPair := ImagePDFPair(convert.OperationConvert, inputFormat, outputFormat)
+		if capabilityID == DocParseCapability {
+			validPair = DocParsePair(convert.OperationConvert, inputFormat, outputFormat)
+		}
+		if earlyEngine != engine || !validPair || err != nil || len(params) != 0 {
 			return claimDecision{skipID: jobID}, nil
 		}
 	}

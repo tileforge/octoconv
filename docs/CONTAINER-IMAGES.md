@@ -95,6 +95,7 @@ Every published version includes `linux/amd64` and `linux/arm64`.
 | `worker-caddraw` | Drawing conversion and previews |
 | `worker-archive`, `worker-document`, `worker-imagepdf`, `worker-image` | Archives, office documents and images |
 | `worker-audio`, `worker-av`, `worker-html`, `worker-ocr` | Transcription, media, HTML and OCR |
+| `worker-docparse` | Offline PDF to Markdown or DoclingDocument JSON |
 | `worker-pandoc`, `worker-probe`, `worker-tectonic` | Document conversion, sanitization and typesetting |
 
 The UI has its [own release process](https://github.com/tileforge/octoconv-ui).

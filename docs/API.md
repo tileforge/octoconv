@@ -518,7 +518,7 @@ closed or draining sessions and paused, disabled or revoked roles. A worker
 reporting `stopped` for cancellation, termination or a lost lease is excluded.
 
 Events use `component=worker`, a fixed engine label and the reason.
-The native PNG-to-PDF worker uses `imagepdf`. Other offline roles without
+The native PNG-to-PDF worker uses `imagepdf` and PDF parsing uses `docparse`. Other offline roles without
 a standard engine mapping share the `custom` label and its rate limit.
 Each Core process sends at most one event per engine and
 reason per minute, after the corresponding database commit. Retries keep
@@ -614,7 +614,7 @@ A delivery uses `Content-Type: application/json`. An example opening follows.
 An `incident.closed` event has the same incident ID, a newer decimal version
 and a reason of `recovered`, `inactive`, `rule` or `no_data`. Only `recovered`
 confirms recovery. The threshold uses the rule's units. Storage has an empty
-engine. Native image-to-PDF uses `imagepdf` and unmapped roles use `custom`.
+engine. Native image-to-PDF uses `imagepdf`, PDF parsing uses `docparse` and unmapped roles use `custom`.
 The payload excludes worker IDs, capability names, operator identities, job
 and file data, links, raw errors and secrets.
 
@@ -1112,7 +1112,7 @@ curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
   three distinct square sizes from 64 to 1280 pixels.
 - `animated` defaults to false. Only AV video conversions can request the
   additional silent WebP clip (320 pixels, up to 2 seconds).
-- Image, ImagePDF, AV, Document, HTML, OCR, Pandoc, Tectonic and CAD
+- Image, ImagePDF, AV, Document, DocParse, HTML, OCR, Pandoc, Tectonic and CAD
   conversion workers generate previews of the source within the same
   attempt. A separate `render` profile is not needed. Unsupported requests
   (including transcription, extraction, archives, workflows, sanitize

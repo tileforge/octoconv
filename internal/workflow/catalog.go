@@ -34,8 +34,25 @@ type GrantedDefinition struct {
 	BudgetSeconds int64        `json:"budget_seconds"`
 }
 
+// Keep the effective step duration identical in discovery and admission.
+// Direct document jobs use the 120 s fallback for nonpositive timeouts.
+func stepBudget(id, engine string, budgets map[string]time.Duration) (time.Duration, bool) {
+	budget, ok := budgets[engine]
+	if id == workerproto.DocParseCapability && ok && budget <= 0 {
+		budget = 120 * time.Second
+	}
+	return budget, ok
+}
+
 // Both publication and discovery use the same engine admission rules.
 func stepEngine(id string, version int, legacy *string, operation, source, target string, budgets map[string]time.Duration) (string, bool) {
+	if id == workerproto.DocParseCapability || workerproto.DocParsePair(operation, source, target) {
+		budget, ok := stepBudget(id, convert.EngineDocument, budgets)
+		valid := ok && budget > 0 && budget <= time.Duration(workerproto.FileLinkMaxTTLSeconds)*time.Second &&
+			legacy == nil && id == workerproto.DocParseCapability && version == 1 &&
+			workerproto.DocParsePair(operation, source, target)
+		return convert.EngineDocument, valid
+	}
 	if id == imagepdfCapability {
 		if legacy != nil || version != 1 || !workerproto.ImagePDFPair(operation, source, target) {
 			return "", false
@@ -51,8 +68,8 @@ func stepEngine(id string, version int, legacy *string, operation, source, targe
 }
 
 // Catalog reads the currently enabled one-file pairs in a single snapshot.
-// No worker connection is required for publishing. Admission still rechecks
-// each exact format pair, capability version and port before creating a job.
+// DocParse requires a current session. Admission rechecks the exact
+// format pair, capability version and ports before creating a job.
 func (s *Store) Catalog(ctx context.Context, budgets map[string]time.Duration, allowImagePDF bool) ([]Option, error) {
 	rows, err := s.pool.Query(ctx, `WITH single_file AS (
  SELECT capability_id,capability_version
@@ -69,6 +86,7 @@ func (s *Store) Catalog(ctx context.Context, budgets map[string]time.Duration, a
  JOIN worker_identities i USING(worker_id)
  JOIN worker_capability_formats f ON f.capability_id=c.id AND f.capability_version=c.version
  WHERE i.revoked_at IS NULL AND i.dispatch_enabled AND NOT i.operator_paused AND NOT i.installer_paused
+ AND `+workerproto.DocParseReadySQL+`
  GROUP BY c.id,c.version ORDER BY c.id,c.version`)
 	if err != nil {
 		return nil, err
@@ -92,8 +110,9 @@ func (s *Store) Catalog(ctx context.Context, budgets map[string]time.Duration, a
 			if !ok {
 				continue
 			}
-			seconds := int64(budgets[engine] / time.Second)
-			if budgets[engine]%time.Second > 0 {
+			budget, _ := stepBudget(id, engine, budgets)
+			seconds := int64(budget / time.Second)
+			if budget%time.Second > 0 {
 				seconds++
 			}
 			out = append(out, Option{Transition: Transition{Source: p[0], Target: p[1]}, Capability: id, Version: version, Operation: operation, Engine: engine, BudgetSeconds: seconds})

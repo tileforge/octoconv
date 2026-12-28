@@ -348,6 +348,16 @@ func (s *Server) availableOperations(ctx context.Context, clientID uuid.UUID, de
 			break
 		}
 	}
+	if detected == "pdf" {
+		for _, target := range s.docParseTargets(ctx) {
+			pending = append(pending, pendingOffer{
+				operation: convert.OperationConvert,
+				target:    target,
+				engine:    convert.EngineDocument,
+			})
+			engines[convert.EngineDocument] = true
+		}
+	}
 	if detected == "png" {
 		if _, ok, err := s.imagePDF(ctx); err == nil && ok {
 			pending = append(pending, pendingOffer{operation: convert.OperationConvert, target: "pdf", engine: convert.EngineImage})

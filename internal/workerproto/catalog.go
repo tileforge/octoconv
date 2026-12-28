@@ -211,7 +211,7 @@ func (r *Repo) Lookup(ctx context.Context, operation, source, target string) (Ma
 		JOIN worker_capabilities c
 		  ON c.id = f.capability_id AND c.version = f.capability_version
 		JOIN worker_identities i ON i.worker_id = c.worker_id AND i.revoked_at IS NULL AND i.dispatch_enabled AND NOT i.operator_paused AND NOT i.installer_paused
-		WHERE f.client_operation = $1 AND f.source_format = $2 AND f.target_format = $3`,
+		WHERE f.client_operation = $1 AND f.source_format = $2 AND f.target_format = $3 AND `+DocParseReadySQL,
 		operation, source, target,
 	).Scan(
 		&match.WorkerID,
@@ -458,6 +458,9 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 			return parsedManifest{}, errors.New("approve manifest: duplicate format")
 		}
 		seen[key] = struct{}{}
+		if DocParsePair(parsed.clientOperation, source, target) != (parsed.id == DocParseCapability) {
+			return parsedManifest{}, errors.New("approve manifest: invalid DocParse pair")
+		}
 		if target == "glb" && (parsed.id != "octoconv.convert.cad" || parsed.version != 2 || parsed.legacyOp != convert.OperationConvert || parsed.clientOperation != convert.OperationConvert || parsed.legacyEngine != convert.EngineCAD) {
 			return parsedManifest{}, errors.New("approve manifest: invalid CAD model capability")
 		}
@@ -472,6 +475,14 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 			}
 		}
 		parsed.formats = append(parsed.formats, storedFormat{source: source, target: target})
+	}
+	if parsed.id == DocParseCapability {
+		if parsed.version != 1 || parsed.hasLegacy || len(parsed.formats) != 2 ||
+			len(inputs) != 1 || inputs[0].role != "source" || inputs[0].min != 1 || inputs[0].max != 1 ||
+			len(outputs) != 1 || outputs[0].role != "primary" || outputs[0].min != 1 || outputs[0].max != 1 ||
+			schema.Validate(map[string]any{}) != nil {
+			return parsedManifest{}, errors.New("approve manifest: invalid DocParse capability")
+		}
 	}
 	if parsed.id == ImagePDFCapability {
 		if parsed.version != 1 || parsed.hasLegacy || len(parsed.formats) != 1 ||

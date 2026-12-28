@@ -93,6 +93,7 @@ func (h *Webhook) capture(ctx context.Context, tx pgx.Tx, after int64) error {
     'kind', kind, 'source', source, 'threshold', threshold,
     'engine', CASE WHEN source='storage' THEN ''
                    WHEN capability='octoconv.convert.imagepdf' THEN 'imagepdf'
+                   WHEN capability='octoconv.convert.docparse' THEN 'docparse'
                    WHEN engine='' THEN 'custom' ELSE engine END,
     'reason',reason)))
  WHERE version>$2`, h.destination[:], after)
