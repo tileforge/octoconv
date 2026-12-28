@@ -223,6 +223,12 @@ after `Retry-After`. The job at `Location` tracks the worker's original PNG.
 A failed or canceled job returns 409. Unsupported formats return 422.
 Retry a 429 after the server has capacity.
 
+Each Core process admits up to twelve simultaneous library preview requests.
+Four can read files or deliver images at once. Waiting for a worker releases
+that capacity. Brief contention can wait up to one second per slot acquisition.
+A saturated intake returns 429 with Retry-After. If a job is already admitted
+and delivery is busy, expect 202 and retry the same preview GET.
+
 On a cache miss Core submits a normal `render` job with the existing library
 repeat limits (at most 100 MiB), quotas and history. A single worker PNG can
 supply several sizes and encodings. By default each Core process keeps up to 128 completed
