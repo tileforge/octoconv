@@ -121,7 +121,9 @@ services:
       - db-secret:/run/db:ro
       - pgdata:/var/lib/postgresql
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "octo", "-d", "octo_db"]
+      # The temporary initialization server accepts Unix sockets before
+      # the TCP listener used by configure is available.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "octo", "-d", "octo_db"]
       interval: 3s
       timeout: 3s
       retries: 25
