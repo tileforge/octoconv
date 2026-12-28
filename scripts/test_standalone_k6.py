@@ -1,5 +1,6 @@
 """Run the k6 orchestration tests without a Docker daemon."""
-from contextlib import nullcontext, redirect_stdout
+from base64 import b64decode
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from io import StringIO
 import json
 from pathlib import Path
@@ -17,6 +18,42 @@ class K6Test(unittest.TestCase):
             self.assertEqual(payload["kind"], kind)
             self.assertTrue(payload["mime"].startswith("multipart/form-data; boundary="))
             self.assertTrue(payload["body"])
+
+    def test_preview_payloads_are_single_library_files(self):
+        for kind in bench.API_CASES:
+            item = bench.payload(kind, 0, "demo", library=True)
+            (name, original), = bench.load.fixture(kind, 0, "demo")[2]
+            self.assertEqual(item["mime"], "application/octet-stream")
+            self.assertEqual(item["name"], name)
+            self.assertEqual(b64decode(item["body"]), original)
+            self.assertIn(item["target"], ("webp", "png"))
+
+    @patch.object(bench, "query", return_value=1)
+    @patch.object(bench, "run")
+    def test_api_workloads_and_cli_options(self, run, query):
+        run.return_value = {"exit_code": 0, "verified": 1, "iterations": 1}
+        with tempfile.TemporaryDirectory() as root:
+            for index, extra in enumerate((["--workload", "sync", "--wait", "0"],
+                                           ["--workload", "warm", "--profile", "load", "--vus", "2"],
+                                           ["--workload", "previews"], ["--workload", "async"])):
+                path = Path(root) / str(index)
+                argv = ["k6", "--project", "octoconv-bench-isolated", "--output", str(path), *extra]
+                with patch("sys.argv", argv), redirect_stdout(StringIO()):
+                    bench.main()
+                spec = run.call_args.args[1]
+                self.assertEqual([group[0]["kind"] for group in spec["inputs"]], list(bench.API_CASES))
+                self.assertEqual(spec.get("wait"), 0 if index == 0 else None)
+                self.assertEqual(spec.get("users"), 2 if index == 1 else None)
+                self.assertEqual(len(spec["inputs"][2]), 1 if index == 1 else 5)
+
+    @patch.object(bench, "run")
+    def test_bad_api_options_stop_before_creating_a_client(self, run):
+        for extra in (["--workload", "sync", "--wait", "31"], ["--workload", "previews", "--wait", "5"],
+                      ["--profile", "load", "--vus", "9"], ["--profile", "spike", "--vus", "2"]):
+            argv = ["k6", "--project", "octoconv-bench-isolated", "--output", "unused", *extra]
+            with patch("sys.argv", argv), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                bench.main()
+        run.assert_not_called()
 
     @patch.object(bench.subprocess, "check_output", return_value="runner\n")
     def test_pinned_network_and_no_credential_argument(self, create):
@@ -72,10 +109,12 @@ class K6Test(unittest.TestCase):
     def test_dashboard_filters_job_series_by_run(self):
         dashboard = bench.load.DEPLOY / "benchmark/dashboard.json"
         charts = json.loads(dashboard.read_text())["panels"]
-        self.assertEqual(len(charts), 12)
+        self.assertEqual(len(charts), 16)
         self.assertEqual(len(set(p["id"] for p in charts)), len(charts))
-        queries = [panel["targets"][0]["expr"] for panel in charts]
-        for name in ("octoconv_job_outcomes_total", "octoconv_job_duration_seconds_bucket", "octoconv_queue_depth"):
+        queries = [target["expr"] for panel in charts for target in panel["targets"]]
+        for name in ("k6_oc_cold_ms_p95", "k6_oc_warm_ms_p95", "k6_oc_repeat_ms_p95",
+                     "k6_oc_direct_total", "k6_oc_deferred_total", "k6_oc_throttled_total",
+                     "octoconv_job_outcomes_total", "octoconv_job_duration_seconds_bucket", "octoconv_queue_depth"):
             self.assertTrue(any(name in expr for expr in queries), name)
         for panel in charts:
             self.assertEqual(panel["datasource"]["uid"], "octoconv")
@@ -83,5 +122,6 @@ class K6Test(unittest.TestCase):
             if "octoconv_queue_depth" in expr:
                 self.assertIn('queue!="webhook"', expr)
                 self.assertTrue(panel["title"].startswith("Conversion queues"))
-            if "k6_" in expr:
-                self.assertIn("$run", expr)
+            for series in panel["targets"]:
+                if "k6_" in series["expr"]:
+                    self.assertIn("$run", series["expr"])
