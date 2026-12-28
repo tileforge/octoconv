@@ -55,7 +55,7 @@ func TestDynamicPreviewVariants(t *testing.T) {
 	h := srv.Routes()
 	rec := previewRequest(h, e.ID, "?width=300&format=webp")
 	cfg, err := webp.DecodeConfig(bytes.NewReader(rec.Body.Bytes()))
-	if rec.Code != 200 || rec.Header().Get("Content-Type") != "image/webp" || err != nil || cfg.Width != 300 || cfg.Height != 150 {
+	if rec.Code != 200 || !rec.Flushed || rec.Header().Get("Content-Type") != "image/webp" || err != nil || cfg.Width != 300 || cfg.Height != 150 {
 		t.Fatalf("%d %v %v", rec.Code, cfg, err)
 	}
 	calls := repo.preAdmitCalls

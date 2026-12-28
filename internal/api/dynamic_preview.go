@@ -112,7 +112,13 @@ func (s *Server) handleDynamicPreview(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
-	_, _ = w.Write(data)
+	if n, err := w.Write(data); err != nil || n != len(data) {
+		panic(http.ErrAbortHandler)
+	}
+	// Keep the library deadline and preview slot until buffered bytes leave.
+	if err := http.NewResponseController(w).Flush(); err != nil {
+		panic(http.ErrAbortHandler)
+	}
 }
 
 func (s *Server) startPreview(w http.ResponseWriter, r *http.Request, source repeatSource, opts json.RawMessage) uuid.UUID {
