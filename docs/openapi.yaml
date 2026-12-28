@@ -5288,7 +5288,9 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/LibraryPreviewSettings"}
         "400":
-          description: Invalid or incomplete request.
+          description: >-
+            Invalid or incomplete request. The JSON body has 1250 ms to arrive in full once the server starts reading it.
+            An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
         "409":
           description: Settings changed. Read the latest revision before retrying.
         "422":
@@ -5327,7 +5329,9 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/LibraryPreviewSettings"}
         "400":
-          description: Invalid or incomplete request.
+          description: >-
+            Invalid or incomplete request. The JSON body has 1250 ms to arrive in full once the server starts reading it.
+            An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
         "409":
           description: Settings changed. Read the latest revision before retrying.
         "422":
