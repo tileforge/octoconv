@@ -33,13 +33,16 @@ else
 fi
 [[ "$addr" =~ ^127\.0\.0\.1:[0-9]+$ ]] || exit 1
 api="http://$addr"
-ui_source=false
+require_proxy=false
 if [[ ${1:-} == --ui ]]; then
     # Discover the requirement independently of the response under test.
     # The published v0.4.0 image only supports direct storage downloads.
-    ui_source=$(dc config --format json | python3 -c 'import json,sys
+    require_proxy=$(dc config --format json | python3 -c 'import json,re,sys
 ui=json.load(sys.stdin)["services"]["ui"]
-print((ui.get("labels") or {}).get("io.octoconv.ui-source", "false"))')
+source=(ui.get("labels") or {}).get("io.octoconv.ui-source") == "true"
+tag=re.fullmatch(r"ghcr\.io/tileforge/octoconv-ui:v([0-9]+)\.([0-9]+)\.([0-9]+)(?:@sha256:[0-9a-f]{64})?",ui["image"])
+promoted=tag and tuple(map(int,tag.groups())) > (0,4,0)
+print("true" if source or promoted else "false")')
     curl --max-time 15 --noproxy '*' -fsS "$api/" -o "$tmp/index.html"
     grep -qi '<html' "$tmp/index.html"
     curl --max-time 15 --noproxy '*' -fsS "$api/healthz" -o /dev/null
@@ -72,7 +75,7 @@ test "$status" = "done"
 python3 -c 'import json,sys; url=json.load(sys.stdin)["download_url"]; assert url.startswith("https://"+sys.argv[1]+"/"); print("url = "+json.dumps(url))' "$endpoint" < "$tmp/result" |
 curl --max-time 15 --noproxy '*' -fsS --resolve "$endpoint:${binding%:*}" --cacert "$tmp/ca.crt" --config - -o "$tmp/out.zip"
 origin=$(awk 'tolower($1) == "x-octoconv-files-origin:" {gsub(/\r/, "", $2); print $2}' "$tmp/headers")
-if [[ ${1:-} == --ui && ( "$ui_source" == true || -n "$origin" ) ]]; then
+if [[ ${1:-} == --ui && ( "$require_proxy" == true || -n "$origin" ) ]]; then
     [[ "$origin" == "https://$endpoint" ]] || { echo "Missing or incorrect UI storage origin" >&2; exit 1; }
     # Preserve the signed query exactly. Keep it out of argv and stdout.
     python3 -c 'import json,sys

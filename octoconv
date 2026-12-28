@@ -38,6 +38,20 @@ def read_compose(*args):
     return output("docker", "compose", *args, cwd=DEPLOY)
 
 
+def prefer_ui_source(args, state_path):
+    """Only change the default for a fresh, installer-managed UI."""
+    if args.command != "install" or state_path.exists() or (DEPLOY / ".env").exists():
+        return False
+    profiles = args.profiles if args.profiles is not None else os.environ.get("COMPOSE_PROFILES", "")
+    overrides = ("COMPOSE_FILE", "COMPOSE_ENV_FILES", "OCTOCONV_UI_IMAGE", "COMPOSE_PATH_SEPARATOR")
+    if "ui" not in profiles.split(",") or any(os.environ.get(key) for key in overrides):
+        return False
+    # Direct Compose users may have durable resources without an installer
+    # state file or .env. Check before persisting a new source preference.
+    model = json.loads(read_compose("config", "--format", "json"))
+    return check_project(model, updating=False, fresh_only=True) is not None
+
+
 def settings(profiles, *, ui_source=False):
     """Let Compose parse its own .env and file overlays. Never source the file."""
     allowed = set(read_compose("config", "--profiles").splitlines()) | {"archive"}
@@ -48,6 +62,8 @@ def settings(profiles, *, ui_source=False):
             # Compose gives shell settings precedence over the new .env.
             os.environ["COMPOSE_PROFILES"] = "ui," + inherited if inherited else "ui"
     if ui_source and not env.exists():
+        if os.environ.get("COMPOSE_PATH_SEPARATOR", ":") != ":":
+            raise InstallError("Unset COMPOSE_PATH_SEPARATOR before a new --ui-source install.")
         if os.environ.get("COMPOSE_FILE") or os.environ.get("OCTOCONV_UI_IMAGE"):
             raise InstallError("Unset COMPOSE_FILE and OCTOCONV_UI_IMAGE before a new --ui-source install.")
         if profiles is None:
@@ -104,18 +120,41 @@ def local_ui_matches(record):
     return bool(actual) and actual == record.get("id")
 
 
+def ui_pair(services):
+    """An older source overlay can still be used with its original labels."""
+    labels = services["ui"].get("labels") or {}
+    version = labels.get("io.octoconv.ui-version")
+    core = labels.get("io.octoconv.tested-core")
+    if version is None and core is None:
+        return None
+    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", version or "") or not re.fullmatch(r"[0-9a-f]{40}", core or ""):
+        raise InstallError("Incomplete UI version or tested Core revision in ui-source.yaml.")
+    return {"version": version, "core": core}
+
+
+def check_ui_pair(pair, package, lock, tested):
+    if not all(isinstance(doc, dict) for doc in (package, lock, tested)):
+        raise InstallError("Expected UI package, lock and Core fixture metadata.")
+    version = pair["version"][1:]
+    if (package.get("version") != version or lock.get("version") != version
+            or lock.get("packages", {}).get("", {}).get("version") != version
+            or tested.get("revision") != pair["core"]):
+        raise InstallError("The UI version or tested Core revision does not match the pinned source.")
+
+
 def build_ui(services, previous=None):
     revision = source_revision(services)
     if not revision:
         return
     image = services["ui"]["image"]
-    if previous and previous.get("image") == image and local_ui_matches(previous):
+    pair = ui_pair(services)
+    if previous and previous.get("pair") == pair and previous.get("image") == image and local_ui_matches(previous):
         print(f"Reusing local OctoConv UI from {revision}", flush=True)
         return previous
-    return compile_ui(image, revision)
+    return compile_ui(image, revision, pair)
 
 
-def compile_ui(image, revision):
+def compile_ui(image, revision, pair=None):
     print(f"Building OctoConv UI from {revision}", flush=True)
     env = os.environ.copy()
     # Do not let a Git hook's repository selection override -C or init.
@@ -141,16 +180,26 @@ def compile_ui(image, revision):
                              env=env, text=True, stdout=subprocess.PIPE)
         if pin.returncode or pin.stdout.strip() != revision:
             raise InstallError(f"Missing UI revision {revision}. Fetch it in OCTOCONV_UI_REPO or unset the variable.")
+        labels = ["--label", f"org.opencontainers.image.revision={revision}"]
+        if pair:
+            def read_json(path):
+                raw = subprocess.check_output([*git, "show", revision + ":" + path], env=env)
+                return json.loads(raw)
+            check_ui_pair(pair, read_json("package.json"), read_json("package-lock.json"),
+                          read_json("e2e/standalone.lock.json"))
+            labels += ["--label", f"org.opencontainers.image.version={pair['version']}",
+                       "--label", f"io.octoconv.core.revision={pair['core']}",
+                       "--label", "org.opencontainers.image.source=https://github.com/tileforge/octoconv-ui"]
         iid = Path(temp) / "image-id"
         with tempfile.TemporaryFile(dir=temp) as archive:
             subprocess.run([*git, "archive", "--format=tar", revision], stdout=archive, check=True, env=env)
             archive.seek(0)
-            subprocess.run(["docker", "build", "--label", f"org.opencontainers.image.revision={revision}",
+            subprocess.run(["docker", "build", *labels,
                             "--tag", image, "--iidfile", iid, "-"], stdin=archive, check=True)
-        return {"image": image, "id": iid.read_text().strip()}
+        return {"image": image, "id": iid.read_text().strip(), "pair": pair}
 
 
-def check_project(model, *, updating, previous=None):
+def check_project(model, *, updating, previous=None, fresh_only=False):
     """Avoid adopting a different checkout or silently bootstrapping empty volumes."""
     project = model["name"]
     owners = output("docker", "ps", "-a", "--filter", f"label=com.docker.compose.project={project}",
@@ -174,6 +223,8 @@ def check_project(model, *, updating, previous=None):
     else:
         required.update(names[key] for key in names.keys() & known.keys())
     existing = set(output("docker", "volume", "ls", "--format", "{{.Name}}").splitlines())
+    if fresh_only and (owners or set(names.values()) & existing):
+        return None
     if updating or previous is not None or set(names.values()) & existing:
         missing = required - existing
         if missing:
@@ -240,7 +291,7 @@ def deploy(args, state_path, report=lambda phase: None):
     if state_path.with_suffix(".restore").exists():
         raise InstallError("Incomplete restore. Inspect the recovery checkout before starting Standalone.")
     compose("version")
-    model = settings(args.profiles, ui_source=args.ui_source)
+    model = settings(args.profiles, ui_source=args.ui_source or prefer_ui_source(args, state_path))
     updating = args.command == "update"
     previous = json.loads(state_path.read_text()) if state_path.exists() else None
     target = check_project(model, updating=updating, previous=previous)

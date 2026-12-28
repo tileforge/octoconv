@@ -22,6 +22,14 @@ run = "python3 -I scripts/standalone_k6.py"
 description = "Measure end-to-end jobs in a disposable local Standalone installation"
 run = "python3 -I scripts/standalone_load.py"
 
+[tasks."release:check"]
+description = "Verify the committed Standalone Core and UI on an isolated installation"
+run = "bash scripts/standalone-release-check.sh"
+
+[tasks."release:pin-ui"]
+description = "Verify an existing GHCR UI index and update only the local Compose pin"
+run = "python3 -I scripts/standalone_ui_image.py"
+
 [tasks."smoke:ui"]
 description = "Check UI, API proxy and a ZIP conversion on a disposable installation"
 run = "cd deploy/standalone && bash smoke.sh --ui"

@@ -36,6 +36,8 @@ ui = json.load(sys.stdin)["services"]["ui"]
 assert ui["labels"]["io.octoconv.ui-source"] == "true"
 assert not ui["labels"].get("io.octoconv.ui-image-override")
 assert re.fullmatch(r"localhost/octoconv-ui:git-[0-9a-f]{40}", ui["image"])
+assert re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", ui["labels"]["io.octoconv.ui-version"])
+assert re.fullmatch(r"[0-9a-f]{40}", ui["labels"]["io.octoconv.tested-core"])
 assert ui["pull_policy"] == "never" and "build" not in ui
 assert set(ui["networks"]) == {"public"}
 trust, = ui["volumes"]

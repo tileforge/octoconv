@@ -73,7 +73,9 @@ optional engines, certificate renewal, ports and persistent volumes.
 Run `mise run up:ui` in a fresh checkout to build the
 [web workspace](deploy/standalone/README.md#web-workspace) at the pinned
 source revision. This requires read access to the private UI repository.
-The plain `ui` profile still uses the released registry image.
+On a fresh install, `mise run up -- --profiles ui` selects the same pin.
+Existing configuration, explicit UI images and direct Compose installations
+keep their selected source or registry mode.
 
 See [Container images](docs/CONTAINER-IMAGES.md) for the release process and image names.
 
@@ -162,6 +164,7 @@ mise from a dedicated checkout. They use the same Docker volumes and
 | `mise run smoke:ui` | Check the UI and a ZIP conversion on a disposable installation |
 | [`mise run test:load`](docs/STANDALONE-READINESS.md) | Measure conversions and verify results on a disposable local installation |
 | [`mise run test:k6`](docs/STANDALONE-K6.md) | Run local k6 scenarios and inspect results in Grafana |
+| [`mise run release:check`](docs/CONTAINER-IMAGES.md#verify-the-standalone-pair) | Check the committed Core and pinned UI together on a disposable stack |
 | [`mise run workers:manage`](deploy/standalone/README.md#manage-local-workers-in-the-workspace) | Connect the host installer to the workspace for local worker installs and updates |
 | `mise run status` | List containers and worker sessions |
 | `mise run backup` | [Stop the stack, encrypt a snapshot and restart](deploy/standalone/BACKUP.md) |

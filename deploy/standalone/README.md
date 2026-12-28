@@ -76,7 +76,10 @@ Choose the profiles on the first install. The second example writes
 The same flag works with the download command. Existing settings are
 preserved. To change the selection later, edit that file following
 [Choose more workers](#choose-more-workers). The optional `ui` profile
-requires [UI source, registry access or a local UI image](#web-workspace).
+uses the [pinned UI source](#build-the-operator-ui-locally) on a fresh
+installer-managed deployment. This requires Git read access to the private
+UI repository. For registry-only access or a custom image,
+[configure the image first](#use-a-released-or-prebuilt-image).
 
 The command waits for Core and a fresh heartbeat from a ready session for
 each selected worker role, then reports the local addresses. Use `--timeout 600` for a longer
@@ -192,7 +195,17 @@ In a new dedicated Core checkout run
 mise run up:ui
 ```
 
-This starts the UI and the default ZIP worker. To include additional roles,
+This starts the UI and the default ZIP worker. On a first install,
+`./octoconv install --profiles ui` and a shell setting of
+`COMPOSE_PROFILES=ui` select the same source overlay. The installer saves
+the selection in `.env`. This default applies when there are no existing
+project containers or persistent volumes, no installer state or `.env`
+and no explicit `COMPOSE_FILE`, `COMPOSE_ENV_FILES`,
+`COMPOSE_PATH_SEPARATOR` or `OCTOCONV_UI_IMAGE`. Existing installs and updates keep their settings.
+The pinned UI version and tested Core commit are checked against the
+UI package, lockfile and Standalone fixture before a new image is built.
+
+To include additional roles,
 choose them on the first install, for example
 `mise run up:ui -- --profiles image,image-render,av,av-render,cad --timeout 600`.
 The equivalent command without mise is
@@ -239,7 +252,12 @@ remove just the source overlay and run `mise run up`.
 
 ### Use a released or prebuilt image
 
-The plain `ui` profile serves [OctoConv UI v0.4.0](https://github.com/tileforge/octoconv-ui/releases/tag/v0.4.0).
+Direct Compose and installations configured without `ui-source.yaml` use
+the registry image pinned in [compose.yaml](compose.yaml) unless you set
+`OCTOCONV_UI_IMAGE`. To select this mode on a new install, create
+`deploy/standalone/.env` before running `mise run up`. The currently
+published [UI v0.4.0](https://github.com/tileforge/octoconv-ui/releases/tag/v0.4.0)
+has fewer workspace features than the source candidate.
 
 Use `docker login ghcr.io` with an account that can read the UI package
 or select a local image as described below.
