@@ -15,7 +15,7 @@ CAD file as a PNG preview and adds its measurements as a second output with role
 | `html` | `html` → `pdf` | headless Chromium |
 | `audio` | `mp3` `wav` `m4a` `ogg` and video containers → `txt` `srt` `vtt` `json` | whisper.cpp |
 | `av` | `mov`/`avi`/`mkv`/`webm` → `mp4`; `mp4` → `webm`; audio extract; thumbnail | ffmpeg |
-| `document` | `pdf` → `md`, `json` when DocParse is approved and enabled | [DocParse](https://github.com/tileforge/octoconv-worker-docparse) |
+| `document` | `pdf` → `md`, `json` when DocParse is approved, enabled and ready | [DocParse](https://github.com/tileforge/octoconv-worker-docparse) |
 | `ocr` | `jpg` `png` `tiff` `webp` `pdf` → `txt` `hocr` `alto` | Tesseract |
 | `pandoc` | `md` `rst` `org` `latex` `html` `docx` `epub`, across a curated allowlist | pandoc |
 | `probe` | `sanitize`: `pdf` `docx` `xlsx` `pptx` `jpg` `png` rebuilt in the same format, and `docm` `xlsm` `pptm` rebuilt into their macro-free extension; also serves `POST /v1/inspect` | in-process |

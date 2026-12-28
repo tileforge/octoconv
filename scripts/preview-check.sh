@@ -110,6 +110,15 @@ if [[ -n "$render" ]]; then
     check_png
 fi
 
+if [[ "$family" == docparse ]]; then
+    for _ in {1..45}; do
+        if api "$base/formats" | jq -e '.engines.document.pairs | index(["pdf","md"]) != null' >/dev/null; then
+            break
+        fi
+        sleep 1
+    done
+fi
+
 motion=false
 if [[ "$family" == av ]]; then motion=true; fi
 settings=$(jq -cn --argjson motion "$motion" '{enabled:true,format:"png",sizes:[128,1280],animated:$motion}')

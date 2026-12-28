@@ -23,6 +23,8 @@ func TestDocParseWorkflowCatalog(t *testing.T) {
 		{"unrelated", "other.worker", "md", &document, 5 * time.Minute, false},
 		{"wrong format", workerproto.DocParseCapability, "txt", nil, 5 * time.Minute, false},
 		{"legacy", workerproto.DocParseCapability, "md", &document, 5 * time.Minute, false},
+		{"default budget", workerproto.DocParseCapability, "md", nil, 0, true},
+		{"negative budget", workerproto.DocParseCapability, "md", nil, -time.Second, true},
 		{"over budget", workerproto.DocParseCapability, "md", nil, time.Hour, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

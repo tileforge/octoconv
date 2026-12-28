@@ -269,10 +269,10 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-77660ddf16a4"
+      OCTOCONV_WORKER_VERSION: "git-8fcf167441cb"
     profiles: [docparse]
     build:
-      context: https://github.com/tileforge/octoconv-worker-docparse.git#77660ddf16a4de0f049a3995214672f50c0cc662
+      context: https://github.com/tileforge/octoconv-worker-docparse.git#8fcf167441cb7d94711391651fd95551a038ce9a
     entrypoint: ["/bin/sh", "/launcher", "worker", "DOCPARSE", "python", "-m", "octoconv_worker_docparse"]
     read_only: true
     mem_limit: 6g

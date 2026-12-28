@@ -587,6 +587,20 @@ filesystems private to each Document container. The startup check must
 successfully render a sample and verify denied access outside the job.
 Webhook delivery remains a separate service.
 
+DocParse appears in conversion discovery and workflows after a live session
+matches the current manifest. Starting a new installation without a ready
+parser leaves the two pairs unavailable.
+
+Before downgrading to a Core without DocParse support, stop new submissions
+and workflow triggers, then drain all pending DocParse jobs and workflow
+steps while the current Core is still running. Run
+`docker compose exec -T core octoconv worker disable docparse`. Verify disabled
+dispatch with `octoconv worker status docparse` inside Core and confirm both
+pairs are absent from `GET /v1/formats`. Stop every DocParse replica and
+remove the profile with the current installer before changing Core versions.
+An older Core cannot enforce the document quota for this capability or
+disable a persisted approval by removing an unknown profile.
+
 ImagePDF requires the approved `octoconv.convert.imagepdf` manifest.
 Standalone runs admission and scheduling in the same Core container, so
 `IMAGEPDF_ADMISSION_ENABLED` defaults to `true` here. Set it to `false`

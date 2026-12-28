@@ -28,8 +28,13 @@ const observations = `WITH live AS (
  SELECT worker_id,count(*) FILTER(WHERE drain_at IS NULL) AS ready,
   count(*) FILTER(WHERE drain_at IS NOT NULL) AS draining,
   min(cert_expires_at) FILTER(WHERE drain_at IS NULL) AS expires
- FROM worker_sessions WHERE closed_at IS NULL AND expires_at>now() AND (cert_expires_at IS NULL OR cert_expires_at>now())
+ FROM worker_sessions s WHERE closed_at IS NULL AND expires_at>now() AND (cert_expires_at IS NULL OR cert_expires_at>now())
  AND coalesce(last_heartbeat_at,opened_at)>=now()-interval '30 seconds'
+ AND NOT EXISTS (
+   SELECT 1 FROM worker_identities wi JOIN worker_capabilities wc USING(worker_id)
+   WHERE wi.worker_id=s.worker_id AND wc.id='octoconv.convert.docparse'
+   AND s.manifest_sha256 IS DISTINCT FROM wi.manifest_sha256
+ )
  GROUP BY worker_id
 ), waiting AS (
  SELECT capability_id,capability_version,count(*) AS queued,
