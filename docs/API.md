@@ -39,6 +39,12 @@ Only the login endpoint can start a session without a credential.
 
 ## Short waits for job results
 
+Check for `X-Octoconv-Sync-Jobs: v1` on authenticated `GET /v1/formats`
+before offering direct downloads. This indicates that the caller can submit
+jobs and Core supports streaming results. Normal admission checks still apply.
+If the header is absent, use the asynchronous route from the start. Never
+replay an uncertain synchronous submission as an asynchronous upload.
+
 `POST /v1/jobs/sync` accepts the same multipart form as `POST /v1/jobs`.
 The usual workers, quotas, callbacks, history and retention rules apply.
 The optional `wait` query parameter gives the worker 0 to 30 seconds after

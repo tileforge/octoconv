@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/tileforge/octoconv/internal/accounts"
 	"github.com/tileforge/octoconv/internal/jobs"
 )
 
@@ -199,5 +200,31 @@ func TestSyncJobPollAfterIntake(t *testing.T) {
 	}
 	if rec := submitSync(t, srv, ""); rec.Code != 409 || !checked {
 		t.Fatalf("reply %d, poll observed %v", rec.Code, checked)
+	}
+}
+
+func TestSyncJobDiscovery(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		store  Storage
+		viewer bool
+		want   string
+	}{
+		{"writer with streaming storage", &repeatStoreFake{}, false, "v1"},
+		{"viewer", &repeatStoreFake{}, true, ""},
+		{"no storage reader", &fakeStorage{}, false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _ := newTestServer(&fakeRepo{}, tc.store, &fakeQueue{})
+			req := authed(httptest.NewRequest(http.MethodGet, "/v1/formats", nil))
+			if tc.viewer {
+				req = req.WithContext(context.WithValue(req.Context(), workspaceKey{}, accounts.Session{User: accounts.User{Role: accounts.Viewer}}))
+			}
+			rec := httptest.NewRecorder()
+			srv.Routes().ServeHTTP(rec, req)
+			if got := rec.Header().Get("X-Octoconv-Sync-Jobs"); rec.Code != 200 || got != tc.want {
+				t.Fatalf("formats status %d, sync jobs %q, want %q", rec.Code, got, tc.want)
+			}
+		})
 	}
 }

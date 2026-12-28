@@ -4178,6 +4178,9 @@ paths:
             X-Octoconv-Media-Source:
               description: Signed playback links for retained primary audio and video inputs.
               schema: {type: string, enum: [v1]}
+            X-Octoconv-Sync-Jobs:
+              description: POST /v1/jobs/sync can stream completed results for this caller. Normal admission checks still apply.
+              schema: {type: string, enum: [v1]}
             X-Octoconv-Library-Previews:
               description: Access to dynamic library previews. Before automatic requests confirm a render pair to PNG in formats, then check accept_jobs and ready status for that pair in /v1/capabilities.
               schema: {type: string, enum: [v1]}

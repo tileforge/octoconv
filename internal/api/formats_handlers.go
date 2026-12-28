@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 
+	"github.com/tileforge/octoconv/internal/accounts"
 	"github.com/tileforge/octoconv/internal/convert"
 )
 
@@ -22,6 +23,10 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 	// client login. Each worker route still authorizes the current request.
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Octoconv-Previews", "v1")
+	session, _ := sessionOf(r)
+	if _, canStream := s.storage.(archiveDownloader); canStream && session.Role != accounts.Viewer {
+		w.Header().Set("X-Octoconv-Sync-Jobs", "v1")
+	}
 	if lib, ok := s.fileLibrary(r); ok {
 		access := "write"
 		if lib.ReadOnly {
