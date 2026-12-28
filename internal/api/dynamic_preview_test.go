@@ -327,3 +327,108 @@ func TestPreviewCacheConcurrentSnapshots(t *testing.T) {
 	}
 	group.Wait()
 }
+
+type stalledPreviewRepo struct {
+	*fakeRepo
+	started chan struct{}
+	resume  chan struct{}
+}
+
+func (r *stalledPreviewRepo) Get(ctx context.Context, id uuid.UUID) (*jobs.Job, error) {
+	select {
+	case r.started <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	select {
+	case <-r.resume:
+		return r.fakeRepo.Get(ctx, id)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestDynamicPreviewWaitersReleaseWorkSlots(t *testing.T) {
+	srv, repo, _, e := previewFixture(t)
+	n := cap(previewRequests)
+	blocked := &stalledPreviewRepo{repo, make(chan struct{}, n), make(chan struct{})}
+	srv.repo = blocked
+	h := srv.Routes()
+	results := make(chan int, n)
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(blocked.resume) }) }
+	defer unblock()
+	for range n {
+		go func() { results <- previewRequest(h, e.ID, "?wait=10").Code }()
+	}
+	timer := time.NewTimer(4 * time.Second)
+	defer timer.Stop()
+	for range n {
+		select {
+		case <-blocked.started:
+		case <-timer.C:
+			t.Fatal("worker polling stalled admission")
+		}
+	}
+	if len(previewSlots) != 0 || len(repeatSlots) != 0 {
+		t.Fatal("polling retained work capacity")
+	}
+	if r := previewRequest(h, e.ID, ""); r.Code != 429 || r.Header().Get("Retry-After") != "1" {
+		t.Fatalf("unbounded intake %d", r.Code)
+	}
+	unblock()
+	for range n {
+		if code := <-results; code != 200 {
+			t.Errorf("result %d", code)
+		}
+	}
+	if repo.preAdmitCalls != 2 || len(previewSlots) != 0 || len(previewRequests) != 0 {
+		t.Fatalf("duplicate work or leaked slot: %d", repo.preAdmitCalls)
+	}
+}
+
+func TestDynamicPreviewBusyAfterAdmissionKeepsJob(t *testing.T) {
+	srv, repo, _, e := previewFixture(t)
+	blocked := &stalledPreviewRepo{repo, make(chan struct{}, 2), make(chan struct{})}
+	srv.repo = blocked
+	h := srv.Routes()
+	result := make(chan *httptest.ResponseRecorder, 1)
+	go func() { result <- previewRequest(h, e.ID, "") }()
+	select {
+	case <-blocked.started:
+	case <-time.After(2 * time.Second):
+		close(blocked.resume)
+		t.Fatal("did not reach poll")
+	}
+	for range cap(previewSlots) {
+		previewSlots <- struct{}{}
+	}
+	close(blocked.resume)
+	r := <-result
+	for range cap(previewSlots) {
+		<-previewSlots
+	}
+	if r.Code != 202 || r.Header().Get("Location") != "/v1/jobs/"+repo.createdID.String() {
+		t.Fatalf("missing handoff %d %v", r.Code, r.Header())
+	}
+	if next := previewRequest(h, e.ID, ""); next.Code != 200 || repo.preAdmitCalls != 2 {
+		t.Fatalf("retry %d, quota checks %d", next.Code, repo.preAdmitCalls)
+	}
+}
+
+func TestPreviewSlotQueueCancellation(t *testing.T) {
+	slots := make(chan struct{}, 1)
+	slots <- struct{}{}
+	ctx, cancel := context.WithCancel(t.Context())
+	result := make(chan bool, 1)
+	go func() { result <- takePreviewSlot(ctx, slots) }()
+	cancel()
+	if <-result || len(slots) != 1 {
+		t.Fatal("canceled work consumed a slot")
+	}
+	go func() { result <- takePreviewSlot(t.Context(), slots) }()
+	<-slots
+	if !<-result || len(slots) != 1 {
+		t.Fatal("waiter missed available slot")
+	}
+}

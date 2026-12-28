@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -79,7 +80,60 @@ func parsePreview(raw, source string) (previewParams, bool) {
 	return p, true
 }
 
+var previewSlots = make(chan struct{}, 4)
+
+// Only callers inside previewGate may queue here, so a saturated endpoint
+// cannot accumulate unbounded waiters. Preserve the four active slots and
+// the existing limits on temporary inputs and concurrent encoders.
+func takePreviewSlot(ctx context.Context, slots chan struct{}) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	select {
+	case slots <- struct{}{}:
+		return true
+	default:
+	}
+	timer := time.NewTimer(time.Second)
+	defer timer.Stop()
+	select {
+	case slots <- struct{}{}:
+		return true
+	case <-timer.C:
+		return false
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func previewBusy(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "1")
+	writeError(w, 429, errcode.IntakeBusy, "preview busy")
+}
+
+// A request has a single owner. It can return early during the handoff
+// from waiting for a render to acquiring a slot for encoding its output.
+type previewLease struct{ held bool }
+
+func (l *previewLease) take(ctx context.Context) bool {
+	l.held = takePreviewSlot(ctx, previewSlots)
+	return l.held
+}
+
+func (l *previewLease) release() {
+	if l.held {
+		<-previewSlots
+		l.held = false
+	}
+}
+
 func (s *Server) handleDynamicPreview(w http.ResponseWriter, r *http.Request) {
+	var slot previewLease
+	if !slot.take(r.Context()) {
+		previewBusy(w)
+		return
+	}
+	defer slot.release()
 	file := chi.URLParam(r, "file_id")
 	source, ok := s.loadLibrarySource(w, r, file)
 	if !ok {
@@ -91,7 +145,7 @@ func (s *Server) handleDynamicPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := previewKey{client: source.job.ClientID, file: file, version: source.version, view: p.view, mode: p.mode}
-	data := s.dynamicImage(w, r, key, source, p)
+	data := s.dynamicImage(w, r, key, source, p, &slot)
 	if data == nil {
 		return
 	}
@@ -135,7 +189,8 @@ func (s *Server) startPreview(w http.ResponseWriter, r *http.Request, source rep
 		writeError(w, 422, errcode.UnsupportedConversion, "preview unavailable for this format")
 		return uuid.Nil
 	}
-	if !acquireRepeat(w) {
+	if !takePreviewSlot(r.Context(), repeatSlots) {
+		previewBusy(w)
 		return uuid.Nil
 	}
 	defer func() { <-repeatSlots }()
@@ -162,7 +217,7 @@ func (s *Server) cachedOrStart(w http.ResponseWriter, r *http.Request, e *cached
 	return nil, e.id, true
 }
 
-func (s *Server) dynamicImage(w http.ResponseWriter, r *http.Request, key previewKey, source repeatSource, p previewParams) []byte {
+func (s *Server) dynamicImage(w http.ResponseWriter, r *http.Request, key previewKey, source repeatSource, p previewParams, slot *previewLease) []byte {
 	ctx := r.Context()
 	policy, err := s.previewPolicy(ctx)
 	if err != nil {
@@ -182,12 +237,21 @@ func (s *Server) dynamicImage(w http.ResponseWriter, r *http.Request, key previe
 
 	var job *jobs.Job
 	if p.wait > 0 {
+		// No file streams, temporary files or per-key locks are held here.
+		slot.release()
 		job, err = s.waitForJob(ctx, id, key.client, p.wait)
 	} else if !created {
 		job, err = s.terminalJob(ctx, id, key.client)
 	}
 	if !s.sessionActive(r) {
 		workspaceError(w, accounts.ErrDenied)
+		return nil
+	}
+	if job != nil && job.Status == jobs.StatusDone && !slot.held && !slot.take(ctx) {
+		// The job already exists. Tell callers to resume this exact preview
+		// instead of rejecting an admitted job or starting another render.
+		w.Header().Set("Location", "/v1/jobs/"+id.String())
+		jobPending(w, id)
 		return nil
 	}
 	if !e.lock(ctx) {

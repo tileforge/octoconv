@@ -34,14 +34,16 @@ func (s *Server) fileLibrary(r *http.Request) (library.Library, bool) {
 
 var librarySlots = make(chan struct{}, 4)
 
-var previewSlots = make(chan struct{}, 4)
+// Cap all preview requests, including those polling workers, separately
+// from the smaller pool that performs storage and image work.
+var previewRequests = make(chan struct{}, 12)
 
 func (s *Server) libraryGate(next http.Handler) http.Handler {
 	return s.libraryAccess(next, librarySlots)
 }
 
 func (s *Server) previewGate(next http.Handler) http.Handler {
-	return s.libraryAccess(next, previewSlots)
+	return s.libraryAccess(next, previewRequests)
 }
 
 func (s *Server) libraryAccess(next http.Handler, slots chan struct{}) http.Handler {
@@ -56,6 +58,7 @@ func (s *Server) libraryAccess(next http.Handler, slots chan struct{}) http.Hand
 		case slots <- struct{}{}:
 			defer func() { <-slots }()
 		default:
+			w.Header().Set("Retry-After", "1")
 			writeError(w, 429, errcode.IntakeBusy, "library busy")
 			return
 		}
