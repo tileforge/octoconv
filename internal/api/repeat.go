@@ -205,9 +205,7 @@ func (s *Server) handleRepeat(w http.ResponseWriter, r *http.Request) {
 // Both manual and automatic submissions stage through the ordinary intake.
 // This keeps signature checks, current quotas and task ownership identical.
 func (s *Server) submitStored(w http.ResponseWriter, r *http.Request, source repeatSource, engine string, uploadLimit int64, operation, target string, opts, preview json.RawMessage) {
-	var job admittedJob
-	s.admitStored(w, r, &job, source, engine, uploadLimit, operation, target, opts, preview)
-	respondAdmission(w, job)
+	s.admitStored(w, r, nil, source, engine, uploadLimit, operation, target, opts, preview)
 }
 
 func (s *Server) admitStored(w http.ResponseWriter, r *http.Request, accepted *admittedJob, source repeatSource, engine string, uploadLimit int64, operation, target string, opts, preview json.RawMessage) {
@@ -290,6 +288,10 @@ func (s *Server) admitStored(w http.ResponseWriter, r *http.Request, accepted *a
 	}
 	created.Header.Set("Content-Type", contentType)
 	// Fresh request inherits caller context but no notification/correlation headers or fields.
+	if accepted == nil {
+		s.handleCreateJob(w, created)
+		return
+	}
 	s.admitJob(w, created, accepted)
 }
 
