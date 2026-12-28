@@ -1,0 +1,220 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"strconv"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/tileforge/octoconv/internal/accounts"
+	"github.com/tileforge/octoconv/internal/convert"
+	"github.com/tileforge/octoconv/internal/errcode"
+	"github.com/tileforge/octoconv/internal/jobs"
+)
+
+type previewParams struct {
+	previewVariant
+	view, mode string
+	opts       json.RawMessage
+	wait       time.Duration
+}
+
+func parsePreview(raw, source string) (previewParams, bool) {
+	p := previewParams{previewVariant: previewVariant{width: 640, format: "png"}}
+	q, err := url.ParseQuery(raw)
+	if err != nil {
+		return p, false
+	}
+	for key, values := range q {
+		if len(values) != 1 || values[0] == "" {
+			return p, false
+		}
+		switch key {
+		case "wait", "view", "mode":
+		case "width":
+			width, err := strconv.Atoi(values[0])
+			if err != nil || width < 64 || width > 1280 || strconv.Itoa(width) != values[0] {
+				return p, false
+			}
+			p.width = width
+		case "format":
+			if values[0] != "png" && values[0] != "webp" {
+				return p, false
+			}
+			p.format = values[0]
+		default:
+			return p, false
+		}
+	}
+	var ok bool
+	p.wait, ok = resultWait(q)
+	if !ok {
+		return p, false
+	}
+	switch convert.NormalizeFormat(source) {
+	case "step", "iges", "stl":
+		p.view, p.mode = q.Get("view"), q.Get("mode")
+		if p.view == "" {
+			p.view = convert.CADViewIso
+		}
+		if p.mode == "" {
+			p.mode = "technical"
+		}
+		p.opts, err = json.Marshal(convert.CADOpts{View: p.view, RenderMode: p.mode})
+		if err != nil {
+			return p, false
+		}
+		if _, err := convert.ParseCADOpts(p.opts); err != nil {
+			return p, false
+		}
+	default:
+		if q.Has("view") || q.Has("mode") {
+			return p, false
+		}
+	}
+	return p, true
+}
+
+func (s *Server) handleDynamicPreview(w http.ResponseWriter, r *http.Request) {
+	file := chi.URLParam(r, "file_id")
+	source, ok := s.loadLibrarySource(w, r, file)
+	if !ok {
+		return
+	}
+	p, ok := parsePreview(r.URL.RawQuery, source.job.SourceFormat)
+	if !ok {
+		writeError(w, 400, errcode.InvalidRequest, "invalid preview parameters")
+		return
+	}
+	key := previewKey{client: source.job.ClientID, file: file, version: source.version, view: p.view, mode: p.mode}
+	data := s.dynamicImage(w, r, key, source, p)
+	if data == nil {
+		return
+	}
+	// The file may have been deleted or replaced while waiting or encoding.
+	if !s.sessionActive(r) {
+		workspaceError(w, accounts.ErrDenied)
+		return
+	}
+	current, ok := s.loadLibrarySource(w, r, file)
+	if !ok {
+		return
+	}
+	if current.version != key.version {
+		sourceMissing(w)
+		return
+	}
+	w.Header().Set("Content-Type", "image/"+p.format)
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+	_, _ = w.Write(data)
+}
+
+func (s *Server) startPreview(w http.ResponseWriter, r *http.Request, source repeatSource, opts json.RawMessage) uuid.UUID {
+	limit, ok := s.jobAdmission(w, r.Context())
+	if !ok {
+		return uuid.Nil
+	}
+	engine, _, found, err := s.resolveJobPair(r.Context(), convert.OperationRender, source.job.SourceFormat, "png")
+	if err != nil {
+		writeError(w, 500, errcode.InternalError, "failed to check render support")
+		return uuid.Nil
+	}
+	if !found {
+		writeError(w, 422, errcode.UnsupportedConversion, "preview unavailable for this format")
+		return uuid.Nil
+	}
+	if !acquireRepeat(w) {
+		return uuid.Nil
+	}
+	defer func() { <-repeatSlots }()
+	var job admittedJob
+	s.admitStored(w, r, &job, source, engine, limit, convert.OperationRender, "png", opts, nil)
+	return job.id
+}
+
+// Serialize admission for this file and camera only. Never hold the gate
+// while polling the worker or writing the response body.
+func (s *Server) cachedOrStart(w http.ResponseWriter, r *http.Request, e *cachedRender, source repeatSource, p previewParams) ([]byte, uuid.UUID, bool) {
+	if !e.lock(r.Context()) {
+		writeError(w, 503, errcode.InternalError, "preview timed out")
+		return nil, uuid.Nil, false
+	}
+	defer e.unlock()
+	if data := e.variants[p.previewVariant]; data != nil {
+		return data, e.id, false
+	}
+	if e.id != uuid.Nil {
+		return nil, e.id, false
+	}
+	e.id = s.startPreview(w, r, source, p.opts)
+	return nil, e.id, true
+}
+
+func (s *Server) dynamicImage(w http.ResponseWriter, r *http.Request, key previewKey, source repeatSource, p previewParams) []byte {
+	ctx := r.Context()
+	e := s.previews.acquire(key, time.Now())
+	defer s.previews.release(key, e)
+	data, id, created := s.cachedOrStart(w, r, e, source, p)
+	if data != nil || id == uuid.Nil {
+		return data
+	}
+
+	var job *jobs.Job
+	var err error
+	if p.wait > 0 {
+		job, err = s.waitForJob(ctx, id, key.client, p.wait)
+	} else if !created {
+		job, err = s.terminalJob(ctx, id, key.client)
+	}
+	if !s.sessionActive(r) {
+		workspaceError(w, accounts.ErrDenied)
+		return nil
+	}
+	if !e.lock(ctx) {
+		writeError(w, 503, errcode.InternalError, "preview timed out")
+		return nil
+	}
+	defer e.unlock()
+	if e.id != id {
+		writeError(w, 503, errcode.InternalError, "preview changed; retry the request")
+		return nil
+	}
+	if job == nil || job.Status != jobs.StatusDone {
+		w.Header().Set("Location", "/v1/jobs/"+id.String())
+		if errors.Is(err, jobs.ErrNotFound) || job != nil {
+			e.id = uuid.Nil
+			e.variants = nil
+		}
+		jobReady(w, id, job, err)
+		return nil
+	}
+	if data := e.variants[p.previewVariant]; data != nil {
+		return data
+	}
+	data, err = s.previewImage(ctx, source.store, id, p.previewVariant)
+	if err != nil {
+		if errors.Is(err, errPreviewImage) {
+			e.id = uuid.Nil
+			e.variants = nil
+		}
+		writeError(w, 503, errcode.InternalError, "preview unavailable")
+		return nil
+	}
+	if e.variants == nil {
+		e.variants = make(map[previewVariant][]byte)
+	}
+	if len(e.variants) >= 8 {
+		for k := range e.variants {
+			delete(e.variants, k)
+			break
+		}
+	}
+	e.variants[p.previewVariant] = data
+	return data
+}

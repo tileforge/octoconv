@@ -109,25 +109,34 @@ func jobReady(w http.ResponseWriter, id uuid.UUID, job *jobs.Job, err error) boo
 	return false
 }
 
+func (s *Server) terminalJob(ctx context.Context, id, owner uuid.UUID) (*jobs.Job, error) {
+	job, err := s.repo.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if job == nil || job.ID != id || job.ClientID != owner {
+		return nil, jobs.ErrNotFound
+	}
+	switch job.Status {
+	case jobs.StatusDone, jobs.StatusFailed, jobs.StatusCanceled:
+		return job, nil
+	default:
+		return nil, nil
+	}
+}
+
 // A nil job with nil error means the wait expired. A canceled HTTP request
 // stops the database reads without changing the admitted job's lifecycle.
 func (s *Server) waitForJob(ctx context.Context, id, owner uuid.UUID, wait time.Duration) (*jobs.Job, error) {
 	bounded, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	for delay := 100 * time.Millisecond; bounded.Err() == nil; delay = min(delay*2, time.Second) {
-		job, err := s.repo.Get(bounded, id)
+		job, err := s.terminalJob(bounded, id, owner)
 		if bounded.Err() != nil {
 			break
 		}
-		if err != nil {
-			return nil, err
-		}
-		if job == nil || job.ID != id || job.ClientID != owner {
-			return nil, jobs.ErrNotFound
-		}
-		switch job.Status {
-		case jobs.StatusDone, jobs.StatusCanceled, jobs.StatusFailed:
-			return job, nil
+		if err != nil || job != nil {
+			return job, err
 		}
 		select {
 		case <-bounded.Done():
@@ -137,24 +146,27 @@ func (s *Server) waitForJob(ctx context.Context, id, owner uuid.UUID, wait time.
 	return nil, ctx.Err()
 }
 
-func (s *Server) primaryOutput(ctx context.Context, id uuid.UUID) (jobs.Output, bool) {
+var errNoPrimary = errors.New("primary result missing")
+
+func (s *Server) primaryOutput(ctx context.Context, id uuid.UUID) (jobs.Output, error) {
 	outputs, err := s.repo.Outputs(ctx, id)
-	if err == nil {
-		for _, out := range outputs {
-			if out.Role == jobs.OutputRolePrimary && out.SizeBytes >= 0 && out.ObjectKey != "" {
-				return out, true
-			}
+	if err != nil {
+		return jobs.Output{}, err
+	}
+	for _, out := range outputs {
+		if out.Role == jobs.OutputRolePrimary && out.SizeBytes >= 0 && out.ObjectKey != "" {
+			return out, nil
 		}
 	}
-	return jobs.Output{}, false
+	return jobs.Output{}, errNoPrimary
 }
 
 func (s *Server) streamPrimary(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
-	out, found := s.primaryOutput(ctx, id)
+	out, err := s.primaryOutput(ctx, id)
 	store, ok := s.storage.(archiveDownloader)
-	if !found || !ok {
+	if err != nil || !ok {
 		writeError(w, 503, errcode.InternalError, "job result unavailable")
 		return
 	}

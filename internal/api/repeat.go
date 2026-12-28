@@ -29,6 +29,7 @@ type repeatStorage interface {
 }
 
 type repeatSource struct {
+	version  string
 	job      *jobs.Job
 	inputs   []jobs.Input
 	store    repeatStorage
@@ -204,6 +205,12 @@ func (s *Server) handleRepeat(w http.ResponseWriter, r *http.Request) {
 // Both manual and automatic submissions stage through the ordinary intake.
 // This keeps signature checks, current quotas and task ownership identical.
 func (s *Server) submitStored(w http.ResponseWriter, r *http.Request, source repeatSource, engine string, uploadLimit int64, operation, target string, opts, preview json.RawMessage) {
+	var job admittedJob
+	s.admitStored(w, r, &job, source, engine, uploadLimit, operation, target, opts, preview)
+	respondAdmission(w, job)
+}
+
+func (s *Server) admitStored(w http.ResponseWriter, r *http.Request, accepted *admittedJob, source repeatSource, engine string, uploadLimit int64, operation, target string, opts, preview json.RawMessage) {
 	ctx := r.Context()
 	var total int64
 	for index, in := range source.inputs {
@@ -283,7 +290,7 @@ func (s *Server) submitStored(w http.ResponseWriter, r *http.Request, source rep
 	}
 	created.Header.Set("Content-Type", contentType)
 	// Fresh request inherits caller context but no notification/correlation headers or fields.
-	s.handleCreateJob(w, created)
+	s.admitJob(w, created, accepted)
 }
 
 // Both lazy object-open and streaming-read failures can race lifecycle deletion.

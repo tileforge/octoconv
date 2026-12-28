@@ -34,7 +34,17 @@ func (s *Server) fileLibrary(r *http.Request) (library.Library, bool) {
 
 var librarySlots = make(chan struct{}, 4)
 
+var previewSlots = make(chan struct{}, 4)
+
 func (s *Server) libraryGate(next http.Handler) http.Handler {
+	return s.libraryAccess(next, librarySlots)
+}
+
+func (s *Server) previewGate(next http.Handler) http.Handler {
+	return s.libraryAccess(next, previewSlots)
+}
+
+func (s *Server) libraryAccess(next http.Handler, slots chan struct{}) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
 		lib, ok := s.fileLibrary(r)
@@ -43,8 +53,8 @@ func (s *Server) libraryGate(next http.Handler) http.Handler {
 			return
 		}
 		select {
-		case librarySlots <- struct{}{}:
-			defer func() { <-librarySlots }()
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
 		default:
 			writeError(w, 429, errcode.IntakeBusy, "library busy")
 			return
@@ -353,6 +363,6 @@ func (s *Server) loadLibrarySource(w http.ResponseWriter, r *http.Request, id st
 		return repeatSource{}, false
 	}
 	resolveLibraryFormat(&e)
-	return repeatSource{job: &jobs.Job{ClientID: lib.Client, SourceFormat: e.Format},
+	return repeatSource{version: e.Version, job: &jobs.Job{ClientID: lib.Client, SourceFormat: e.Format},
 		inputs: []jobs.Input{{Filename: e.Name, ObjectKey: lib.Key(e.ID), Format: e.Format, SizeBytes: e.Size}}, store: store}, true
 }

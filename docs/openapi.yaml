@@ -3093,6 +3093,78 @@ paths:
           $ref: "#/components/responses/InternalError"
         "503":
           description: Storage temporarily unavailable.
+  /v1/files/{file_id}/preview:
+    get:
+      operationId: getFilePreview
+      summary: Render a private library file at a requested width
+      description: >-
+        Requires a client key or a writable workspace account. A cache miss may
+        create a normal render job and count toward quotas. Repeat the same GET
+        after a 202 to receive the requested image. Location points to the job
+        for the original PNG, which may differ in size and encoding.
+      parameters:
+        - {name: file_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - name: width
+          in: query
+          schema: {type: integer, minimum: 64, maximum: 1280, default: 640}
+        - name: format
+          in: query
+          schema: {type: string, enum: [png, webp], default: png}
+        - name: view
+          in: query
+          description: 3D CAD only. Defaults to iso.
+          schema: {type: string, enum: [iso, auto, front, back, top, bottom, left, right]}
+        - name: mode
+          in: query
+          description: 3D CAD only. Defaults to technical.
+          schema: {type: string, enum: [technical, realistic]}
+        - name: wait
+          in: query
+          description: Seconds to wait for a job. Zero checks an existing job once.
+          schema: {type: integer, minimum: 0, maximum: 30, default: 5}
+      responses:
+        "200":
+          description: Private preview image.
+          content:
+            image/png:
+              schema: {type: string, format: binary}
+            image/webp:
+              schema: {type: string, format: binary}
+        "202":
+          $ref: "#/components/responses/JobPending"
+        "400":
+          description: Invalid or repeated preview parameter, or unreadable source.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The source expired or rendering failed or was canceled.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/Error"
+                  - $ref: "#/components/responses/JobStopped/content/application~1json/schema"
+        "413":
+          $ref: "#/paths/~1v1~1jobs/post/responses/413"
+        "422":
+          $ref: "#/paths/~1v1~1jobs/post/responses/422"
+        "429":
+          $ref: "#/paths/~1v1~1jobs/post/responses/429"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Storage, job status or preview unavailable, or admission paused.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+
   /v1/library/{file_id}/content:
     get:
       summary: Download an opaque attachment from the client library
