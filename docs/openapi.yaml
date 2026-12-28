@@ -4179,7 +4179,7 @@ paths:
               description: Signed playback links for retained primary audio and video inputs.
               schema: {type: string, enum: [v1]}
             X-Octoconv-Library-Previews:
-              description: The caller can request dynamic images for library files with a render pair to PNG.
+              description: Access to dynamic library previews. Before automatic requests confirm a render pair to PNG in formats, then check accept_jobs and ready status for that pair in /v1/capabilities.
               schema: {type: string, enum: [v1]}
             X-Octoconv-Automations:
               description: Manage shared client rules for library events.

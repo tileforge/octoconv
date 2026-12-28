@@ -175,10 +175,20 @@ write reservations become eligible after ten minutes.
 
 ## Dynamic file previews
 
-Check `GET /v1/formats` for `X-Octoconv-Library-Previews: v1` and a
-`render` pair from the file format to PNG. The header is absent on older
-servers and for viewers. `X-Octoconv-Previews` describes a separate option
-to generate previews during conversion.
+Before requesting thumbnails automatically, check both permissions and
+[format availability](#format-availability).
+
+1. Look for `X-Octoconv-Library-Previews: v1` on `GET /v1/formats` and a
+   `render` pair from the source format to PNG. The header indicates access
+   to the endpoint. Viewers and older servers omit it.
+2. With `X-Octoconv-Capabilities: v1`, check `GET /v1/capabilities` for
+   `accept_jobs: true` and `status: ready` on the matching `render` pair.
+   The static CAD registry can include STEP to PNG without an approved
+   worker. Skip automatic requests for any pair whose availability cannot
+   be confirmed. Other ready formats can still generate thumbnails.
+
+`X-Octoconv-Previews` describes the separate option to generate previews
+during conversion.
 
 Use a file ID from the authenticated client's library. The endpoint requires
 the usual authorization header and write access because it can create a
