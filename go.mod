@@ -3,6 +3,7 @@ module github.com/tileforge/octoconv
 go 1.27.3
 
 require (
+	github.com/HugoSmits86/nativewebp v1.3.0
 	github.com/getsentry/sentry-go v0.50.0
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/go-chi/httprate v0.16.1

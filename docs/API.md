@@ -142,6 +142,7 @@ a client ID or storage key.
 | `POST /v1/library/folders` | Create a top-level folder with `name`. Names are unique regardless of case. |
 | `POST /v1/library/upload` | Send raw bytes with Content-Length, Content-Type `application/octet-stream` and `X-Octoconv-Filename` containing a percent-encoded UTF-8 basename. Optional `folder` query parameter. |
 | `POST /v1/library/files` | Copy one existing job artifact. Send `job_id`, `side` (source or result), zero-based `ordinal` and `folder_id`. The server resolves the key for the owned job. |
+| `GET /v1/files/{file_id}/preview` | [Render a private image at the requested width](#dynamic-file-previews) |
 | `GET /v1/library/{file_id}/content` | Download the selected file as an opaque, uncached attachment. |
 | `PUT /v1/library/{file_id}` | Supply the current `version`, new `name`, `folder_id` and `favorite` boolean. File extensions cannot be changed. A folder has an empty parent and cannot be starred. |
 | `DELETE /v1/library/{file_id}?version=…` | Delete the selected copy or an empty folder. Does not delete job files. |
@@ -171,6 +172,42 @@ and restore both prefixes together. A failed object removal can leave
 bytes in storage after the index hides the file. Subsequent saves, uploads
 and folder creation retry removal of up to four pending objects. Abandoned
 write reservations become eligible after ten minutes.
+
+## Dynamic file previews
+
+Use a file ID from the authenticated client's library. The endpoint requires
+the usual authorization header and write access because it can create a
+render job. Keep API keys out of URLs. External source URLs are unsupported.
+
+```sh
+curl -sS -i -H "Authorization: ApiKey $API_KEY" \
+  "$BASE_URL/v1/files/$FILE_ID/preview?width=300&format=webp&wait=0" -o response.http
+
+curl -sS -D headers.txt -o response.bin -w '%{http_code}\n' \
+  -H "Authorization: ApiKey $API_KEY" \
+  "$BASE_URL/v1/files/$STEP_ID/preview?view=front&mode=realistic&width=1200"
+```
+
+- `width` accepts 64–1280 pixels (default 640). The aspect ratio is preserved.
+- `format` accepts `png` (default) or lossless `webp`.
+- For STEP, IGES and STL, `mode` accepts `technical` (default) or `realistic`.
+  Choose `view=iso` (default), `auto`, `front`, `back`, `left`, `right`, `top` or `bottom`.
+- `wait` accepts 0–30 seconds after admission (default 5). Use zero to poll.
+
+A 200 response contains the requested image. After a 202, repeat the same GET
+after `Retry-After`. The job at `Location` tracks the worker's original PNG.
+A failed or canceled job returns 409. Unsupported formats return 422.
+Retry a 429 after the server has capacity.
+
+On a cache miss Core submits a normal `render` job with the existing library
+repeat limits (at most 100 MiB), quotas and history. A single worker PNG can
+supply several sizes and encodings. Each Core process keeps up to 128 render
+entries and 32 MiB of encoded previews for up to ten minutes, keyed by client,
+file version, view and mode. Concurrent requests on one process share a job.
+Restarts, eviction and routing to another replica can cause a fresh render.
+Use sticky routing when polling across replicas. Responses are private and
+uncached by browsers. Deleting the library entry blocks future preview reads
+and leaves previously admitted jobs under the normal retention rules.
 
 ## Library automation
 
