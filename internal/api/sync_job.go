@@ -78,7 +78,7 @@ func (s *Server) handleSyncJob(w http.ResponseWriter, r *http.Request) {
 	}
 	client, _ := auth.ClientFromContext(r.Context())
 	job, err := s.waitForJob(r.Context(), submission.id, client.ID, wait)
-	if !s.sessionActive(r) {
+	if !s.resultSessionActive(r) {
 		workspaceError(w, accounts.ErrDenied)
 		return
 	}
@@ -86,6 +86,14 @@ func (s *Server) handleSyncJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.streamPrimary(w, r, job.ID)
+}
+
+// Session resolution may need a database connection even after polling
+// finished. Keep that check bounded while the caller holds a wait slot.
+func (s *Server) resultSessionActive(r *http.Request) bool {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	return s.sessionActive(r.WithContext(ctx))
 }
 
 func jobPending(w http.ResponseWriter, id uuid.UUID) {
@@ -164,7 +172,15 @@ func (s *Server) streamPrimary(w http.ResponseWriter, r *http.Request, id uuid.U
 		return
 	}
 	defer body.Close()
-	if !s.sessionActive(r.WithContext(ctx)) {
+	// Delay attachment headers until the object yields its first block.
+	// A lazy storage read can fail even after a successful stat. In that
+	// case the caller still receives JSON and the previously set Location.
+	first := make([]byte, min(out.SizeBytes, 8<<10))
+	if _, err := io.ReadFull(body, first); err != nil {
+		writeError(w, 503, errcode.InternalError, "job result unavailable")
+		return
+	}
+	if !s.resultSessionActive(r.WithContext(ctx)) {
 		workspaceError(w, accounts.ErrDenied)
 		return
 	}
@@ -186,7 +202,15 @@ func (s *Server) streamPrimary(w http.ResponseWriter, r *http.Request, id uuid.U
 	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'; frame-ancestors 'none'")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
-	if _, err := io.CopyN(w, body, out.SizeBytes); err != nil {
+	if n, err := w.Write(first); err != nil || n != len(first) {
+		panic(http.ErrAbortHandler)
+	}
+	if _, err := io.CopyN(w, body, out.SizeBytes-int64(len(first))); err != nil {
+		panic(http.ErrAbortHandler)
+	}
+	// net/http can otherwise write the last buffered block after the
+	// handler has cleared the socket deadline and released its slot.
+	if err := controller.Flush(); err != nil {
 		panic(http.ErrAbortHandler)
 	}
 }

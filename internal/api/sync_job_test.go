@@ -119,3 +119,56 @@ func TestSyncJobPollingDeadline(t *testing.T) {
 		t.Fatalf("cancel %v", err)
 	}
 }
+
+type syncDeadlineWriter struct {
+	*httptest.ResponseRecorder
+	srv             *Server
+	deadline        time.Time
+	flushedWithSlot bool
+}
+
+func (w *syncDeadlineWriter) SetWriteDeadline(value time.Time) error {
+	w.deadline = value
+	return nil
+}
+
+func (w *syncDeadlineWriter) Flush() {
+	w.flushedWithSlot = w.Body.Len() == 4 && w.deadline.After(time.Now()) && len(w.srv.syncSlots) > 0
+	w.ResponseRecorder.Flush()
+}
+
+func TestSyncJobTransfer(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		fail bool
+		data string
+		want int
+	}{
+		{"small buffered result", false, "done", 200},
+		{"first read failed", true, "", 503},
+		{"truncated first block", false, "ab", 503},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := uuid.New()
+			repo := &fakeRepo{createdID: id, outputs: []jobs.Output{{Role: jobs.OutputRolePrimary, ObjectKey: "result", SizeBytes: 4, ContentType: "image/webp"}}}
+			store := &repeatStoreFake{streamFailure: tc.fail, data: []byte(tc.data)}
+			srv, client := newTestServer(repo, store, &fakeQueue{})
+			srv.SetCapabilityCatalog(imageCatalog())
+			repo.getJob = &jobs.Job{ID: id, ClientID: client.client.ID, Status: jobs.StatusDone}
+			body, mime := multipartBody(t, "in.png", "webp", pngBytesFixture())
+			req := authed(httptest.NewRequest(http.MethodPost, "/v1/jobs/sync", body))
+			req.Header.Set("Content-Type", mime)
+			rec := &syncDeadlineWriter{ResponseRecorder: httptest.NewRecorder(), srv: srv}
+			srv.Routes().ServeHTTP(rec, req)
+			if rec.Code != tc.want || rec.Header().Get("Location") != "/v1/jobs/"+id.String() || len(srv.syncSlots) != 0 {
+				t.Fatalf("%d %v %s", rec.Code, rec.Header(), rec.Body)
+			}
+			if tc.want == 200 && (!rec.flushedWithSlot || !rec.deadline.IsZero()) {
+				t.Fatal("final flush was not protected by the deadline and slot")
+			}
+			if tc.want == 503 && (rec.Header().Get("Content-Type") != "application/json" || rec.Header().Get("Content-Disposition") != "") {
+				t.Fatal("committed result headers on failed read")
+			}
+		})
+	}
+}
