@@ -17,7 +17,8 @@ out of reports.
 3. Check the **Standalone installation** workflow on both Linux runners.
    It exercises a fresh install, update and encrypted recovery with a
    retained job and a new ZIP. Run its shell script only on disposable hosts.
-4. For a source UI, run the UI repository's unit, proxy and browser tests
+4. Run [the Standalone pair check](CONTAINER-IMAGES.md#verify-the-standalone-pair) with `mise run release:check` and retain its JSON summary.
+5. For a source UI, run the UI repository's unit, proxy and browser tests
    against the pinned source. See [UI setup](../deploy/standalone/README.md#web-workspace)
    for access requirements.
 

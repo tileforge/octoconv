@@ -37,6 +37,27 @@ def source_model(revision="1" * 40, profiles="ui"):
 
 
 class SourceBuild(unittest.TestCase):
+    def test_pair_matches_the_package_lock_and_tested_core(self):
+        services = source_model()["services"]
+        labels = services["ui"]["labels"]
+        labels["io.octoconv.ui-version"] = "v0.5.0"
+        with self.assertRaises(app.InstallError):
+            app.ui_pair(services)
+        labels["io.octoconv.tested-core"] = "a" * 40
+        pair = app.ui_pair(services)
+        package = {"version": "0.5.0"}
+        lock = {**package, "packages": {"": package.copy()}}
+        tested = {"revision": "a" * 40}
+        app.check_ui_pair(pair, package, lock, tested)
+        for data, field in [(package, "version"), (lock, "version"),
+                            (lock["packages"][""], "version"), (tested, "revision")]:
+            with patch.dict(data, {field: "wrong"}), self.assertRaises(app.InstallError):
+                app.check_ui_pair(pair, package, lock, tested)
+        old = {"image": services["ui"]["image"], "id": "old"}
+        with patch.object(app, "compile_ui") as compile_ui, patch.object(app, "local_ui_matches", return_value=True):
+            app.build_ui(services, old)
+            compile_ui.assert_called_once_with(old["image"], "1" * 40, pair)
+
     def test_existing_images_and_no_ui_do_not_build(self):
         for ui in [{}, {"image": "ghcr.io/tileforge/octoconv-ui:v0.4.0"}, {"image": "my-local-ui"}]:
             with patch.object(app.subprocess, "run") as run:
@@ -147,6 +168,27 @@ class Settings(unittest.TestCase):
         env = patch.dict(os.environ, {}, clear=True)
         env.start()
         self.addCleanup(env.stop)
+
+    def test_new_ui_selection_preserves_explicit_overrides_and_previous_deployments(self):
+        state = self.path / "state.json"
+        args = argparse.Namespace(command="install", profiles="ui,image")
+        self.assertTrue(app.prefer_ui_source(args, state))
+        for flag in ("COMPOSE_FILE", "COMPOSE_ENV_FILES", "OCTOCONV_UI_IMAGE"):
+            with patch.dict(os.environ, {flag: "custom"}):
+                self.assertFalse(app.prefer_ui_source(args, state))
+        args.profiles = None
+        self.assertFalse(app.prefer_ui_source(args, state))
+        with patch.dict(os.environ, {"COMPOSE_PROFILES": "archive,ui"}):
+            self.assertTrue(app.prefer_ui_source(args, state))
+        args.profiles = "ui"
+        args.command = "update"
+        self.assertFalse(app.prefer_ui_source(args, state))
+        args.command = "install"
+        self.env.write_text("COMPOSE_PROFILES=ui\n")
+        self.assertFalse(app.prefer_ui_source(args, state))
+        self.env.unlink()
+        state.touch()
+        self.assertFalse(app.prefer_ui_source(args, state))
 
     def test_create_private_profile_file_and_reuse(self):
         with patch.object(app, "read_compose", side_effect=["ui\ncad", json.dumps(model("ui,cad"))] * 2):
