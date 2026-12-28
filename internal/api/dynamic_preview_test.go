@@ -16,6 +16,7 @@ import (
 	"github.com/tileforge/octoconv/internal/accounts"
 	"github.com/tileforge/octoconv/internal/jobs"
 	"github.com/tileforge/octoconv/internal/library"
+	"github.com/tileforge/octoconv/internal/settings"
 	"github.com/tileforge/octoconv/internal/workerproto"
 	"golang.org/x/image/webp"
 )
@@ -149,19 +150,20 @@ func TestDynamicPreviewParameters(t *testing.T) {
 
 func TestPreviewCacheIsolationAndExpiry(t *testing.T) {
 	var cache previewCache
+	policy := settings.DefaultPreviews()
 	key := previewKey{client: uuid.New(), file: "file", version: "one"}
 	start := time.Now()
-	entry := cache.acquire(key, start)
+	entry := cache.acquire(key, start, policy)
 	entry.id = uuid.New()
 	cache.release(key, entry)
 	other := key
 	other.client = uuid.New()
-	different := cache.acquire(other, start)
+	different := cache.acquire(other, start, policy)
 	if different.id != uuid.Nil {
 		t.Fatal("reused another client's render")
 	}
 	cache.release(other, different)
-	expired := cache.acquire(key, start.Add(time.Hour))
+	expired := cache.acquire(key, start.Add(time.Hour), policy)
 	if expired.id != uuid.Nil {
 		t.Fatal("reused expired entry")
 	}
@@ -197,26 +199,29 @@ func TestDynamicPreviewViewer(t *testing.T) {
 
 func TestPreviewCacheEviction(t *testing.T) {
 	var cache previewCache
+	policy := settings.DefaultPreviews()
 	first := previewKey{file: "first"}
 	now := time.Now()
-	for i := range previewMaxRenders + 1 {
+	for i := range policy.CacheEntries + 1 {
 		key := first
 		if i > 0 {
 			key.file = uuid.NewString()
 		}
-		e := cache.acquire(key, now.Add(time.Duration(i)*time.Second))
+		e := cache.acquire(key, now.Add(time.Duration(i)*time.Second), policy)
 		e.id = uuid.New()
+		e.completed = true
 		cache.release(key, e)
 	}
-	if len(cache.items) != previewMaxRenders || cache.items[first] != nil {
+	if len(cache.items) != policy.CacheEntries || cache.items[first] != nil {
 		t.Fatal("render count not bounded in order of use")
 	}
-	entry := cache.acquire(first, now.Add(3*time.Minute))
+	entry := cache.acquire(first, now.Add(3*time.Minute), policy)
 	entry.id = uuid.New()
-	entry.variants = map[previewVariant][]byte{{width: 640, format: "png"}: make([]byte, 1, previewMaxBytes+1)}
+	entry.completed = true
+	entry.variants = map[previewVariant][]byte{{width: 640, format: "png"}: make([]byte, 1, (policy.CacheMiB<<20)+1)}
 	cache.release(first, entry)
-	if cache.items[first] != nil {
-		t.Fatal("retained oversized image")
+	if len(entry.variants) != 0 || cache.items[first] != entry {
+		t.Fatal("byte eviction should keep only the render reference")
 	}
 }
 
@@ -241,4 +246,84 @@ func TestDynamicPreviewRejectsOversizePoster(t *testing.T) {
 	if rec := previewRequest(srv.Routes(), e.ID, ""); rec.Code != 503 {
 		t.Fatalf("result %d", rec.Code)
 	}
+}
+
+func TestPreviewCacheRevisionAndClearDuringUse(t *testing.T) {
+	var cache previewCache
+	policy := settings.DefaultPreviews()
+	policy.Revision = 1
+	key := previewKey{file: "one"}
+	v := previewVariant{width: 128, format: "png"}
+	now := time.Now()
+	active := cache.acquire(key, now, policy)
+	active.id = uuid.New()
+	cache.remember(key, active, v, []byte{1}, 0)
+	cache.lookup(active, v, true)
+	cleared := policy
+	cleared.Revision++
+	cleared.CacheEpoch++
+	_, stats := cache.snapshot(cleared, now)
+	if stats != (previewStats{}) {
+		t.Fatalf("clear left %+v", stats)
+	}
+	fresh := cache.acquire(key, now, cleared)
+	fresh.id = uuid.New()
+	cache.remember(key, fresh, v, []byte{2}, 1)
+	cache.release(key, fresh)
+	cache.remember(key, active, v, []byte{3}, 0)
+	cache.release(key, active)
+	current, stats := cache.snapshot(policy, now)
+	if current != cleared || stats.Entries != 1 || stats.Variants != 1 || !bytes.Equal(cache.lookup(fresh, v, false), []byte{2}) {
+		t.Fatalf("stale update changed cache %+v %+v", current, stats)
+	}
+	short := cleared
+	short.CacheMinutes = 1
+	short.Revision++
+	_, stats = cache.snapshot(short, now.Add(2*time.Minute))
+	if stats.Entries != 0 || stats.Bytes != 0 {
+		t.Fatal("shorter TTL did not expire entries")
+	}
+}
+
+func TestPreviewCachePendingNotEvictedBySmallCache(t *testing.T) {
+	var cache previewCache
+	policy := settings.DefaultPreviews()
+	policy.CacheEntries = 1
+	now := time.Now()
+	for i := range maxPendingPreviews + 1 {
+		key := previewKey{file: uuid.NewString()}
+		e := cache.acquire(key, now.Add(time.Duration(i)*time.Millisecond), policy)
+		e.id = uuid.New()
+		cache.release(key, e)
+	}
+	_, stats := cache.snapshot(policy, now)
+	if stats.Pending != maxPendingPreviews || stats.Entries != 0 {
+		t.Fatalf("pending jobs %+v", stats)
+	}
+	_, stats = cache.snapshot(policy, now.Add(11*time.Minute))
+	if stats.Pending != 0 {
+		t.Fatalf("pending expiry %+v", stats)
+	}
+}
+
+func TestPreviewCacheConcurrentSnapshots(t *testing.T) {
+	var cache previewCache
+	var group sync.WaitGroup
+	for i := range 10 {
+		group.Go(func() {
+			policy := settings.DefaultPreviews()
+			key := previewKey{file: uuid.NewString()}
+			for n := range 40 {
+				policy.Revision = int64(n + 1)
+				policy.CacheEpoch = int64(n / 7)
+				e := cache.acquire(key, time.Now(), policy)
+				e.id = uuid.New()
+				cache.remember(key, e, previewVariant{width: 128 + i}, []byte{1}, policy.CacheEpoch)
+				cache.lookup(e, previewVariant{width: 128 + i}, true)
+				cache.snapshot(policy, time.Now())
+				cache.release(key, e)
+			}
+		})
+	}
+	group.Wait()
 }

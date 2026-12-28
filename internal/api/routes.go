@@ -172,6 +172,9 @@ func (s *Server) Routes() chi.Router {
 			r.Use(s.requireOperator)
 			r.Get("/", s.handleServerSettings)
 			r.Put("/", s.handleSaveServerSettings)
+			r.Get("/previews", s.handlePreviewSettings)
+			r.Put("/previews", s.handleChangePreviews)
+			r.Post("/previews/clear", s.handleChangePreviews)
 		})
 		r.Route("/system/queue", func(r chi.Router) {
 			r.Use(s.requireOperations)

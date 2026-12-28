@@ -152,7 +152,7 @@ func (s *Server) cachedOrStart(w http.ResponseWriter, r *http.Request, e *cached
 		return nil, uuid.Nil, false
 	}
 	defer e.unlock()
-	if data := e.variants[p.previewVariant]; data != nil {
+	if data := s.previews.lookup(e, p.previewVariant, true); data != nil {
 		return data, e.id, false
 	}
 	if e.id != uuid.Nil {
@@ -164,7 +164,16 @@ func (s *Server) cachedOrStart(w http.ResponseWriter, r *http.Request, e *cached
 
 func (s *Server) dynamicImage(w http.ResponseWriter, r *http.Request, key previewKey, source repeatSource, p previewParams) []byte {
 	ctx := r.Context()
-	e := s.previews.acquire(key, time.Now())
+	policy, err := s.previewPolicy(ctx)
+	if err != nil {
+		writeError(w, 503, errcode.InternalError, "preview settings unavailable")
+		return nil
+	}
+	e := s.previews.acquire(key, time.Now(), policy)
+	if e == nil {
+		sourceMissing(w)
+		return nil
+	}
 	defer s.previews.release(key, e)
 	data, id, created := s.cachedOrStart(w, r, e, source, p)
 	if data != nil || id == uuid.Nil {
@@ -172,7 +181,6 @@ func (s *Server) dynamicImage(w http.ResponseWriter, r *http.Request, key previe
 	}
 
 	var job *jobs.Job
-	var err error
 	if p.wait > 0 {
 		job, err = s.waitForJob(ctx, id, key.client, p.wait)
 	} else if !created {
@@ -195,32 +203,23 @@ func (s *Server) dynamicImage(w http.ResponseWriter, r *http.Request, key previe
 		w.Header().Set("Location", "/v1/jobs/"+id.String())
 		if errors.Is(err, jobs.ErrNotFound) || job != nil {
 			e.id = uuid.Nil
-			e.variants = nil
+			s.previews.forget(e)
 		}
 		jobReady(w, id, job, err)
 		return nil
 	}
-	if data := e.variants[p.previewVariant]; data != nil {
+	if data := s.previews.lookup(e, p.previewVariant, false); data != nil {
 		return data
 	}
 	data, err = s.previewImage(ctx, source.store, id, p.previewVariant)
 	if err != nil {
 		if errors.Is(err, errPreviewImage) {
 			e.id = uuid.Nil
-			e.variants = nil
+			s.previews.forget(e)
 		}
 		writeError(w, 503, errcode.InternalError, "preview unavailable")
 		return nil
 	}
-	if e.variants == nil {
-		e.variants = make(map[previewVariant][]byte)
-	}
-	if len(e.variants) >= 8 {
-		for k := range e.variants {
-			delete(e.variants, k)
-			break
-		}
-	}
-	e.variants[p.previewVariant] = data
+	s.previews.remember(key, e, p.previewVariant, data, policy.CacheEpoch)
 	return data
 }

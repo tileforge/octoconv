@@ -189,6 +189,9 @@ Before requesting thumbnails automatically, check both permissions and
    to the endpoint. Viewers and older servers omit it.
 2. With `X-Octoconv-Capabilities: v1`, check `GET /v1/capabilities` for
    `accept_jobs: true` and `status: ready` on the matching `render` pair.
+   The optional `gallery` object supplies `enabled`, `width`, `format` and
+   `cad_mode`. Skip preview requests when `enabled` is false. Older Core
+   versions omit this object and use the original gallery defaults.
    The static CAD registry can include STEP to PNG without an approved
    worker. Skip automatic requests for any pair whose availability cannot
    be confirmed. Other ready formats can still generate thumbnails.
@@ -222,8 +225,8 @@ Retry a 429 after the server has capacity.
 
 On a cache miss Core submits a normal `render` job with the existing library
 repeat limits (at most 100 MiB), quotas and history. A single worker PNG can
-supply several sizes and encodings. Each Core process keeps up to 128 render
-entries and 32 MiB of encoded previews for up to ten minutes, keyed by client,
+supply several sizes and encodings. By default each Core process keeps up to 128 completed
+render references and 32 MiB of images for ten minutes, keyed by client,
 file version, view and mode. Concurrent requests on one process share a job.
 Restarts, eviction and routing to another replica can cause a fresh render.
 Use sticky routing when polling across replicas. Responses are private and
@@ -682,6 +685,50 @@ access available. Requests that already passed the admission check may
 finish. Keep all Core replicas on a compatible version and use matching
 startup settings. Each replica reads the committed policy on demand and
 clamps overrides to its own ceilings. Older versions ignore the policy.
+
+### Library preview settings
+
+Administrators with `X-Octoconv-Preview-Settings: v1` on `GET /v1/formats`
+can manage library previews for the installation. The regular `render` job,
+optional conversion previews and CAD geometry cache remain independent.
+
+| Request | Effect |
+|---|---|
+| `GET /v1/system/settings/previews` | Read the shared `policy` and the responding process's `cache` snapshot |
+| `PUT /v1/system/settings/previews` | Replace the full policy using its current revision |
+| `POST /v1/system/settings/previews/clear` | Send only the current revision, e.g. `{"revision":"3"}`, to invalidate completed renders, images and counters |
+
+| Policy field | Default | Accepted values |
+|---|---|---|
+| `revision` | Returned by Core | Current positive decimal string |
+| `enabled` | true | Boolean. Disabled library preview requests return 404 |
+| `width` | 384 | 128–768 px for gallery tiles |
+| `format` | webp | webp or png |
+| `cad_mode` | technical | technical or realistic for 3D CAD |
+| `cache_minutes` | 10 | 1–1440 minutes since the render request |
+| `cache_mib` | 32 | 0–256 MiB for encoded images per Core process |
+| `cache_entries` | 128 | 1–1024 completed render references per Core process |
+
+Gallery defaults affect the workspace. Explicit image requests retain their
+own defaults. Lower memory limits evict images in order of render use.
+Setting memory to zero skips encoded image retention while allowing Core
+to reuse a worker job. Expiration and eviction run on access. Each process
+also tracks up to 128 pending render references for ten minutes after last use
+to avoid resubmitting work on a 202. Active requests may temporarily exceed
+these limits until they release their buffers.
+
+`cache.entries` counts completed references and `pending` counts renders
+awaiting a result. `variants` counts encoded images. `bytes` measures their
+allocated buffers. `hits` and `misses` count image lookups since startup or
+the last clear. Statistics exclude keys and filenames.
+
+Settings persist in PostgreSQL. Saving changes or clearing records a
+`settings.changed` audit event in the same transaction. A stale revision
+returns 409. Each replica observes the new policy and any invalidation on
+its next preview or preview settings request. Disabling previews also clears
+cached images. In-flight responses can finish. Clearing does not remove
+files, delete jobs or cancel pending work. Reopening tiles can create new
+jobs and consume quota.
 
 ## Operator queue
 

@@ -112,5 +112,10 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 		}
 		return strings.Compare(a.Target, b.Target)
 	})
-	writeJSON(w, http.StatusOK, map[string]any{"formats": out, "accept_jobs": policy.AcceptJobs})
+	previews, err := s.previewPolicy(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, errcode.InternalError, "failed to read gallery settings")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"formats": out, "accept_jobs": policy.AcceptJobs, "gallery": previews.Gallery})
 }
