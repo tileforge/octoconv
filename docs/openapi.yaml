@@ -1785,6 +1785,30 @@ components:
       additionalProperties: false
 
   responses:
+    JobPending:
+      description: Job admitted. Follow Location after Retry-After if the wait expired or the server is busy.
+      headers:
+        Location: {schema: {type: string}}
+        Retry-After: {schema: {type: integer}}
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [job_id]
+            properties:
+              job_id: {type: string, format: uuid}
+    JobStopped:
+      description: Job failed or was canceled. Follow Location for the error details.
+      headers:
+        Location: {schema: {type: string}}
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [job_id, status]
+            properties:
+              job_id: {type: string, format: uuid}
+              status: {type: string, enum: [failed, canceled]}
     AccountConflict:
       description: Login unavailable, outdated revision, client disabled or prohibited account change.
       content:
@@ -2512,6 +2536,60 @@ paths:
           $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
         "500":
           $ref: "#/components/responses/InternalError"
+
+  /v1/jobs/sync:
+    post:
+      tags: [Jobs]
+      operationId: createSyncJob
+      summary: Submit a job and wait briefly for its primary output
+      description: >-
+        Same multipart fields, credentials, workers and quotas as POST /v1/jobs.
+        Waiting begins after admission. A Location header identifies an admitted job
+        even when result delivery fails. Poll that job instead of submitting again.
+      parameters:
+        - $ref: "#/paths/~1v1~1jobs/post/parameters/0"
+        - name: wait
+          in: query
+          description: Seconds to wait after admission. Zero skips waiting.
+          schema: {type: integer, minimum: 0, maximum: 30, default: 5}
+      requestBody:
+        $ref: "#/paths/~1v1~1jobs/post/requestBody"
+      responses:
+        "200":
+          description: Primary output as an attachment. Other outputs remain on the job.
+          headers:
+            Location: {schema: {type: string}}
+          content:
+            "*/*":
+              schema: {type: string, format: binary}
+        "202":
+          $ref: "#/components/responses/JobPending"
+        "400":
+          $ref: "#/paths/~1v1~1jobs/post/responses/400"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/JobStopped"
+        "413":
+          $ref: "#/paths/~1v1~1jobs/post/responses/413"
+        "422":
+          $ref: "#/paths/~1v1~1jobs/post/responses/422"
+        "429":
+          $ref: "#/paths/~1v1~1jobs/post/responses/429"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Admission paused or status or primary output unavailable. Check Location before retrying.
+          headers:
+            Location: {schema: {type: string}}
+            Retry-After: {schema: {type: integer}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
 
   /v1/jobs/archive:
     post:

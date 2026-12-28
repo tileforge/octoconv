@@ -262,6 +262,7 @@ type Server struct {
 	// resources.limits.memory), not a per-environment tuning knob. Never nil
 	// after NewServer.
 	inspectIntakeSem chan struct{}
+	syncSlots        chan struct{}
 	createIntakeSem  chan struct{}
 	intakeWindow     time.Duration
 	intakeMinRate    int64
@@ -738,6 +739,7 @@ func NewServer(repo Repo, storage Storage, queue Enqueuer, presets PresetRepo, p
 		inspectMaxWorkDuration:       cfg.InspectMaxWorkDuration,
 		inspectSem:                   newInspectSemaphore(cfg.InspectMaxConcurrent),
 		inspectIntakeSem:             make(chan struct{}, inspectIntakeMaxConcurrent),
+		syncSlots:                    make(chan struct{}, 16),
 		createIntakeSem:              make(chan struct{}, createIntakeMaxConcurrent),
 		intakeWindow:                 intakeReadDeadline,
 		intakeMinRate:                intakeMinBytesPerSecond,

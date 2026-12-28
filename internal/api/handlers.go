@@ -167,6 +167,12 @@ func cadProtocolJob(engine, operation, capabilityID string, capabilityVersion in
 // the conversion pair before touching storage, uploads the input to S3, records
 // the job in Postgres (queued) and enqueues the conversion task.
 func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
+	var accepted admittedJob
+	s.admitJob(w, r, &accepted)
+	respondAdmission(w, accepted)
+}
+
+func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admittedJob) {
 	ctx := r.Context()
 	rc, start := s.armIntakeDeadline(w)
 
@@ -256,16 +262,16 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.FormValue(formFieldWorkflow) != "" {
-		s.admitWorkflow(w, r, operation, correlationID)
+		s.admitWorkflow(w, r, accepted, operation, correlationID)
 		return
 	}
 
 	if operation == convert.OperationArchive {
-		s.createArchiveJob(w, r, correlationID)
+		s.createArchiveJob(w, r, accepted, correlationID)
 		return
 	}
 	if r.FormValue(formFieldSource) != "" {
-		s.createExtractionJob(w, r, operation, correlationID)
+		s.createExtractionJob(w, r, accepted, operation, correlationID)
 		return
 	}
 
@@ -1379,12 +1385,12 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	if len(normalizedOpts) > 0 {
 		resp["opts"] = normalizedOpts
 	}
-	writeJSON(w, http.StatusAccepted, resp)
+	accepted.id, accepted.response = createdID, resp
 }
 
 const archiveSourceFormat = "files"
 
-func (s *Server) createArchiveJob(w http.ResponseWriter, r *http.Request, correlationID string) {
+func (s *Server) createArchiveJob(w http.ResponseWriter, r *http.Request, accepted *admittedJob, correlationID string) {
 	ctx := r.Context()
 	client, _ := auth.ClientFromContext(ctx)
 	presetName := r.Form.Get(formFieldPreset)
@@ -1614,11 +1620,11 @@ func (s *Server) createArchiveJob(w http.ResponseWriter, r *http.Request, correl
 		"bytes", strconv.FormatInt(totalBytes, 10),
 		"correlation_id", correlationID,
 	))
-	writeJSON(w, http.StatusAccepted, map[string]any{
+	accepted.id, accepted.response = createdID, map[string]any{
 		"job_id": createdID,
 		"status": jobs.StatusQueued,
 		"opts":   opts,
-	})
+	}
 }
 
 type pairOptsRefusal struct {
@@ -1720,7 +1726,7 @@ func normalizePairOpts(engine, operation, source, target, rawOpts string) (map[s
 	return normalized, nil
 }
 
-func (s *Server) createExtractionJob(w http.ResponseWriter, r *http.Request, operation, correlationID string) {
+func (s *Server) createExtractionJob(w http.ResponseWriter, r *http.Request, accepted *admittedJob, operation, correlationID string) {
 	ctx := r.Context()
 	client, _ := auth.ClientFromContext(ctx)
 	source := convert.NormalizeFormat(r.Form.Get(formFieldSource))
@@ -1917,11 +1923,11 @@ func (s *Server) createExtractionJob(w http.ResponseWriter, r *http.Request, ope
 		"bytes", strconv.FormatInt(fh.Size, 10),
 		"correlation_id", correlationID,
 	))
-	writeJSON(w, http.StatusAccepted, map[string]any{
+	accepted.id, accepted.response = createdID, map[string]any{
 		"job_id": createdID,
 		"status": jobs.StatusQueued,
 		"opts":   opts,
-	})
+	}
 }
 
 func sniffCreateContainer(file multipart.File, size int64) (cr convert.ContainerResult, outcome zipBoundOutcome, err error) {

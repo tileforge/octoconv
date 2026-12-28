@@ -69,6 +69,7 @@ func (s *Server) Routes() chi.Router {
 			r.Post("/{user_id}/password", s.handleResetUserPassword)
 		})
 		r.Post("/jobs", s.handleCreateJob)
+		r.Post("/jobs/sync", s.handleSyncJob)
 		r.Post("/jobs/archive", s.handleArchive)
 		// POST /v1/inspect (Plan 58-07, INSP-01..INSP-06): a dedicated
 		// sub-group so this route carries an extra layer the rest of

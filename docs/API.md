@@ -10,6 +10,7 @@ Only the login endpoint can start a session without a credential.
 | Route | Purpose |
 |---|---|
 | `POST /v1/jobs` | Create a conversion job from a multipart upload |
+| `POST /v1/jobs/sync` | [Wait briefly for a result](#short-waits-for-job-results) |
 | `GET /v1/jobs` | List the caller's jobs, paginated |
 | `GET /v1/jobs/{id}` | Job status, and a presigned download URL once `done` |
 | `GET /v1/jobs/{id}/events` | Server-sent progress and optional [CAD draft events](CAD.md#optional-progressive-preview) for one job |
@@ -35,6 +36,34 @@ Only the login endpoint can start a session without a credential.
 | `POST /v1/system/workers/{worker_id}/disable` | Pause new assignments for every replica |
 | `POST /v1/system/workers/{worker_id}/enable` | Resume a paused worker |
 | `POST /v1/system/workers/{worker_id}/drain` | Drain sessions that are currently open |
+
+## Short waits for job results
+
+`POST /v1/jobs/sync` accepts the same multipart form as `POST /v1/jobs`.
+The usual workers, quotas, callbacks, history and retention rules apply.
+The optional `wait` query parameter gives the worker 0 to 30 seconds after
+admission (default 5). Upload and download time are separate.
+
+```sh
+curl -sS -D headers.txt -o response.bin -w '%{http_code}\n' \
+  -H "Authorization: ApiKey $API_KEY" -F file=@photo.jpg -F target=webp \
+  "$BASE_URL/v1/jobs/sync?wait=5"
+```
+
+Check the status before treating the body as a file. The `Location` header
+points to the admitted job. Fetch that path with the same credentials to
+get all outputs, including optional previews.
+
+| HTTP | Response |
+|---|---|
+| 200 | Primary output bytes as an attachment |
+| 202 | JSON with `job_id`. Poll `Location` after `Retry-After`. Also used for zero wait or when all 16 waiting or streaming slots are busy |
+| 409 | JSON with `job_id` and terminal status `failed` or `canceled` |
+| 503 | Admission paused or result unavailable. If `Location` is present the job already exists |
+
+Disconnecting after admission leaves the job running. Repeating the POST
+would create another job. Use the asynchronous endpoint for long tasks or
+jobs without a primary output.
 
 ## Format availability
 
