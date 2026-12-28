@@ -175,6 +175,11 @@ write reservations become eligible after ten minutes.
 
 ## Dynamic file previews
 
+Check `GET /v1/formats` for `X-Octoconv-Library-Previews: v1` and a
+`render` pair from the file format to PNG. The header is absent on older
+servers and for viewers. `X-Octoconv-Previews` describes a separate option
+to generate previews during conversion.
+
 Use a file ID from the authenticated client's library. The endpoint requires
 the usual authorization header and write access because it can create a
 render job. Keep API keys out of URLs. External source URLs are unsupported.

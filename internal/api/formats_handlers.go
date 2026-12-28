@@ -28,6 +28,10 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 			access = "read"
 		}
 		w.Header().Set("X-Octoconv-Library", access)
+		// A thumbnail cache miss admits a job from the saved source.
+		if _, canRepeat := s.storage.(repeatStorage); canRepeat && !lib.ReadOnly {
+			w.Header().Set("X-Octoconv-Library-Previews", "v1")
+		}
 		if !lib.ReadOnly && s.automation != nil {
 			w.Header().Set("X-Octoconv-Automations", "v1")
 		}
