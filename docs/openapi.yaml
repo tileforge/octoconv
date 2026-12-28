@@ -214,6 +214,43 @@ components:
         upload_mib: {type: [integer, "null"], minimum: 1, description: Maximum multipart job request in MiB. Null inherits the host limit.}
         link_minutes: {type: [integer, "null"], minimum: 1, maximum: 15, description: Lifetime of newly signed client links. Null inherits the host limit.}
         page_size: {type: [integer, "null"], minimum: 1, maximum: 100, description: Default history page length when the client omits limit. Null restores the host default.}
+    GalleryDefaults:
+      type: object
+      required: [enabled, width, format, cad_mode]
+      properties:
+        enabled: {type: boolean, default: true}
+        width: {type: integer, minimum: 128, maximum: 768, default: 384}
+        format: {type: string, enum: [webp, png], default: webp}
+        cad_mode: {type: string, enum: [technical, realistic], default: technical}
+    LibraryPreviewPolicy:
+      type: object
+      additionalProperties: false
+      required: [revision, enabled, width, format, cad_mode, cache_minutes, cache_mib, cache_entries]
+      properties:
+        revision: {type: string, pattern: "^[1-9][0-9]{0,18}$"}
+        enabled: {$ref: "#/components/schemas/GalleryDefaults/properties/enabled"}
+        width: {$ref: "#/components/schemas/GalleryDefaults/properties/width"}
+        format: {$ref: "#/components/schemas/GalleryDefaults/properties/format"}
+        cad_mode: {$ref: "#/components/schemas/GalleryDefaults/properties/cad_mode"}
+        cache_minutes: {type: integer, minimum: 1, maximum: 1440, default: 10}
+        cache_mib: {type: integer, minimum: 0, maximum: 256, default: 32}
+        cache_entries: {type: integer, minimum: 1, maximum: 1024, default: 128}
+    LibraryPreviewSettings:
+      type: object
+      required: [policy, cache]
+      properties:
+        policy: {$ref: "#/components/schemas/LibraryPreviewPolicy"}
+        cache:
+          type: object
+          description: Snapshot for the responding Core process. Hits and misses count image variant lookups since startup or last clear.
+          required: [entries, pending, variants, bytes, hits, misses]
+          properties:
+            entries: {type: integer, minimum: 0}
+            pending: {type: integer, minimum: 0}
+            variants: {type: integer, minimum: 0}
+            bytes: {type: integer, minimum: 0}
+            hits: {type: integer, minimum: 0}
+            misses: {type: integer, minimum: 0}
     ServerSettings:
       type: object
       additionalProperties: false
@@ -443,7 +480,7 @@ components:
                 additionalProperties: false
                 required: [field, before, after]
                 properties:
-                  field: {type: string, enum: [max_concurrent, max_daily_bytes, max_daily_jobs, enforcement_mode, uploads_days, results_days, custom, priority, accept_jobs, upload_mib, link_minutes, page_size, offline_minutes, queue_minutes, error_percent, cpu_percent, certificate_days, storage_minutes]}
+                  field: {type: string, enum: [max_concurrent, max_daily_bytes, max_daily_jobs, enforcement_mode, uploads_days, results_days, custom, priority, accept_jobs, upload_mib, link_minutes, page_size, preview_enabled, preview_width, preview_format, preview_cad_mode, preview_cache_minutes, preview_cache_mib, preview_cache_entries, preview_cache_cleared, offline_minutes, queue_minutes, error_percent, cpu_percent, certificate_days, storage_minutes]}
                   before: {type: [string, "null"]}
                   after: {type: [string, "null"]}
     ClientActiveJobs:
@@ -4094,6 +4131,7 @@ paths:
                 required: [accept_jobs, formats]
                 properties:
                   accept_jobs: {type: boolean}
+                  gallery: {$ref: "#/components/schemas/GalleryDefaults"}
                   formats:
                     type: array
                     items:
@@ -4181,8 +4219,11 @@ paths:
             X-Octoconv-Sync-Jobs:
               description: POST /v1/jobs/sync can stream completed results for this caller. Normal admission checks still apply.
               schema: {type: string, enum: [v1]}
+            X-Octoconv-Preview-Settings:
+              description: Operator access to library preview settings and cache controls.
+              schema: {type: string, enum: [v1]}
             X-Octoconv-Library-Previews:
-              description: Access to dynamic library previews. Before automatic requests confirm a render pair to PNG in formats, then check accept_jobs and ready status for that pair in /v1/capabilities.
+              description: Support for dynamic library previews. Check gallery.enabled in capabilities and confirm a render pair to PNG in formats, then check accept_jobs and ready status for that pair in /v1/capabilities.
               schema: {type: string, enum: [v1]}
             X-Octoconv-Automations:
               description: Manage shared client rules for library events.
@@ -5199,6 +5240,98 @@ paths:
           description: Policy changed. Fetch the latest revision before editing again.
         "422":
           description: Setting outside the supported range or host ceiling.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/settings/previews:
+    get:
+      tags: [System]
+      operationId: getLibraryPreviewSettings
+      summary: Read installation preview policy and local cache statistics
+      responses:
+        "200":
+          description: Shared policy and local cache statistics.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LibraryPreviewSettings"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    put:
+      tags: [System]
+      operationId: saveLibraryPreviewSettings
+      summary: Replace the installation preview policy using the current revision
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/LibraryPreviewPolicy"}
+      responses:
+        "200":
+          description: Shared policy and local cache statistics.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LibraryPreviewSettings"}
+        "400":
+          description: Invalid or incomplete request.
+        "409":
+          description: Settings changed. Read the latest revision before retrying.
+        "422":
+          description: Setting outside the supported range.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/settings/previews/clear:
+    post:
+      tags: [System]
+      operationId: clearLibraryPreviewCache
+      summary: Invalidate completed library previews on all replicas
+      description: Operator only. Replicas apply the change on their next preview or cache settings request. Pending jobs and files remain intact.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision]
+              properties:
+                revision: {$ref: "#/components/schemas/LibraryPreviewPolicy/properties/revision"}
+      responses:
+        "200":
+          description: Shared policy and local cache statistics.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LibraryPreviewSettings"}
+        "400":
+          description: Invalid or incomplete request.
+        "409":
+          description: Settings changed. Read the latest revision before retrying.
+        "422":
+          description: Setting outside the supported range.
         "401":
           $ref: "#/components/responses/Unauthorized"
         "404":

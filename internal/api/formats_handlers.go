@@ -70,6 +70,9 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.settings != nil && s.isOperator(r) {
 		w.Header().Set("X-Octoconv-Settings", "v1")
+		if _, ok := s.settings.(previewSettingsStore); ok {
+			w.Header().Set("X-Octoconv-Preview-Settings", "v1")
+		}
 	}
 	if s.storageAdmin != nil && s.isOperator(r) {
 		w.Header().Set("X-Octoconv-Storage", "v1")
