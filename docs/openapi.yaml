@@ -379,7 +379,7 @@ components:
         folder_id: {type: string, description: Empty matches every folder except for move rules which require a destination.}
         enabled: {type: boolean}
         source: {type: string}
-        operation: {type: string, description: convert, render, template, storyboard, pdf or sanitize. Empty for a workflow.}
+        operation: {type: string, description: "Allowed operations are convert, render, storyboard and sanitize. Empty for a workflow."}
         target: {type: string}
         workflow: {type: string, description: Granted name@version or empty for a single operation.}
     AutomationRun:
