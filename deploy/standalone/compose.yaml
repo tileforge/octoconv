@@ -255,10 +255,10 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-fe7ddb1790d1"
+      OCTOCONV_WORKER_VERSION: "git-e2beb40318c4"
     profiles: [document]
     build:
-      context: https://github.com/tileforge/octoconv-worker-document.git#fe7ddb1790d1a9359838194d6807af56d04c214c
+      context: https://github.com/tileforge/octoconv-worker-document.git#e2beb40318c4119cbb58bea03e0148a2373b8c34
     entrypoint: ["/bin/sh", "/launcher", "worker", "DOCUMENT", "/usr/local/bin/document-worker"]
     read_only: true
     tmpfs:
