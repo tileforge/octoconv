@@ -1382,7 +1382,11 @@ the intersection. Each region in `added` and `removed` has `volume_mm3` and
 `bounds_mm` in minimum and maximum XYZ order. `before` and `after` describe
 the input files. `after_to_before` is a row-major 3 × 4 matrix applied to
 the revision in millimetres. `aligned_after_bounds_mm` describes the result.
-The model follows the GLB convention of metres and Y up.
+To preserve fine details far from the world origin, vertices are stored
+relative to `mesh_origin_mm`. Each GLB node translates its vertices back into
+world space in metres with Y up. Both input bounds and all region bounds
+remain in millimetres. A STEP import error or a model with multiple solids
+fails the comparison with `cad_unreadable`.
 
 ## Word templates
 

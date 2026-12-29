@@ -882,12 +882,18 @@ func (h *Handler) copyMatched(ctx context.Context, tx pgx.Tx, src, dst, sourceFo
 	if err != nil {
 		return 0, &completeFailure{status: http.StatusInternalServerError, code: "invalid_message"}
 	}
+	// On transient read failures the caller only knows about earlier copies.
+	// Discard this uncommitted object too, keeping the original retry response.
+	verificationFailure := func() (int64, error) {
+		_ = h.removeUnnamedCopy(ctx, tx, dst)
+		return 0, &completeFailure{status: http.StatusInternalServerError, code: "invalid_message"}
+	}
 	gotSize, err := h.store.ObjectSize(ctx, dst)
 	if errors.Is(err, storage.ErrNotFound) {
 		return 0, h.rejectCopied(ctx, tx, dst)
 	}
 	if err != nil {
-		return 0, &completeFailure{status: http.StatusInternalServerError, code: "invalid_message"}
+		return verificationFailure()
 	}
 	if gotSize > maxOut || gotSize != size {
 		return 0, h.rejectCopied(ctx, tx, dst)
@@ -897,11 +903,11 @@ func (h *Handler) copyMatched(ctx context.Context, tx pgx.Tx, src, dst, sourceFo
 		return 0, h.rejectCopied(ctx, tx, dst)
 	}
 	if err != nil {
-		return 0, &completeFailure{status: http.StatusInternalServerError, code: "invalid_message"}
+		return verificationFailure()
 	}
 	valid, err := verifyArtifact(rc, art, sourceFormat, size)
 	if err != nil {
-		return 0, &completeFailure{status: http.StatusInternalServerError, code: "invalid_message"}
+		return verificationFailure()
 	}
 	if !valid {
 		return 0, h.rejectCopied(ctx, tx, dst)
