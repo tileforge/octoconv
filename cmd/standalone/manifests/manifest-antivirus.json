@@ -1,0 +1,20 @@
+{
+  "capabilities": [{
+    "id": "octoconv.scan.antivirus",
+    "version": 1,
+    "client_operation": "scan",
+    "inputs": [{"role": "source", "min": 1, "max": 1}],
+    "outputs": [{"role": "primary", "min": 1, "max": 1}],
+    "parameter_schema": {
+      "type": "object",
+      "required": ["scope", "policy", "digest"],
+      "additionalProperties": false,
+      "properties": {
+        "scope": {"type":"string","minLength":36,"maxLength":36},
+        "policy": {"type":"string","enum":["optional","required"]},
+        "digest": {"type":"string","pattern":"^[a-f0-9]{64}$"}
+      }
+    },
+    "formats": [{"from":"file","to":"json"}]
+  }]
+}

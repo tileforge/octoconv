@@ -13,7 +13,7 @@ import threading
 import time
 
 # Map UI selections to bundled services, never to caller-supplied commands.
-SINGLE = """archive image image-render imagepdf docparse document document-render document-pdf audio av av-render av-storyboard
+SINGLE = """archive image image-render imagepdf antivirus docparse document document-render document-pdf audio av av-render av-storyboard
 html html-render ocr ocr-render pandoc pandoc-render probe tectonic tectonic-render""".split()
 ROLES = {name: [name] for name in SINGLE}
 ROLES["cad"] = ["cad-convert", "cad-render", "caddraw-convert", "caddraw-render"]
@@ -46,14 +46,23 @@ def replace_settings(path, before, after):
             Path(temp.name).unlink(missing_ok=True)
 
 
+AV_SERVICES = {"antivirus-updates": "/usr/bin/freshclam", "antivirus-daemon": "/usr/sbin/clamd"}
+
+
+def package_services(profile):
+    roles = ROLES[profile]
+    return [*AV_SERVICES, *roles] if profile == "antivirus" else roles
+
+
 def target_version(services, profile):
     versions = set()
-    for role in ROLES[profile]:
+    for role in package_services(profile):
         service = services[role]
         build = service["build"]
         entry = service["entrypoint"]
         expected = [] if profile == "archive" else [profile]
-        if (entry[:3] != ["/bin/sh", "/launcher", "worker"] or service.get("profiles", []) != expected
+        command = ([AV_SERVICES[role]] if role in AV_SERVICES else ["/bin/sh", "/launcher", "worker"])
+        if (entry[:len(command)] != command or service.get("profiles", []) != expected
                 or service.get("image")):
             raise ValueError("Unrecognized Standalone service")
         family = {"av-storyboard":"av", "document-pdf":"document"}.get(profile, profile.removesuffix("-render"))
@@ -71,7 +80,7 @@ def target_version(services, profile):
 
 
 def containers(app):
-    ids = app.read_compose("--profile", "*", "ps", "--all", "--quiet", *[r for roles in ROLES.values() for r in roles]).split()
+    ids = app.read_compose("--profile", "*", "ps", "--all", "--quiet", *[r for profile in ROLES for r in package_services(profile)]).split()
     if not ids:
         return {}
     fields = ('{{index .Config.Labels "com.docker.compose.service"}} {{.State.Running}} {{.Image}} '
@@ -98,13 +107,14 @@ def catalog(app):
     entries = []
     for name, roles in sorted(ROLES.items()):
         version = target_version(model["services"], name)
-        found = [installed[r] for r in roles if r in installed]
+        services = package_services(name)
+        found = [installed[r] for r in services if r in installed]
         versions = {v for _, _, v in found}
         current = next(iter(versions)) if len(versions) == 1 else "unknown"
         if name not in enabled:
             action = "blocked" if found else "install"
             current = ""
-        elif len(found) != len(roles):
+        elif len(found) != len(services):
             action = "blocked"
         elif current != version or not all(running for running, _, _ in found):
             action = "update"
@@ -182,7 +192,8 @@ def apply(app, lock_path, selection, timeout, report):
         if any(row["active_attempts"] or row["dispatch"] == "revoked" for row in sessions(app, roles).values()):
             return "busy"
         report("building")
-        app.compose("--profile", "*", "build", *roles)
+        services = package_services(profile)
+        app.compose("--profile", "*", "build", *services)
         # The checkout or .env may have changed during a long build.
         if catalog(app) != (packages, old, raw):
             return "changed"
@@ -206,11 +217,15 @@ def apply(app, lock_path, selection, timeout, report):
                     raise ValueError("Unexpected active slots on a new profile")
                 return "busy"
             report("starting")
+            if profile == "antivirus":
+                for service in services[:-1]:
+                    app.compose("up", "-d", "--wait", "--wait-timeout", str(timeout), "--no-deps",
+                                "--force-recreate", "--no-build", "--pull", "never", service)
             app.compose("up", "-d", "--no-deps", "--force-recreate", "--no-build", "--pull", "never", *roles)
             report("checking")
             wait_ready(app, roles, before, timeout)
             running = containers(app)
-            if not all(running[r][0] and running[r][2] == selection["target"] for r in roles):
+            if not all(running[r][0] and running[r][2] == selection["target"] for r in services):
                 raise ValueError("Started worker version differs from the confirmed revision")
         except Exception as error:
             print(f"Worker startup failed: {error}", file=sys.stderr)
@@ -220,16 +235,16 @@ def apply(app, lock_path, selection, timeout, report):
             try:
                 if adding:
                     if held:
-                        app.compose("stop", *roles)
-                        app.compose("rm", "-f", *roles)
+                        app.compose("stop", *services)
+                        app.compose("rm", "-f", *services)
                     replace_settings(path, updated, raw)
                     configure(app)
                 else:
                     previous = sessions(app, roles)
-                    restore_images(app, old, roles)
+                    restore_images(app, old, services)
                     wait_ready(app, roles, previous, timeout, rollback=True)
                     restored = containers(app)
-                    if any(restored[r][1] != old[r][1] for r in roles):
+                    if any(restored[r][1] != old[r][1] for r in services):
                         raise ValueError("Previous worker image was not restored")
                 if held:
                     gate(app, profile, "open")

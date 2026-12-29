@@ -22,7 +22,9 @@ class CatalogTests(unittest.TestCase):
 
     def test_all_recipes(self):
         plan = images.recipes(self.services)
-        self.assertEqual(len(plan), 18)
+        self.assertEqual(len(plan), 19)
+        for name in ("antivirus", "antivirus-daemon", "antivirus-updates"):
+            self.assertEqual(plan["worker-antivirus"], self.services[name]["build"])
         self.assertEqual(plan["worker-docparse"], self.services["docparse"]["build"])
         self.assertEqual(plan["worker-cad"]["dockerfile"], "Dockerfile")
         self.assertEqual(plan["worker-caddraw"]["dockerfile"], "Dockerfile.drawing")

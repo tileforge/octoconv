@@ -2,9 +2,9 @@
 // endpoint that returns the truth about an uploaded file's content -- format,
 // applicable characteristics, typed findings, a full closed-vocabulary
 // checks section, honest coverage, and the operations this service could
-// run on it -- WITHOUT ever writing to S3 or Postgres, and without pinning
-// anything a later POST /v1/jobs could rely on to skip its own fail-closed
-// checks (D-09/T-58-37).
+// run on it. Content analysis is read-only. If antivirus is requested
+// or mandatory, the preceding scan uses private staging and a persisted
+// report. No inspection request can bypass later job validation.
 //
 // Everything this handler DOES was already built by earlier plans in this
 // phase: format detection reuses the SAME magic-byte sniffers
@@ -400,6 +400,9 @@ func (s *Server) handleInspect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !s.scanIntake(w, r) {
+		return
+	}
 	file, header, err := r.FormFile(formFieldFile)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, errcode.MissingFile, "missing file")

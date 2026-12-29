@@ -235,9 +235,22 @@ func (s *Server) uploadLibrary(w http.ResponseWriter, r *http.Request) {
 	}
 	lib.Reclaim(ctx)
 	r.Body = s.newIntakeReader(w, r.Body, rc, start, limit)
+	mode, ok := s.scanRequested(w, r)
+	if !ok {
+		return
+	}
+	var input io.Reader = r.Body
+	if mode != "" {
+		f, ok := s.scannedReader(w, r, mode, r.Body, r.ContentLength)
+		if !ok {
+			return
+		}
+		defer f.Close()
+		input = io.NewSectionReader(f, 0, r.ContentLength)
+	}
 	item := library.Entry{Name: name, FolderID: r.URL.Query().Get("folder"), Kind: library.Upload, Format: archiveInputFormat(name), Size: r.ContentLength}
 	entry, err := lib.Add(ctx, item, func(key string) error {
-		if err := s.storage.Upload(ctx, key, r.Body, r.ContentLength, "application/octet-stream"); err != nil {
+		if err := s.storage.Upload(ctx, key, input, r.ContentLength, "application/octet-stream"); err != nil {
 			return err
 		}
 		if !s.sessionActive(r) {
@@ -275,11 +288,34 @@ func (s *Server) saveLibrary(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 413, errcode.PayloadTooLarge, "file exceeds library size limit")
 		return
 	}
+	mode, ok := s.scanRequested(w, r)
+	if !ok {
+		return
+	}
+	var upload io.Reader
+	if mode != "" {
+		src, err := lib.Store.Download(ctx, key)
+		if err != nil {
+			libraryError(w, err)
+			return
+		}
+		f, valid := s.scannedReader(w, r, mode, src, item.Size)
+		src.Close()
+		if !valid {
+			return
+		}
+		defer f.Close()
+		upload = io.NewSectionReader(f, 0, item.Size)
+	}
 	resolveLibraryFormat(&item)
 	item.FolderID = folder
 	lib.Reclaim(ctx)
 	entry, err := lib.Add(ctx, item, func(dst string) error {
-		if err := lib.Store.Copy(ctx, key, dst); err != nil {
+		if upload != nil {
+			if err := s.storage.Upload(ctx, dst, upload, item.Size, "application/octet-stream"); err != nil {
+				return err
+			}
+		} else if err := lib.Store.Copy(ctx, key, dst); err != nil {
 			return err
 		}
 		if !s.sessionActive(r) {

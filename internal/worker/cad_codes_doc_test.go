@@ -70,6 +70,11 @@ var cadCodesSync = map[string]bool{
 	"rate_limited":           false,
 	"inspect_busy":           false,
 	"intake_busy":            false,
+	// Antivirus codes apply to intake across all engines.
+	"scan_unavailable":       false,
+	"scan_incomplete":        false,
+	"threat_detected":        false,
+	"scan_disabled":          false,
 	"admission_paused":       false,
 	"unsupported_package":    false,
 	"truncated_cad_file":     true,

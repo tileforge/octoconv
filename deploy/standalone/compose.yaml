@@ -52,6 +52,7 @@ services:
       - tls-document-pdf:/provision/document-pdf
       - tls-imagepdf:/provision/imagepdf
       - tls-docparse:/provision/docparse
+      - tls-antivirus:/provision/antivirus
       - tls-cad-convert:/provision/cad-convert
       - tls-cad-render:/provision/cad-render
       - tls-caddraw-convert:/provision/caddraw-convert
@@ -95,6 +96,7 @@ services:
       - tls-document-pdf:/provision/document-pdf
       - tls-imagepdf:/provision/imagepdf
       - tls-docparse:/provision/docparse
+      - tls-antivirus:/provision/antivirus
       - tls-cad-convert:/provision/cad-convert
       - tls-cad-render:/provision/cad-render
       - tls-caddraw-convert:/provision/caddraw-convert
@@ -274,6 +276,64 @@ services:
     profiles: [document-pdf]
     volumes:
       - tls-document-pdf:/identity:ro
+
+  antivirus: &antivirus
+    <<: *worker
+    profiles: [antivirus]
+    depends_on:
+      core: {condition: service_healthy}
+      antivirus-daemon: {condition: service_healthy}
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-a6c41c142eb6"
+    build:
+      context: https://github.com/tileforge/octoconv-worker-antivirus.git#a6c41c142eb66b20c09e3486bc2e201311d1a6d4
+    user: "65534:65534"
+    entrypoint: ["/bin/sh", "/launcher", "worker", "ANTIVIRUS", "/usr/local/bin/antivirus-worker"]
+    read_only: true
+    mem_limit: 512m
+    volumes:
+      - tls-antivirus:/identity:ro
+      - antivirus-socket:/scan:ro
+
+  antivirus-daemon:
+    <<: *antivirus
+    user: clamav
+    depends_on:
+      antivirus-updates: {condition: service_healthy}
+    networks: []
+    network_mode: none
+    configs: []
+    entrypoint: ["/usr/sbin/clamd", "--foreground"]
+    mem_limit: 4g
+    tmpfs:
+      - /tmp:rw,nosuid,noexec,nodev,size=512m,mode=1777
+    volumes:
+      - antivirus-db:/var/lib/clamav:ro
+      - antivirus-socket:/scan
+    healthcheck:
+      test: ["CMD-SHELL", "test -S /scan/clamd.sock"]
+      interval: 5s
+      timeout: 3s
+      retries: 36
+
+  antivirus-updates:
+    <<: *antivirus
+    user: clamav
+    depends_on: {}
+    networks: [signatures]
+    configs: []
+    entrypoint: ["/usr/bin/freshclam", "--daemon", "--foreground", "--stdout"]
+    mem_limit: 2g
+    tmpfs:
+      - /tmp:rw,nosuid,noexec,nodev,size=512m,mode=1777
+    volumes:
+      - antivirus-db:/var/lib/clamav
+    healthcheck:
+      test: ["CMD-SHELL", "(test -s /var/lib/clamav/daily.cvd || test -s /var/lib/clamav/daily.cld) && (test -s /var/lib/clamav/main.cvd || test -s /var/lib/clamav/main.cld)"]
+      interval: 10s
+      timeout: 3s
+      retries: 30
 
   docparse:
     <<: *worker
@@ -579,6 +639,9 @@ configs:
 # Use three small ranges even if the Docker daemon has exhausted its
 # default address pools. Change the common prefix to avoid LAN conflicts.
 networks:
+  signatures:
+    ipam:
+      config: [{subnet: "${STANDALONE_SUBNET_PREFIX:-10.232.254}.224/28"}]
   public:
     ipam:
       config: [{subnet: "${STANDALONE_SUBNET_PREFIX:-10.232.254}.64/27"}]
@@ -608,6 +671,9 @@ volumes:
   tls-document-render:
   tls-document-pdf:
   tls-imagepdf:
+  tls-antivirus:
+  antivirus-socket:
+  antivirus-db:
   tls-docparse:
   tls-cad-convert:
   tls-cad-render:

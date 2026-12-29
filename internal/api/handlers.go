@@ -241,6 +241,9 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 		return
 	}
 
+	if !s.scanIntake(w, r) {
+		return
+	}
 	if len(r.FormValue(formFieldCallbackURL)) > maxCallbackURLBytes {
 		writeError(w, http.StatusUnprocessableEntity, errcode.PayloadTooLarge, "callback_url field too large")
 		return

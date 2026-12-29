@@ -25,6 +25,7 @@ TOOLS = {
     "worker-cad": ["cad-worker", "cad-guard", "cad-mesh", "cad-render", "cad-stl"],
     "worker-caddraw": ["cad-worker", "cad-guard", "cad-dxf", "cad-dwg", "rsvg-convert"],
     "worker-imagepdf": ["python"],
+    "worker-antivirus": ["antivirus-worker", "clamd", "freshclam"],
     "worker-docparse": ["python", "tesseract"],
     "worker-archive": ["archive-worker"],
     "worker-audio": ["audio-worker", "whisper-cli", "ffmpeg"],
@@ -60,6 +61,9 @@ def recipes(services):
     for role in ("cad-convert", "cad-render", "caddraw-convert", "caddraw-render"):
         if not services.get(role, {}).get("build"):
             raise ValueError(f"{role}: missing CAD build")
+    for role in ("antivirus", "antivirus-daemon", "antivirus-updates"):
+        if not services.get(role, {}).get("build"):
+            raise ValueError(f"missing {role} build")
     if not services.get("document-pdf", {}).get("build"):
         raise ValueError("missing PDF tools build")
     if not services.get("av-storyboard", {}).get("build"):
@@ -75,6 +79,8 @@ def recipes(services):
         if role.endswith("-render") and role.removesuffix("-render") in RENDERERS:
             family = role.removesuffix("-render")
             name = "worker-" + family
+        if role in ("antivirus-daemon", "antivirus-updates"):
+            family, name = "antivirus", "worker-antivirus"
         if role == "document-pdf":
             family, name = "document", "worker-document"
         if role == "av-storyboard":

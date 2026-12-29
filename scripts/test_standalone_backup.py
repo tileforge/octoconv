@@ -18,7 +18,7 @@ import standalone_backup as app
 
 def metadata():
     model = (app.ROOT / "deploy/standalone/compose.yaml").read_text().split("\nvolumes:\n")[-1]
-    keys = sorted(line.strip()[:-1] for line in model.splitlines() if line.endswith(":"))
+    keys = sorted(line.strip()[:-1] for line in model.splitlines() if line.endswith(":") and line.strip()[:-1] not in app.install.REGENERATED)
     return dict(version=1, project="example", volumes=keys, settings={"API_PORT": "8000"},
                 files=["compose.yaml"], architecture="amd64", revision="b" * 40)
 
@@ -39,7 +39,7 @@ def fixture(meta, missing=None):
             add(key, kind=tarfile.DIRTYPE)
         for path in ("authority/initialized", "authority/authority.pem", "api-secret/salt",
                      "db-secret/password", "object-secret/password", "pgdata/18/docker/PG_VERSION",
-                     "objects/.minio.sys/format.json", "tls-core/archive.id", "tls-archive/worker.id"):
+                     "objects/.minio.sys/format.json", "tls-core/archive.id", "tls-archive/worker.id", "tls-archive/manifest.json"):
             add(path)
         generation = "4bdf67c5-2443-485e-ab6e-e3fa66d31201"
         for role in ("tls-core", "tls-archive", "tls-storage"):
@@ -57,10 +57,29 @@ class Archive(unittest.TestCase):
         meta = metadata()
         with tarfile.open(fileobj=target, mode="w|") as writer:
             found, count, total = app.read_snapshot(fixture(meta), writer, meta)
-        self.assertEqual((found, count, total), (meta, 18, 72))
+        self.assertEqual((found, count, total), (meta, 19, 76))
         with tarfile.open(fileobj=io.BytesIO(target.getvalue())) as archive:
             self.assertNotIn("manifest.json", archive.getnames())
             self.assertTrue(archive.getmember("tls-core/current").issym())
+
+    def test_antivirus_backups_omit_cache_and_socket_but_keep_identity(self):
+        meta = metadata()
+        meta["settings"]["COMPOSE_PROFILES"] = "ui,antivirus"
+        app.validate_meta(meta)
+        for key in ("antivirus-db", "antivirus-socket"):
+            with self.assertRaises(app.Error):
+                app.validate_meta(dict(meta, volumes=sorted(meta["volumes"] + [key])))
+        meta["volumes"].remove("tls-antivirus")
+        with self.assertRaises(app.Error):
+            app.validate_meta(meta)
+        meta["settings"]["COMPOSE_PROFILES"] = "ui,imagepdf"
+        app.validate_meta(meta)
+
+    def test_reject_empty_enabled_antivirus_identity(self):
+        meta = metadata()
+        meta["settings"]["COMPOSE_PROFILES"] = "ui,antivirus"
+        with self.assertRaises(app.Error):
+            app.read_snapshot(fixture(meta))
 
     def test_before_ui_trust_volume(self):
         meta = metadata()
@@ -125,7 +144,7 @@ class Archive(unittest.TestCase):
             with tempfile.TemporaryFile() as file:
                 file.write(encrypted)
                 file.flush()
-                self.assertEqual(app.decrypt(file, identity)[1], 18)
+                self.assertEqual(app.decrypt(file, identity)[1], 19)
                 with self.assertRaises((app.Error, tarfile.TarError, EOFError)):
                     app.decrypt(file, other)
                 file.truncate(len(encrypted) - 1)

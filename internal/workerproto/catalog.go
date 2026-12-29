@@ -512,6 +512,16 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 		}
 		parsed.formats = append(parsed.formats, storedFormat{source: source, target: target})
 	}
+	if parsed.id == AntivirusCapability || parsed.clientOperation == "scan" || parsed.legacyOp == "scan" {
+		if err := validateAntivirus(parsed); err != nil {
+			return parsedManifest{}, err
+		}
+		inputOK := len(inputs) == 1 && inputs[0].min == 1 && inputs[0].max == 1
+		outputOK := len(outputs) == 1 && outputs[0].role == "primary" && outputs[0].min == 1 && outputs[0].max == 1
+		if !inputOK || !outputOK {
+			return parsedManifest{}, errors.New("approve manifest: antivirus ports")
+		}
+	}
 	if parsed.id == DocParseCapability {
 		if parsed.version != 1 || parsed.hasLegacy || len(parsed.formats) != 2 ||
 			len(inputs) != 1 || inputs[0].role != "source" || inputs[0].min != 1 || inputs[0].max != 1 ||

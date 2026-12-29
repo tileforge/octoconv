@@ -64,6 +64,13 @@ class WorkerManagement(unittest.TestCase):
                     "environment": {"OCTOCONV_WORKER_VERSION": item["target"]},
                     "build": {"context": f"https://github.com/tileforge/octoconv-worker-{family}.git#{pin}"},
                 }
+        for name, binary in host.AV_SERVICES.items():
+            services[name] = {**services["antivirus"], "entrypoint": [binary]}
+        self.assertEqual(host.target_version(services, "antivirus"), item["target"])
+        services["antivirus-daemon"]["entrypoint"] = ["/bin/sh"]
+        with self.assertRaises(ValueError):
+            host.target_version(services, "antivirus")
+        services["antivirus-daemon"]["entrypoint"] = [host.AV_SERVICES["antivirus-daemon"]]
         self.app.read_compose.return_value = json.dumps({"services": services})
         entries, _, _ = host.catalog(self.app)
         self.assertEqual(len(entries), len(host.ROLES))

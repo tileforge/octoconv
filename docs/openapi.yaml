@@ -620,6 +620,27 @@ components:
         key_name: {type: string}
         api_key: {type: string, format: password, description: Returned once. Store securely.}
 
+    AntivirusPolicy:
+      type: object
+      required: [mode]
+      properties:
+        mode: {type: string, enum: [disabled, optional, required]}
+    AntivirusReport:
+      type: object
+      required: [id, verdict, engine, checked_at, duration_ms, cached]
+      properties:
+        id: {type: string, format: uuid}
+        verdict: {type: string, enum: [no_detection, detected, incomplete, error]}
+        engine: {type: string}
+        reason: {type: string}
+        signature: {type: string}
+        engine_version: {type: string}
+        database_version: {type: integer}
+        database_updated_at: {type: string, format: date-time}
+        checked_at: {type: string, format: date-time}
+        duration_ms: {type: integer}
+        cached: {type: boolean}
+
     Error:
       type: object
       description: >-
@@ -657,6 +678,10 @@ components:
             - quota_exceeded
             - rate_limited
             - inspect_busy
+            - threat_detected
+            - scan_incomplete
+            - scan_unavailable
+            - scan_disabled
             - intake_busy
             - admission_paused
             - unsupported_package
@@ -2079,6 +2104,10 @@ paths:
                   description: >-
                     The entry format when operation is convert, render, or
                     sanitize and the one file is a ZIP container.
+                scan:
+                  type: string
+                  enum: ["true", "false"]
+                  description: Request antivirus before submission. False cannot override required mode.
                 target:
                   type: string
                   description: Destination format, e.g. "json", "pdf", "webp". Mutually exclusive with preset.
@@ -2495,6 +2524,145 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /v1/scan:
+    get:
+      tags: [Jobs]
+      operationId: getScanPolicy
+      summary: Read the current client's antivirus policy
+      responses:
+        "200":
+          description: Current policy
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AntivirusPolicy"}
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "429":
+          description: Too many requests or all intake slots are busy.
+          headers:
+            Retry-After: {schema: {type: integer}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          description: Internal error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: Policy unavailable or job intake paused.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+
+    post:
+      tags: [Jobs]
+      operationId: scanFile
+      summary: Check one file with the antivirus worker
+      description: |
+        A synchronous, report-only operation. Inspect verdict even on HTTP 200.
+        No conversion job or client download link is created. Reports expire after seven days.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: {type: string, format: binary}
+      responses:
+        "200":
+          description: Scan result, including detections and incomplete checks
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AntivirusReport"}
+        "400":
+          description: Malformed request or invalid file count.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "413":
+          description: Upload exceeds the configured size limit.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "422":
+          description: Invalid policy or scanning disabled for this client.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "429":
+          description: Too many requests or all intake slots are busy.
+          headers:
+            Retry-After: {schema: {type: integer}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          description: Internal error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: Policy unavailable or job intake paused.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+
+  /v1/scan/{id}:
+    get:
+      tags: [Jobs]
+      operationId: getScanReport
+      summary: Read a scan report owned by this client
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        "200":
+          description: Scan report
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AntivirusReport"}
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "404":
+          description: Resource unavailable or owned by a different client.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "429":
+          description: Too many requests or all intake slots are busy.
+          headers:
+            Retry-After: {schema: {type: integer}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          description: Internal error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+
   /v1/inspect:
     post:
       tags: [Inspect]
@@ -2506,13 +2674,12 @@ paths:
         characteristics applicable to that format, a typed findings/checks
         report over a closed vocabulary (docs/FINDINGS.md), and the
         (operation, target) triples available for it with an upper-bound
-        duration estimate and a live quota check. This endpoint NEVER
-        writes to S3 or Postgres and NEVER rejects on content -- an
-        unrecognized upload is a normal 200 with an empty format and
-        honest "unknown" statuses, not a 422. It also pins nothing a
-        subsequent POST /v1/jobs could use to skip its own fail-closed
-        validation: inspecting a file has no effect whatsoever on a later
-        job-creation request, even for the identical bytes.
+        duration estimate and a live quota check. Content analysis is
+        read-only and reports unrecognized formats as unknown. Requested
+        or mandatory antivirus scanning runs first and uses a private
+        temporary object and a client-scoped report. Detections and
+        incomplete scans block analysis. Job submission independently
+        enforces the current policy and all normal content validation.
       requestBody:
         required: true
         content:
@@ -2524,14 +2691,17 @@ paths:
                   type: string
                   format: binary
                   description: The file to inspect.
+                scan:
+                  type: string
+                  enum: ["true", "false"]
+                  description: Request a scan before inspection. False cannot override required mode.
               required: [file]
               additionalProperties: false
       responses:
         "200":
           description: >-
             The file was parsed (or, for unrecognized content, honestly
-            reported as such). Always 200 -- this endpoint reports, it
-            never rejects on content.
+            reported as such) after passing any applicable antivirus check.
           content:
             application/json:
               schema:
@@ -2567,6 +2737,16 @@ paths:
                 code: payload_too_large
         "404":
           $ref: "#/components/responses/NotFound"
+        "422":
+          description: The scan was disabled, incomplete or detected a threat.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: The antivirus worker or policy was unavailable.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
         "429":
           description: >-
             One of THREE independent 429 producers rejected this request,
@@ -6259,6 +6439,133 @@ paths:
           $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
         "500":
           $ref: "#/components/responses/InternalError"
+
+  /v1/system/clients/{client_id}/antivirus:
+    parameters:
+      - name: client_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      tags: [System]
+      operationId: getClientAntivirus
+      summary: Read a managed client's antivirus policy
+      responses:
+        "200":
+          description: Current policy
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AntivirusPolicy"}
+        "400":
+          description: Malformed request or invalid file count.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "403":
+          description: Access denied.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "404":
+          description: Resource unavailable or owned by a different client.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "409":
+          description: Policy changed or the selected account is protected.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "422":
+          description: Invalid policy or scanning disabled for this client.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "429":
+          description: Too many requests or all intake slots are busy.
+          headers:
+            Retry-After: {schema: {type: integer}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          description: Internal error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+
+    put:
+      tags: [System]
+      operationId: setClientAntivirus
+      summary: Change a managed client's antivirus policy as an operator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [mode, expected_mode]
+              properties:
+                expected_mode: {type: string, enum: [disabled, optional, required]}
+                mode: {type: string, enum: [disabled, optional, required]}
+      responses:
+        "200":
+          description: Updated policy
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AntivirusPolicy"}
+        "400":
+          description: Malformed or oversized request. The JSON body has 1250 ms to arrive in full once the server starts reading it. An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "403":
+          description: Access denied.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "404":
+          description: Resource unavailable or owned by a different client.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "409":
+          description: Policy changed or the selected account is protected.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "422":
+          description: Invalid policy or scanning disabled for this client.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "429":
+          description: Too many requests or all intake slots are busy.
+          headers:
+            Retry-After: {schema: {type: integer}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          description: Internal error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
 
   /v1/system/clients/{client_id}/access:
     put:

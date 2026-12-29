@@ -1053,6 +1053,8 @@ const protocolDefaultOutputBytes int64 = 100 << 20
 
 func protocolOutputLimit(engine, target string) int64 {
 	switch engine {
+	case "antivirus":
+		return 4096
 	case convert.EngineCAD:
 		switch convert.NormalizeFormat(target) {
 		case "svg":
@@ -1978,13 +1980,15 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 		skipped = []uuid.UUID{}
 	}
 	engine := ""
-	if capabilityID == ImagePDFCapability || capabilityID == DocParseCapability {
+	if capabilityID == ImagePDFCapability || capabilityID == DocParseCapability || capabilityID == AntivirusCapability {
 		if capabilityVersion != 1 || legacyEngine != nil || sess.ManifestSHA != digest {
 			return claimDecision{wire: emptyPull(cancelIDs), emptyNow: true}, nil
 		}
 		engine = convert.EngineImage
 		if capabilityID == DocParseCapability {
 			engine = convert.EngineDocument
+		} else if capabilityID == AntivirusCapability {
+			engine = "antivirus"
 		}
 	} else if legacyEngine != nil {
 		engine = *legacyEngine
@@ -2078,6 +2082,9 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 	var inputOK bool
 	var sources []storedJobInput
 	ordered, usesOrdered := orderedPort(capabilityID, capabilityVersion, engine)
+	if capabilityID == AntivirusCapability && (snapshotID != nil || clientID != nil || outputFormat != "json") {
+		return claimDecision{skipID: jobID}, nil
+	}
 	if capabilityID == PDFCapability && (!usesOrdered || snapshotID != nil) {
 		return deferPDFClaim(ctx, tx, jobID)
 	}
@@ -2199,6 +2206,12 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 	earlyEx, earlyExtracting, err := parseExtraction(earlyOpts)
 	if err != nil {
 		return claimDecision{}, err
+	}
+	if capabilityID == AntivirusCapability {
+		isolated := earlyEngine == "antivirus" && inputFormat == "file" && inputKey == "scan-staging/"+jobID.String()
+		if !isolated || earlyExtracting || !validScanOptions(parameterSchema, earlyOpts) {
+			return claimDecision{skipID: jobID}, nil
+		}
 	}
 	if capabilityID == PDFCapability {
 		invalid := earlyExtracting || earlyEngine != engine || !PDFPair(inputFormat, outputFormat)
@@ -2562,6 +2575,9 @@ func (h *Handler) attemptBudgetArgs() (string, int64) {
 			}
 		}
 	}
+	// The scanner has its own intake deadline and must never inherit
+	// a short image conversion timeout.
+	seconds["antivirus"] = ScanAttemptSeconds
 	raw, err := json.Marshal(seconds)
 	if err != nil {
 		return "{}", fallback

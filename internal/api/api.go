@@ -202,6 +202,8 @@ type Server struct {
 	storageAdmin  storageAdmin
 	notifications notificationAdmin
 	settings      settingsStore
+	scanner       fileScanner
+	scanPolicies  scanPolicies
 	clientAdmin   ClientAdmin
 	clientKeySalt []byte
 	// cancelPublisher is the nil-safe CancelPublisher seam (D-09/Plan 03):

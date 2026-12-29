@@ -112,7 +112,7 @@ def source(model, previous):
         for mount in item["Mounts"]:
             key = mount.get("Name")
             if (mount["Type"] == "volume" and service != "redis" and key not in volumes.values()
-                    and key not in (project + "_issuer-socket", project + "_renewal-socket")):
+                    and key not in {project + "_" + name for name in install.REGENERATED}):
                 raise Error("Unexpected mounted volume. Check the deployment configuration.")
     expected = set(model["services"]) - {"bootstrap", "configure"}
     if set(services) != expected:
@@ -291,6 +291,7 @@ def validate_meta(meta):
     # Never treat archive-controlled names as arbitrary host paths or mounts.
     base = (DEPLOY / "compose.yaml").read_text().split("\nvolumes:\n")[-1]
     keys = set(re.findall(r"^  ([a-z0-9-]+):", base, re.M))
+    keys -= install.REGENERATED
     if not set(install.PERSISTENT) <= keys:
         raise Error("Cannot identify the expected Standalone volumes.")
     choices = [sorted(keys | REMOTE)]
@@ -298,6 +299,10 @@ def validate_meta(meta):
         choices.append(sorted(keys))
     # Bootstrap can regenerate the public certificate from a pre-proxy backup.
     choices += [[key for key in names if key != "ui-ca"] for names in choices]
+    # Older installations had no antivirus identity. Never allow an active
+    # antivirus installation to restore without its provisioned credentials.
+    if "antivirus" not in meta["settings"].get("COMPOSE_PROFILES", "").split(","):
+        choices += [[key for key in names if key != "tls-antivirus"] for names in choices]
     if meta["volumes"] not in choices:
         raise Error("Backup volume set is incomplete or incompatible with this checkout.")
 
@@ -362,7 +367,18 @@ def read_snapshot(stream, writer=None, expected=None):
         required = {"authority/initialized", "authority/authority.pem", "db-secret/password",
                     "object-secret/password", "api-secret/salt", "pgdata/18/docker/PG_VERSION",
                     "objects/.minio.sys/format.json", "tls-core/archive.id", "tls-archive/worker.id"}
-        for key in {"tls-core", "tls-archive", "tls-storage"} | ({"tls-enroll"} & keys) | set(links):
+        # Only configured local roles have client credentials. Disabled
+        # profiles may have empty provisioned directories.
+        profiles = set(meta["settings"].get("COMPOSE_PROFILES", "").split(",")) - {"", "ui"}
+        roles = (profiles - {"cad"}) | {"archive"}
+        if "cad" in profiles:
+            roles.update({"cad-convert", "cad-render", "caddraw-convert", "caddraw-render"})
+        identities = {"tls-core", "tls-storage"} | ({"tls-enroll"} & keys) | set(links)
+        for role in roles:
+            identities.add("tls-" + role)
+            required.update({"tls-core/" + role + ".id", "tls-" + role + "/worker.id",
+                             "tls-" + role + "/manifest.json"})
+        for key in identities:
             if key not in links:
                 raise Error("Missing TLS generation.")
             required.update({key + "/ca.crt", key + "/" + links[key] + "/private.key",
