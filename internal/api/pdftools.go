@@ -29,6 +29,14 @@ func validOrderedPart(fh *multipart.FileHeader, format string) bool {
 		return false
 	}
 	defer file.Close()
+	if format == "step" {
+		head, tail, err := convert.ReadCADWindows(file, fh.Size)
+		if err != nil {
+			return false
+		}
+		res := convert.SniffCADWindows(head, tail, fh.Size, format)
+		return res.Format == format && res.Rejection == convert.CADRejectNone
+	}
 	detected, _, err := convert.Sniff(file)
 	return err == nil && detected == format
 }

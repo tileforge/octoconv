@@ -42,6 +42,7 @@ var catalog = []worker{
 	{"imagepdf", "imagepdf", "manifest-imagepdf.json"},
 	{"antivirus", "antivirus", "manifest-antivirus.json"},
 	{"docparse", "docparse", "manifest-docparse.json"},
+	{"cad-diff", "cad", "manifest-cad-diff.json"},
 	{"cad-convert", "cad", "manifest-cad-convert.json"},
 	{"cad-render", "cad", "manifest-cad-render.json"},
 	{"caddraw-convert", "cad", "manifest-caddraw-convert.json"},
@@ -68,7 +69,7 @@ var catalog = []worker{
 // Only CAD's model and drawing stacks share a profile. Other preview
 // profiles have independent identities and are enabled by role name.
 func (w worker) profile() string {
-	if w.family == "cad" {
+	if w.family == "cad" && w.role != "cad-diff" {
 		return w.family
 	}
 	return w.role

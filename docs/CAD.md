@@ -178,11 +178,19 @@ The worker draws one unannotated technical frame from the final mesh after impor
 
 The draft is separate from `outputs`. It expires after 60 seconds and the protocol reconciler removes expired objects. A draft failure does not change the requested mode, dimensions, measurements or the final checks. Progressive jobs spend extra time on a second draw.
 
+## Compare STEP revisions
+
+The optional `cad-diff` role accepts `operation=compare` and `target=glb`
+with two single-solid STEP files. The only option is a boolean `align`,
+off by default. See [input order, limitations and report fields](API.md#compare-step-revisions).
+
 ## Outputs
 
 | role | format | when |
 |---|---|---|
-| `primary` | the requested target: `stl` or `glb` for a 3D `convert`, `svg` or `pdf` for a DXF `convert`, `svg`, `pdf` or `png` for a DWG `convert`, `png` for every `render` | every successful job |
+| `report` | `json` | every successful `compare` |
+| `preview` | `png` | every successful `compare` |
+| `primary` | `glb` for a `compare`, the requested target: `stl` or `glb` for a 3D `convert`, `svg` or `pdf` for a DXF `convert`, `svg`, `pdf` or `png` for a DWG `convert`, `png` for every `render` | every successful job |
 | `measurements` | `json`, the document of docs/MEASUREMENTS.md | optional on a successful `render` |
 
 For STEP, IGES and STL renders, the scheduler supplies a second upload link when the approved

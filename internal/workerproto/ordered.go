@@ -34,6 +34,9 @@ func (m Match) OrderedInputs() (OrderedInputs, bool) {
 	return orderedPort(m.CapabilityID, m.CapabilityVersion, m.LegacyEngine)
 }
 func orderedPort(id string, version int, engine string) (OrderedInputs, bool) {
+	if id == CompareCapability && version == 1 && engine == convert.EngineCAD {
+		return OrderedInputs{Format: "step", Min: 2, Max: 2, MaxBytes: convert.CADMaxSTEPBytes}, true
+	}
 	if id == TemplateCapability && version == 1 && engine == convert.EngineDocument {
 		return OrderedInputs{template: true, Format: "docx", Min: 2, Max: 2 + MaxTemplateImages, MaxBytes: 50 << 20}, true
 	}

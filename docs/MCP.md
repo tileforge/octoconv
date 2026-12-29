@@ -55,6 +55,14 @@ Also reads `OCTOCONV_OUTPUT_DIR`, `OCTOCONV_CONVERT_TIMEOUT`, `OCTOCONV_POLL_INT
 
 [mcp]: https://modelcontextprotocol.io
 
+## Compare STEP revisions
+
+Call `convert_file` with `operation` set to `compare` and `target_format` set
+to `glb`. Supply the original STEP in `path` and the revision in `revision_path`.
+Both paths must be accessible on the MCP host. Set `opts.align` to `true` only
+when a rigid transform is desired. Use `get_job_status` to retrieve links to
+the [report and preview](API.md#compare-step-revisions).
+
 ## Generate a document
 
 Call `convert_file` with `operation` set to `template` and paths on the MCP

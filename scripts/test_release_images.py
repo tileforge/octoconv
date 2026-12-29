@@ -54,7 +54,7 @@ class CatalogTests(unittest.TestCase):
                 self.assertIn(tag, smoke)
 
     def test_incomplete_or_unpinned_catalog(self):
-        for role in ["archive", "av-storyboard", "document-pdf", "document-template", "cad-render", "caddraw-convert", "html-render", "ocr", "image-render"]:
+        for role in ["archive", "av-storyboard", "document-pdf", "document-template", "cad-diff", "cad-render", "caddraw-convert", "html-render", "ocr", "image-render"]:
             services = deepcopy(self.services)
             del services[role]
             with self.assertRaises(ValueError):

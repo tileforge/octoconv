@@ -14,6 +14,7 @@ const catalog = [
   ['Архивы', 'Упаковка нескольких файлов в ZIP', 'archive', 'Включено всегда'],
   ['Изображения', 'PNG, JPEG, WebP, HEIC', 'image', 'Конвертация', 'image-render'],
   ['Изображения в PDF', 'PDF из растровых изображений', 'imagepdf', 'Создание PDF'],
+  ['CAD Diff', 'Сравнение двух ревизий STEP', 'cad-diff', '3D, PNG и JSON'],
   ['CAD', 'STEP, IGES, STL, DXF, DWG', 'cad', 'Конвертация и превью'],
   ['Документы', 'Word, Excel, PowerPoint', 'document', 'Конвертация', 'document-render'],
   ['Видео', 'Видеофайлы и анимация', 'av', 'Конвертация', 'av-render'],

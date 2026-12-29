@@ -838,8 +838,8 @@ components:
           $ref: '#/components/schemas/ConversionPreview'
         operation:
           type: string
-          enum: [render, storyboard, pdf, template]
-          description: Identifies non-CAD PNG previews (render). Video storyboards, templates and PDF tools report their operation only with the include=operation query parameter.
+          enum: [render, storyboard, pdf, template, compare]
+          description: Identifies non-CAD PNG previews (render). CAD comparisons, video storyboards, templates and PDF tools report their operation only with the include=operation query parameter.
         correlation_id:
           type: string
           maxLength: 128
@@ -2065,7 +2065,8 @@ paths:
                     generated single-file signature for a server that still
                     accepts exactly what it always did. Both branches are true
                     of this endpoint. The FIRST part is the document and decides
-                    the conversion. For template, send one DOCX, one JSON
+                    the conversion. For compare, send exactly two single-solid
+                    STEP files, original first, up to 63 MiB combined. For template, send one DOCX, one JSON
                     object file and up to 12 uniquely named PNG or JPEG files,
                     in that order. Maximum 50 MiB combined, 2 MiB of JSON and
                     8 MiB per image. TeX projects store their attachments
@@ -2152,6 +2153,10 @@ paths:
                     omitted or empty; compared exactly, no trimming, no
                     case-folding. The currently available set is discoverable
                     via the operations key of GET /v1/formats.
+
+                    "compare" returns a GLB model, a JSON report and a PNG preview
+                    for two STEP revisions. Target glb. Original coordinates are
+                    preserved unless opts.align is true. See docs/API.md#compare-step-revisions.
 
                     "template" fills a DOCX using the second file (JSON).
                     Select docx or pdf as target. Use additional file parts
@@ -3681,7 +3686,7 @@ paths:
             format: uuid
         - name: include
           in: query
-          description: Include operation for storyboard, template and PDF tools jobs. By default only non-CAD render previews return operation.
+          description: Include operation for compare, storyboard, template and PDF tools jobs. By default only non-CAD render previews return operation.
           schema: {type: string, enum: [operation]}
       responses:
         "200":

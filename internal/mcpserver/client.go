@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -112,7 +113,7 @@ type JobOutput struct {
 	Width     int    `json:"width,omitempty"`
 	Height    int    `json:"height,omitempty"`
 	Animated  bool   `json:"animated,omitempty"`
-	Role      string `json:"role" jsonschema:"what this artifact is -- primary is the result itself; report (sanitize) and measurements (cad render) are secondary outputs; preview and thumbnail are optional conversion previews. Never assume the first element is the primary one; select by this field"`
+	Role      string `json:"role" jsonschema:"what this artifact is -- primary is the result itself; compare includes report and preview. Other operations may include report, measurements, preview or thumbnail. Never assume the first element is the primary one; select by this field"`
 	Ordinal   int    `json:"ordinal" jsonschema:"position of this output within the job, assigned by the worker; carries no meaning about which output is the main result"`
 	Format    string `json:"format" jsonschema:"the artifact's format, e.g. webp or json"`
 	SizeBytes int64  `json:"size_bytes" jsonschema:"size of the artifact in bytes"`
@@ -253,6 +254,7 @@ func (e *TimeoutError) Error() string {
 // signature where a transposed pair compiles and does the wrong thing.
 type CreateRequest struct {
 	TemplateFiles []string
+	RevisionPath  string
 	Preview       map[string]any
 	FilePath      string
 	Operation     string
@@ -272,7 +274,23 @@ func (c *Client) CreateJob(ctx context.Context, req CreateRequest) (string, erro
 
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
-	if operation == "template" {
+	if operation == "compare" {
+		if req.RevisionPath == "" {
+			return "", errors.New("missing STEP revision")
+		}
+		left, err := writeOrderedFile(mw, f, 63<<20)
+		if err != nil {
+			return "", err
+		}
+		revision, err := os.Open(req.RevisionPath)
+		if err != nil {
+			return "", fmt.Errorf("open revision: %w", err)
+		}
+		defer revision.Close()
+		if _, err = writeOrderedFile(mw, revision, left); err != nil {
+			return "", err
+		}
+	} else if operation == "template" {
 		if err := writeTemplateParts(mw, f, req.TemplateFiles); err != nil {
 			return "", err
 		}

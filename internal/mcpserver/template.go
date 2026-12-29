@@ -35,10 +35,10 @@ func (in ConvertFileInput) templateFiles() ([]string, error) {
 
 // Validate every part before sending the request and cap actual bytes read
 // even if a file grows after the agent selects it.
-func writeTemplateFile(w *multipart.Writer, src *os.File, left int64) (int64, error) {
+func writeOrderedFile(w *multipart.Writer, src *os.File, left int64) (int64, error) {
 	name := filepath.Base(src.Name())
 	if strings.ContainsAny(name, "\r\n") {
-		return 0, errors.New("invalid template filename")
+		return 0, errors.New("invalid input filename")
 	}
 	part, err := w.CreateFormFile(formFieldFile, name)
 	if err != nil {
@@ -46,10 +46,10 @@ func writeTemplateFile(w *multipart.Writer, src *os.File, left int64) (int64, er
 	}
 	n, err := io.Copy(part, io.LimitReader(src, left+1))
 	if err != nil {
-		return 0, fmt.Errorf("read template input: %w", err)
+		return 0, fmt.Errorf("read ordered input: %w", err)
 	}
 	if n > left {
-		return 0, errors.New("template inputs exceed 50 MiB")
+		return 0, errors.New("combined files exceed the upload limit")
 	}
 	return left - n, nil
 }
@@ -58,7 +58,7 @@ func writeTemplateParts(w *multipart.Writer, doc *os.File, paths []string) error
 	if len(paths) < 1 || len(paths) > 13 {
 		return errors.New("invalid template attachments")
 	}
-	left, err := writeTemplateFile(w, doc, templateLimit)
+	left, err := writeOrderedFile(w, doc, templateLimit)
 	if err != nil {
 		return err
 	}
@@ -67,7 +67,7 @@ func writeTemplateParts(w *multipart.Writer, doc *os.File, paths []string) error
 		if err != nil {
 			return err
 		}
-		left, err = writeTemplateFile(w, src, left)
+		left, err = writeOrderedFile(w, src, left)
 		src.Close()
 		if err != nil {
 			return err

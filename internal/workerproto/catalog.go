@@ -434,6 +434,20 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 		parsed.legacyOp = cap.Legacy.Operation
 		parsed.legacyEngine = cap.Legacy.Engine
 	}
+	compare := parsed.id == CompareCapability
+	if compare || parsed.clientOperation == CompareOperation || parsed.legacyOp == CompareOperation {
+		match := Match{CapabilityID: parsed.id, CapabilityVersion: parsed.version, ClientOperation: parsed.clientOperation, LegacyEngine: parsed.legacyEngine, LegacyOperation: parsed.legacyOp}
+		policy, ok := match.OrderedInputs()
+		if !ok || !match.MatchesCompare() || len(inputs) != 1 || inputs[0].min != policy.Min || inputs[0].max != policy.Max || len(outputs) != 3 || len(cap.Formats) != 1 ||
+			schema.Validate(map[string]any{}) != nil || schema.Validate(map[string]any{"align": true}) != nil || schema.Validate(map[string]any{"align": false}) != nil {
+			return parsedManifest{}, errors.New("approve manifest: invalid CAD comparison capability")
+		}
+		for i, port := range outputs {
+			if port.role != [3]string{"primary", "report", "preview"}[i] || port.min != 1 || port.max != 1 {
+				return parsedManifest{}, errors.New("approve manifest: invalid CAD comparison outputs")
+			}
+		}
+	}
 	template := parsed.id == TemplateCapability
 	if template || parsed.clientOperation == TemplateOperation || parsed.legacyOp == TemplateOperation {
 		match := Match{CapabilityID: parsed.id, CapabilityVersion: parsed.version, ClientOperation: parsed.clientOperation,
@@ -500,10 +514,14 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 		if DocParsePair(parsed.clientOperation, source, target) != (parsed.id == DocParseCapability) {
 			return parsedManifest{}, errors.New("approve manifest: invalid DocParse pair")
 		}
-		if target == "glb" && (parsed.id != "octoconv.convert.cad" || parsed.version != 2 || parsed.legacyOp != convert.OperationConvert || parsed.clientOperation != convert.OperationConvert || parsed.legacyEngine != convert.EngineCAD) {
+		if !compare && target == "glb" && (parsed.id != "octoconv.convert.cad" || parsed.version != 2 || parsed.legacyOp != convert.OperationConvert || parsed.clientOperation != convert.OperationConvert || parsed.legacyEngine != convert.EngineCAD) {
 			return parsedManifest{}, errors.New("approve manifest: invalid CAD model capability")
 		}
-		if template {
+		if compare {
+			if !ComparePair(source, target) {
+				return parsedManifest{}, errors.New("approve manifest: invalid CAD comparison pair")
+			}
+		} else if template {
 			if !TemplatePair(source, target) {
 				return parsedManifest{}, errors.New("approve manifest: invalid template pair")
 			}
