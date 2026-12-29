@@ -22,6 +22,11 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 	// Discover operator controls without probing a protected route on every
 	// client login. Each worker route still authorizes the current request.
 	w.Header().Set("Cache-Control", "private, no-store")
+	if s.scanPolicies != nil {
+		if mode, err := s.scanMode(r.Context()); err == nil {
+			w.Header().Set("X-Octoconv-Antivirus", mode)
+		}
+	}
 	w.Header().Set("X-Octoconv-Previews", "v1")
 	session, _ := sessionOf(r)
 	if _, canStream := s.storage.(archiveDownloader); canStream && session.Role != accounts.Viewer {

@@ -50,6 +50,10 @@ const (
 	// all." Declared directly after RateLimited so the 429 codes read
 	// together in one place.
 	InspectBusy     = "inspect_busy"
+	ThreatDetected  = "threat_detected"
+	ScanIncomplete  = "scan_incomplete"
+	ScanUnavailable = "scan_unavailable"
+	ScanDisabled    = "scan_disabled"
 	IntakeBusy      = "intake_busy"
 	AdmissionPaused = "admission_paused" // 503 before a new job or repeat is admitted
 
@@ -96,6 +100,10 @@ var all = []string{
 	QuotaExceeded,
 	RateLimited,
 	InspectBusy,
+	ThreatDetected,
+	ScanIncomplete,
+	ScanUnavailable,
+	ScanDisabled,
 	IntakeBusy,
 	AdmissionPaused,
 	UnsupportedPackage,

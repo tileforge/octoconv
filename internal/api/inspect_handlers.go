@@ -400,6 +400,9 @@ func (s *Server) handleInspect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !s.scanIntake(w, r) {
+		return
+	}
 	file, header, err := r.FormFile(formFieldFile)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, errcode.MissingFile, "missing file")

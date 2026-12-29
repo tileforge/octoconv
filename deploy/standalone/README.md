@@ -566,6 +566,7 @@ included. The optional profiles use these capabilities.
 | `audio` | Local transcription with the worker's packaged model |
 | `av` | Audio and video conversion |
 | `ocr` | Text recognition |
+| `antivirus` | [Local ClamAV scanning, optional or required per client](../../docs/API.md#antivirus) |
 | `docparse` | PDF to Markdown and structured JSON with Russian and English OCR |
 | `html` | HTML to PDF |
 | `pandoc` | Document format conversion |
@@ -1065,3 +1066,25 @@ to check the expanded Compose configuration. With `DATABASE_URL` pointing
 to a disposable PostgreSQL database, `go test -tags=integration
 ./internal/workerproto -run '^TestStandaloneCatalog$'` tests all approvals and
 conflicts. The protocol test suite resets worker tables in that database.
+
+## Antivirus profile
+
+Add `antivirus` to `COMPOSE_PROFILES` in the installation's `.env` and
+run the normal update. The installer also offers this profile on first
+setup. Allow time and outbound HTTPS and DNS for FreshClam's first database
+download. FreshClam uses a dedicated network and writable database volume.
+The scanner has networking disabled and reads that volume through a read-only
+mount. Only the protocol worker has mTLS credentials. The scanner socket
+is shared privately between the worker and clamd.
+
+Check `docker compose ps antivirus antivirus-updates antivirus-daemon` and
+the FreshClam logs before changing policies. Allow up to 4 GiB for clamd
+during reloads. A database older than 72 hours blocks mandatory intake.
+Confirm a report on a normal file using optional mode before enabling
+required mode. If a worker is stopped, clients in required mode cannot
+upload files until the worker returns or an operator changes the policy.
+
+A negative report has limits. ClamAV inspects supported formats within
+configured limits. It may not recognize every threat or unsupported nested
+format. Keep normal file validation, decompression limits and isolation
+enabled. See [client policy and scan reports](../../docs/API.md#antivirus).

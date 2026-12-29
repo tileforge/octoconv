@@ -1287,3 +1287,62 @@ options before storage. The worker verifies page counts during processing.
 Poll `GET /v1/jobs/{id}?include=operation` to see `operation: "pdf"`.
 Keep original documents. Rewriting a PDF invalidates digital signatures,
 and page assembly can omit bookmarks and interactive form data.
+
+## Antivirus
+
+Enable the `antivirus` Standalone profile or connect an approved
+[antivirus worker](https://github.com/tileforge/octoconv-worker-antivirus).
+Each managed client starts with checks disabled. An operator reads
+`GET /v1/system/clients/{client_id}/antivirus` and sends the previously
+observed mode and new value in one update. A stale change returns 409.
+
+```sh
+curl -X PUT -H "Authorization: ApiKey $OPERATOR_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"expected_mode":"disabled","mode":"required"}' \
+  "$BASE_URL/v1/system/clients/$CLIENT_ID/antivirus"
+```
+
+The policy applies to all keys and local users of that client.
+
+| Mode | New uploads | Standalone report |
+|---|---|---|
+| `disabled` | Existing behavior. Explicit scan requests return 422. | Disabled |
+| `optional` | Opt in with `scan=true` on the job or upload. | Available |
+| `required` | Check every input, including attachments. A client cannot opt out. | Available |
+
+Read your own policy with `GET /v1/scan` or the `X-Octoconv-Antivirus`
+header of `GET /v1/formats`. To check one file without conversion, submit
+a multipart `file` to `POST /v1/scan`. Inspect the report's `verdict` even on
+HTTP 200. A completed scan can report a detection.
+
+```sh
+curl -H "Authorization: ApiKey $API_KEY" -F file=@order.zip "$BASE_URL/v1/scan"
+curl -H "Authorization: ApiKey $API_KEY" -F scan=true -F file=@plan.pdf \
+  -F operation=pdf -F target=pdf -F 'opts={"action":"rotate","angle":90}' "$BASE_URL/v1/jobs"
+```
+
+The same intake check covers synchronous jobs, workflows, archives, the
+`inspect` endpoint and stored inputs resubmitted for work. For raw library
+uploads and copies use the `?scan=true` query parameter. Every member of
+an ordered submission must pass before the first normal upload. This policy
+does not retroactively scan old downloads or inspect browser-local previews.
+
+| Verdict | Meaning | Submission when scanning applies |
+|---|---|---|
+| `no_detection` | Current database and matching input digest, no detection | Continue normal validation |
+| `detected` | Scanner reported a threat | 422 `threat_detected` |
+| `incomplete` | Encryption, configured limit, stale or changing database | 422 `scan_incomplete` |
+| `error` | Worker, transfer or scanner error | 503 `scan_unavailable` |
+
+The maximum checked input is 100 MiB, subject to lower upload limits. The
+request deadline covers all parts. On 503, check worker availability and use
+bounded retries. Normal file checks and worker isolation still apply.
+
+Core sets `X-Octoconv-Scan-Id` for each available submission report in input
+order. `GET /v1/scan/{id}` returns only the authenticated client's report
+for seven days. The input is staged under a private key for Worker Protocol
+v2. It is removed after the scan, including after a rejection or timeout.
+A durable cleanup task retries interrupted deletions. There is no quarantine
+or customer link to the staged bytes. Only admitted files proceed to normal
+storage. Internal job metadata follows the server's normal retention policy.

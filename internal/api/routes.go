@@ -68,6 +68,8 @@ func (s *Server) Routes() chi.Router {
 			r.Put("/{user_id}/access", s.handleUserAccess)
 			r.Post("/{user_id}/password", s.handleResetUserPassword)
 		})
+		r.Get("/scan/{id}", s.handleScanReport)
+		r.Get("/scan", s.handleScan)
 		r.Post("/jobs", s.handleCreateJob)
 		r.Post("/jobs/sync", s.handleSyncJob)
 		r.Post("/jobs/archive", s.handleArchive)
@@ -96,6 +98,7 @@ func (s *Server) Routes() chi.Router {
 		// shared pool) this move preserves unchanged.
 		r.Group(func(r chi.Router) {
 			r.Use(s.inspectRateLimit())
+			r.Post("/scan", s.handleScan)
 			r.Post("/inspect", s.handleInspect)
 		})
 		r.Group(func(r chi.Router) {
@@ -227,6 +230,8 @@ func (s *Server) Routes() chi.Router {
 			r.Use(s.requireClientAdmin)
 			r.Get("/", s.handleSystemClients)
 			r.Post("/", s.handleCreateClient)
+			r.Get("/{client_id}/antivirus", s.handleClientAntivirus)
+			r.Put("/{client_id}/antivirus", s.handleClientAntivirus)
 			r.Put("/{client_id}/access", s.handleClientAccess)
 			r.Get("/{client_id}/active-jobs", s.handleClientActiveJobs)
 			r.Get("/{client_id}/usage", s.handleClientUsage)

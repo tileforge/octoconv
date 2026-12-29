@@ -24,6 +24,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/tileforge/octoconv/internal/accounts"
+	"github.com/tileforge/octoconv/internal/antivirus"
 	"github.com/tileforge/octoconv/internal/api"
 	"github.com/tileforge/octoconv/internal/audit"
 	"github.com/tileforge/octoconv/internal/auth"
@@ -393,6 +394,9 @@ func main() {
 	if err := srv.SetWorkspace(accounts.New(pool, operatorIDs), os.Getenv("WORKSPACE_ORIGIN")); err != nil {
 		log.Fatalf("workspace: %v", err)
 	}
+	scanQueue := antivirus.NewQueue(pool, store, jobsRepo)
+	srv.SetAntivirus(clientRepo, scanQueue)
+	go scanQueue.RunCleanup(ctx)
 	srv.SetClientAdmin(clientRepo, salt)
 	srv.SetAuditLog(audit.NewStore(pool))
 	srv.SetStorageAdmin(storageAdmin)
