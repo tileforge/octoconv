@@ -179,6 +179,13 @@ The worker draws one unannotated technical frame from the final mesh after impor
 
 The draft is separate from `outputs`. It expires after 60 seconds and the protocol reconciler removes expired objects. A draft failure does not change the requested mode, dimensions, measurements or the final checks. Progressive jobs spend extra time on a second draw.
 
+## Cylindrical holes
+
+STEP exports to GLB can include diameter, depth, axis and through or blind
+classification in `asset.extras.features`. A comparison can also list changed
+holes in the report. See [STEP hole recognition](API.md#step-hole-recognition)
+for units, matching rules, worker versions and limitations.
+
 ## Compare STEP revisions
 
 The optional `cad-diff` role accepts `operation=compare` and `target=glb`

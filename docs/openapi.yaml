@@ -2159,7 +2159,8 @@ paths:
                     for two STEP revisions. Target glb. Original coordinates are
                     preserved unless opts.align is true, which applies a rigid
                     transform to the entire revision. Overlapping material counts
-                    once. See docs/API.md#compare-step-revisions.
+                    once. The JSON report can include cylindrical bore changes
+                    in features. See docs/API.md#compare-step-revisions.
 
                     "template" fills a DOCX using the second file (JSON).
                     Select docx or pdf as target. Use additional file parts
@@ -2212,7 +2213,9 @@ paths:
                     output is optional. The cad pairs are render step->png,
                     iges->png, stl->png, dxf->png and dwg->png; and convert
                     step->stl, iges->stl, step->glb, iges->glb, stl->glb, dxf->svg, dxf->pdf, dwg->svg,
-                    dwg->pdf and dwg->png. The options
+                    dwg->pdf and dwg->png. STEP to GLB can include optional
+                    hole metadata in asset.extras.features. See
+                    docs/API.md#step-hole-recognition. The options
                     are CADOpts; the options each format accepts, the size
                     ceilings and the error codes are in docs/CAD.md.
 
