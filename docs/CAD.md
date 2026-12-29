@@ -182,7 +182,8 @@ The draft is separate from `outputs`. It expires after 60 seconds and the protoc
 ## Compare STEP revisions
 
 The optional `cad-diff` role accepts `operation=compare` and `target=glb`
-with two single-solid STEP files. The only option is a boolean `align`,
+with two STEP parts or self-contained assemblies. It compares the occupied
+volume of all placed solids in each file. The only option is a boolean `align`,
 off by default. See [input order, limitations and report fields](API.md#compare-step-revisions).
 
 ## Outputs

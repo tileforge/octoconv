@@ -1350,7 +1350,17 @@ storage. Internal job metadata follows the server's normal retention policy.
 ## Compare STEP revisions
 
 Enable the optional `cad-diff` worker and check `operations.compare.cad.pairs`
-in `GET /v1/formats`. Submit exactly two STEP or STP files, original first.
+in `GET /v1/formats`. Older workers also advertise this pair but accept
+only single-solid parts. For assemblies, use the CAD worker pinned by this
+checkout (`git-9c2eecd10447`) or a later build with assembly support.
+
+On Standalone, an administrator can open the [local worker catalog](#local-worker-packages)
+with `GET /v1/system/worker-packages`. For the `cad-diff` profile, check that
+`current` matches `target` on the updated checkout. Update the worker if it
+still runs the earlier build. For remote workers, verify the deployed image
+against the [pinned CAD revision](../deploy/standalone/compose.yaml).
+
+Submit exactly two STEP or STP files, original first.
 Filenames can match. Both files together must fit the STEP limit of 63 MiB
 and any lower limit configured for this installation.
 
@@ -1360,11 +1370,16 @@ curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
   -F file=@original.step -F file=@revision.stp "$OCTOCONV_URL/v1/jobs"
 ```
 
-Each model must contain one valid closed solid. Open shells and multi-solid
-assemblies are unsupported. Original coordinates are preserved by default.
-For automatic rigid alignment, add `-F 'opts={"align":true}'`. Check the
-reported transform when the part has symmetries or major changes. The
-algorithm can choose among several plausible positions.
+Each file can contain a part or a self-contained assembly with up to 512
+placed solids and 25,000 faces. Include all geometry in the STEP file.
+Open shells and loose surfaces are unsupported. Standalone curves and
+points have no volume and are excluded from the comparison.
+
+Original coordinates are preserved by default. For automatic rigid alignment,
+add `-F 'opts={"align":true}'`. This applies one transform to the entire
+revision and preserves relative positions within the assembly. Check the
+reported matrix for symmetric parts and major changes. Several positions
+can be plausible.
 
 Poll `GET /v1/jobs/{id}?include=operation`. Select results in `outputs` by role.
 All three files belong to the same successful comparison.
@@ -1380,12 +1395,27 @@ the original outside the revision. `net_mm3` is their difference. A moved
 hole can have zero net change while `changed` is true. `common_mm3` is
 the intersection. Each region in `added` and `removed` has `volume_mm3` and
 `bounds_mm` in minimum and maximum XYZ order. `before` and `after` describe
-the input files. `after_to_before` is a row-major 3 × 4 matrix applied to
+the input files.
+
+For each revision, `solid_count` counts placed solid occurrences, including
+repeated components. `solids` lists their individual `bounds_mm` and
+`volume_mm3` in input coordinates. List positions are local to each file.
+The revision's `volume_mm3` is the volume of the union. `overlap_mm3` is
+the excess of the individual volume sum over that union, with numerical
+noise suppressed. `ignored_curves_or_points` indicates auxiliary geometry
+excluded from the calculation. These fields are absent from older reports.
+
+The three layers compare occupied space. Splitting a body, changing the
+order of components or adding a coincident duplicate can leave `changed`
+false even when the solid counts differ. The comparison does not track
+part numbers, names, assembly hierarchy or the bill of materials.
+
+`after_to_before` is a row-major 3 × 4 matrix applied to
 the revision in millimetres. `aligned_after_bounds_mm` describes the result.
 To preserve fine details far from the world origin, vertices are stored
 relative to `mesh_origin_mm`. Each GLB node translates its vertices back into
 world space in metres with Y up. Both input bounds and all region bounds
-remain in millimetres. A STEP import error or a model with multiple solids
+remain in millimetres. An incomplete import or unsupported solid geometry
 fails the comparison with `cad_unreadable`.
 
 ## Word templates

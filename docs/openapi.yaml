@@ -2065,8 +2065,9 @@ paths:
                     generated single-file signature for a server that still
                     accepts exactly what it always did. Both branches are true
                     of this endpoint. The FIRST part is the document and decides
-                    the conversion. For compare, send exactly two single-solid
-                    STEP files, original first, up to 63 MiB combined. For template, send one DOCX, one JSON
+                    the conversion. For compare, send exactly two STEP files
+                    containing parts or self-contained assemblies, original first.
+                    Up to 512 closed solids per file and 63 MiB combined. For template, send one DOCX, one JSON
                     object file and up to 12 uniquely named PNG or JPEG files,
                     in that order. Maximum 50 MiB combined, 2 MiB of JSON and
                     8 MiB per image. TeX projects store their attachments
@@ -2156,7 +2157,9 @@ paths:
 
                     "compare" returns a GLB model, a JSON report and a PNG preview
                     for two STEP revisions. Target glb. Original coordinates are
-                    preserved unless opts.align is true. See docs/API.md#compare-step-revisions.
+                    preserved unless opts.align is true, which applies a rigid
+                    transform to the entire revision. Overlapping material counts
+                    once. See docs/API.md#compare-step-revisions.
 
                     "template" fills a DOCX using the second file (JSON).
                     Select docx or pdf as target. Use additional file parts
