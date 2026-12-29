@@ -29,6 +29,10 @@ if [[ "$family" == av ]]; then
     roles+=(av-storyboard)
     profile="$profile,av-storyboard"
 fi
+if [[ "$family" == document ]]; then
+    roles+=(document-pdf)
+    profile="$profile,document-pdf"
+fi
 if [[ -n "$render" ]]; then roles+=("$render"); profile="$profile,$render"; fi
 tmp=$(mktemp -d)
 export COMPOSE_PROFILES=$profile API_PORT=28671 FILES_PORT=28672 STANDALONE_SUBNET_PREFIX=10.231.251
@@ -180,4 +184,29 @@ if [[ "$family" == av ]]; then
     download_result "$(jq -er .download_url "$tmp/result")" "$tmp/sheet.webp"
     docker run --rm -i --network none --read-only --cap-drop=ALL --entrypoint ffmpeg "$tag" \
       -v error -xerror -i pipe:0 -f null - < "$tmp/sheet.webp"
+fi
+
+if [[ "$family" == document ]]; then
+    download_result "$(jq -er .download_url "$tmp/result")" "$tmp/original.pdf"
+    api "$base/formats" | jq -e 'any(.operations.pdf.document.pairs[]?; . == ["pdf","zip"])'
+    job=$(api -F operation=pdf -F target=pdf -F 'opts={"action":"merge"}' \
+        -F "file=@$tmp/original.pdf" -F "file=@$tmp/original.pdf" "$base/jobs" | jq -er .job_id)
+    wait_job "$job"
+    download_result "$(jq -er .download_url "$tmp/result")" "$tmp/combined.pdf"
+    job=$(api -F operation=pdf -F target=zip -F 'opts={"action":"split","pages":"1-2"}' \
+        -F "file=@$tmp/combined.pdf" "$base/jobs" | jq -er .job_id)
+    wait_job "$job"
+    download_result "$(jq -er .download_url "$tmp/result")" "$tmp/pages.zip"
+    python3 - "$tmp/pages.zip" <<'PY'
+import sys
+from zipfile import ZipFile
+
+with ZipFile(sys.argv[1]) as doc:
+    if doc.namelist() != ["page-0001.pdf", "page-0002.pdf"]:
+        raise SystemExit("Unexpected split pages")
+    for name in doc.namelist():
+        if not doc.read(name).startswith(b"%PDF-"):
+            raise SystemExit("Expected a PDF page")
+print("Verified ordered PDF merge and split through Standalone")
+PY
 fi

@@ -638,7 +638,7 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 	// points at GET /v1/formats for the current list -- it does not itself
 	// enumerate operations, which stays the responsibility of that
 	// authenticated endpoint (T-57-16).
-	if operation != convert.OperationStoryboard && !convert.Default.IsKnownOperation(operation) {
+	if operation != convert.OperationPDF && operation != convert.OperationStoryboard && !convert.Default.IsKnownOperation(operation) {
 		writeError(w, http.StatusUnprocessableEntity, errcode.UnsupportedOperation,
 			"unsupported operation: "+operation+" -- see GET /v1/formats for supported operations")
 		return
@@ -730,7 +730,12 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 	// ONLY ENGINES THAT CAN USE ATTACHMENTS ACCEPT THEM. Silently ignoring the
 	// extra parts would upload bytes the client is charged for, into a job that
 	// cannot read them, and return 202 -- a success for work not done.
-	if len(attachments) > 0 && !convert.EngineTakesMultipleInputs(engine) {
+	policy, ordered := match.OrderedInputs()
+	if ordered && (len(attachments)+1 > policy.Max || len(attachments)+1 < policy.Min) {
+		writeError(w, 422, errcode.InvalidRequest, "invalid number of input files")
+		return
+	}
+	if len(attachments) > 0 && !ordered && !convert.EngineTakesMultipleInputs(engine) {
 		log.Printf("content validation rejected: client_id=%s filename=%q reason=multiple_inputs engine=%s parts=%d", client.ID, filename, engine, len(attachments)+1)
 		writeError(w, http.StatusUnprocessableEntity, errcode.InvalidRequest,
 			"this conversion accepts a single file")
@@ -765,6 +770,14 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 				"an attached file has a name this service cannot use: send a plain file name")
 			return
 		}
+		if ordered {
+			if !validOrderedPart(a, policy.Format) {
+				writeError(w, 422, errcode.InvalidRequest, "invalid file in ordered input")
+				return
+			}
+			totalBytes += a.Size
+			continue
+		}
 		if jobs.WorkerOwnedName(name) {
 			// The worker does not keep the document's name: it downloads
 			// ordinal 0 to in.<source> and writes out.<target> beside it. An
@@ -793,6 +806,10 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 	// The ceiling applies to the TOTAL, and it has to: the tex timeout is
 	// derived from source size (64-05), so a project split across five parts
 	// costs what its bytes cost regardless of how they arrived.
+	if ordered && totalBytes > policy.MaxBytes {
+		writeError(w, 413, errcode.PayloadTooLarge, "combined files exceed the input limit")
+		return
+	}
 	if limit, perFormat, gated := s.sizeLimit(engine, detected); gated && totalBytes > limit {
 		if perFormat {
 			log.Printf("content validation rejected: client_id=%s filename=%q reason=format_size_limit engine=%s format=%s size=%d parts=%d limit=%d", client.ID, filename, engine, detected, totalBytes, len(attachments)+1, limit)
@@ -940,6 +957,10 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 			rawOpts = ""
 		}
 	}
+	if operation == convert.OperationPDF && (rawOpts == "" || rawOpts == "{}") {
+		writeError(w, 422, errcode.InvalidOptions, "PDF tools require an action")
+		return
+	}
 	if rawOpts != "" && rawOpts != "{}" {
 		if len(rawOpts) > maxOptsBytes {
 			log.Printf("content validation rejected: client_id=%s filename=%q reason=opts_too_large size=%d limit=%d", client.ID, filename, len(rawOpts), maxOptsBytes)
@@ -948,6 +969,17 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 		}
 		var normalizedRaw []byte
 		switch {
+		case operation == convert.OperationPDF:
+			opts, parseErr := convert.ParsePDFOptions([]byte(rawOpts), target, len(attachments)+1)
+			if parseErr != nil {
+				writeError(w, 422, errcode.InvalidOptions, parseErr.Error())
+				return
+			}
+			normalizedRaw, err = json.Marshal(opts)
+			if err != nil {
+				writeError(w, 500, errcode.InternalError, "failed to normalize options")
+				return
+			}
 		case operation == convert.OperationStoryboard:
 			opts, err := convert.ParseStoryboardOpts([]byte(rawOpts))
 			if err != nil {
@@ -1152,7 +1184,7 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 	var attemptBudget time.Duration
 	imageProtocol := engine == convert.EngineImage
 	cadProtocol := cadProtocolJob(engine, operation, pinID, pinVersion, normalizedOpts) && !progressWebhook
-	documentProtocol := engine == convert.EngineDocument && len(normalizedOpts) == 0 && !progressWebhook
+	documentProtocol := engine == convert.EngineDocument && (len(normalizedOpts) == 0 || ordered) && !progressWebhook
 	htmlProtocol := engine == convert.EngineHTML
 	audioProtocol := engine == convert.EngineAudio
 	avProtocol := engine == convert.EngineAV
@@ -1282,10 +1314,14 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 			writeError(w, http.StatusBadRequest, errcode.InvalidRequest, "could not read an attached file")
 			return
 		}
+		partType := "application/octet-stream"
+		if ordered {
+			partType = convert.MIMEType(policy.Format)
+		}
 		akey := storage.InputKey(jobID, ordinal, name)
 		uerr := func() error {
 			defer src.Close()
-			return s.storage.Upload(ctx, akey, src, a.Size, "application/octet-stream")
+			return s.storage.Upload(ctx, akey, src, a.Size, partType)
 		}()
 		if uerr != nil {
 			writeError(w, http.StatusInternalServerError, errcode.InternalError, "failed to store upload")
@@ -1296,7 +1332,8 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 			ObjectKey:   akey,
 			Filename:    name,
 			SizeBytes:   a.Size,
-			ContentType: "application/octet-stream",
+			Format:      policy.Format,
+			ContentType: partType,
 		})
 	}
 
@@ -1775,6 +1812,10 @@ func (s *Server) createExtractionJob(w http.ResponseWriter, r *http.Request, acc
 		writeError(w, http.StatusInternalServerError, errcode.InternalError, "failed to create job")
 		return
 	}
+	if _, ordered := pairMatch.OrderedInputs(); ordered {
+		writeError(w, 422, errcode.UnsupportedConversion, "upload ordered inputs directly")
+		return
+	}
 	if !ok || pairMatch.CapabilityID == "" || source == "" || target == "" {
 		writeError(w, http.StatusUnprocessableEntity, errcode.UnsupportedConversion, "unsupported conversion: "+source+" -> "+target)
 		return
@@ -2056,8 +2097,8 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 	_, extracting := job.Opts["archive_extraction"]
 	isPreview := job.Engine != "" && workerproto.PreviewEngine(job.Operation, job.SourceFormat, job.TargetFormat) == job.Engine
 	// Older clients validate the optional operation against a render-only enum.
-	includeStoryboard := job.Operation == convert.OperationStoryboard && r.URL.Query().Get("include") == "operation"
-	if !extracting && (isPreview || includeStoryboard) {
+	includeOperation := (job.Operation == convert.OperationPDF || job.Operation == convert.OperationStoryboard) && r.URL.Query().Get("include") == "operation"
+	if !extracting && (isPreview || includeOperation) {
 		resp["operation"] = job.Operation
 	}
 	// Echoed so the caller can VERIFY its value arrived, rather than assume

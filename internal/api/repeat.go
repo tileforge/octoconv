@@ -173,7 +173,7 @@ func (s *Server) handleRepeat(w http.ResponseWriter, r *http.Request) {
 	if chi.URLParam(r, "file_id") != "" && request.Operation == convert.OperationArchive {
 		format = archiveSourceFormat
 	}
-	engine, _, ok, err := s.resolveJobPair(ctx, request.Operation, format, target)
+	engine, match, ok, err := s.resolveJobPair(ctx, request.Operation, format, target)
 	if err != nil {
 		writeError(w, 500, errcode.InternalError, "failed to check conversion")
 		return
@@ -195,7 +195,7 @@ func (s *Server) handleRepeat(w http.ResponseWriter, r *http.Request) {
 		}
 		source.paths = paths
 		forwardOpts = nil
-	} else if len(source.inputs) > 1 && !convert.EngineTakesMultipleInputs(engine) {
+	} else if _, ordered := match.OrderedInputs(); len(source.inputs) > 1 && !ordered && !convert.EngineTakesMultipleInputs(engine) {
 		writeError(w, 422, errcode.InvalidRequest, "conversion cannot consume original attachments")
 		return
 	}

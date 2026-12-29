@@ -357,6 +357,12 @@ func (s *Server) availableOperations(ctx context.Context, clientID uuid.UUID, de
 		}
 	}
 	if detected == "pdf" {
+		if _, ready, err := s.pdfTools(ctx, detected, "pdf"); err == nil && ready {
+			for _, target := range []string{"pdf", "zip"} {
+				pending = append(pending, pendingOffer{operation: convert.OperationPDF, target: target, engine: convert.EngineDocument})
+			}
+			engines[convert.EngineDocument] = true
+		}
 		for _, target := range s.docParseTargets(ctx) {
 			pending = append(pending, pendingOffer{
 				operation: convert.OperationConvert,

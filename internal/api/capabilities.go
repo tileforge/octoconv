@@ -68,6 +68,11 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 			if valid {
 				row.Engine = convert.EngineCAD
 			}
+		} else if op == convert.OperationPDF {
+			valid = workerproto.PDFPair(from, to) && owner.MatchesPDF() && s.previewBudgetFits(convert.EngineDocument)
+			if valid {
+				row.Engine = convert.EngineDocument
+			}
 		} else if op == convert.OperationStoryboard {
 			valid = workerproto.StoryboardPair(from, to) && owner.MatchesStoryboard() && s.previewBudgetFits(convert.EngineAV)
 			if valid {

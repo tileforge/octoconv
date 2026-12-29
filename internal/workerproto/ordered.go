@@ -1,0 +1,81 @@
+package workerproto
+
+import (
+	"context"
+	"encoding/json"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/tileforge/octoconv/internal/convert"
+)
+
+const PDFCapability = "octoconv.pdf.document"
+
+func PDFPair(source, target string) bool {
+	return source == "pdf" && (target == "pdf" || target == "zip")
+}
+
+func (m Match) MatchesPDF() bool {
+	correctOperation := m.ClientOperation == convert.OperationPDF && m.LegacyOperation == convert.OperationPDF
+	return correctOperation && m.CapabilityID == PDFCapability && m.CapabilityVersion == 1 && m.LegacyEngine == convert.EngineDocument
+}
+
+// OrderedInputs describes one repeated source port. Jobs own the order.
+// A legacy engine or an unrecognised manifest cannot independently opt in.
+type OrderedInputs struct {
+	Format   string
+	Min, Max int
+	MaxBytes int64
+}
+
+func (m Match) OrderedInputs() (OrderedInputs, bool) {
+	return orderedPort(m.CapabilityID, m.CapabilityVersion, m.LegacyEngine)
+}
+func orderedPort(id string, version int, engine string) (OrderedInputs, bool) {
+	if id == PDFCapability && version == 1 && engine == convert.EngineDocument {
+		return OrderedInputs{Format: "pdf", Min: 1, Max: convert.MaxPDFInputs, MaxBytes: 100 << 20}, true
+	}
+	return OrderedInputs{}, false
+}
+
+func (p OrderedInputs) accepts(rows []storedJobInput) bool {
+	if len(rows) < p.Min || len(rows) > p.Max {
+		return false
+	}
+	for i, row := range rows {
+		if row.Ordinal != i || row.Format != p.Format || row.Key == "" {
+			return false
+		}
+	}
+	return true
+}
+
+func (p OrderedInputs) load(ctx context.Context, tx pgx.Tx, id uuid.UUID) ([]storedJobInput, bool, error) {
+	rows, err := tx.Query(ctx, `SELECT ordinal, object_key, COALESCE(format,'') FROM job_inputs
+  WHERE job_id=$1 ORDER BY ordinal LIMIT $2`, id, p.Max+1)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	inputs := make([]storedJobInput, 0, p.Max)
+	for rows.Next() {
+		var src storedJobInput
+		if err := rows.Scan(&src.Ordinal, &src.Key, &src.Format); err != nil {
+			return nil, false, err
+		}
+		inputs = append(inputs, src)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	return inputs, p.accepts(inputs), nil
+}
+
+func pdfAssignmentOK(raw, schema []byte, target string, n int) bool {
+	if _, err := convert.ParsePDFOptions(raw, target, n); err != nil {
+		return false
+	}
+	params := map[string]any{}
+	return json.Unmarshal(raw, &params) == nil && ValidateParameters(schema, params) == nil
+}

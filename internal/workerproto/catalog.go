@@ -434,6 +434,24 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 		parsed.legacyOp = cap.Legacy.Operation
 		parsed.legacyEngine = cap.Legacy.Engine
 	}
+	pdf := parsed.id == PDFCapability
+	if pdf || parsed.clientOperation == convert.OperationPDF || parsed.legacyOp == convert.OperationPDF {
+		match := Match{CapabilityID: parsed.id, CapabilityVersion: parsed.version, ClientOperation: parsed.clientOperation,
+			LegacyEngine: parsed.legacyEngine, LegacyOperation: parsed.legacyOp}
+		policy, ok := match.OrderedInputs()
+		validInput := len(inputs) == 1 && inputs[0].min == policy.Min && inputs[0].max == policy.Max
+		validOutput := len(outputs) == 1 && outputs[0].role == "primary" && outputs[0].min == 1 && outputs[0].max == 1
+		if !match.MatchesPDF() || !ok || !validInput || !validOutput || len(cap.Formats) != 2 {
+			return parsedManifest{}, errors.New("approve manifest: invalid PDF tools capability")
+		}
+		for _, params := range []map[string]any{
+			{"action": "merge"}, {"action": "extract", "pages": "1,3-4"}, {"action": "split"}, {"action": "rotate", "angle": float64(90)},
+		} {
+			if schema.Validate(params) != nil {
+				return parsedManifest{}, errors.New("approve manifest: invalid PDF tools schema")
+			}
+		}
+	}
 	storyboard := parsed.id == StoryboardCapability
 	if storyboard || parsed.clientOperation == convert.OperationStoryboard || parsed.legacyOp == convert.OperationStoryboard {
 		match := Match{CapabilityID: parsed.id, CapabilityVersion: parsed.version, ClientOperation: parsed.clientOperation, LegacyEngine: parsed.legacyEngine, LegacyOperation: parsed.legacyOp}
@@ -474,7 +492,11 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 		if target == "glb" && (parsed.id != "octoconv.convert.cad" || parsed.version != 2 || parsed.legacyOp != convert.OperationConvert || parsed.clientOperation != convert.OperationConvert || parsed.legacyEngine != convert.EngineCAD) {
 			return parsedManifest{}, errors.New("approve manifest: invalid CAD model capability")
 		}
-		if storyboard {
+		if pdf {
+			if !PDFPair(source, target) {
+				return parsedManifest{}, errors.New("approve manifest: invalid PDF tools pair")
+			}
+		} else if storyboard {
 			if !StoryboardPair(source, target) {
 				return parsedManifest{}, errors.New("approve manifest: invalid storyboard pair")
 			}
