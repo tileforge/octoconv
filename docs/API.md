@@ -1355,7 +1355,7 @@ chunk at `asset.extras.features`. CAD Diff includes this inventory in its
 GLB and in the `features` field of the JSON report. Both paths use the
 existing STEP import. No extra job or request parameter is required.
 
-Use the CAD worker pinned by this checkout (`git-b647f22bc40a`) or a later
+Use the CAD worker pinned by this checkout (`git-1540c47c5e77`) or a later
 build with feature support. On Standalone, check the [worker packages](#local-worker-packages)
 for `cad` (one model) and `cad-diff` (two revisions). Older workers, older
 files and outputs near the size limit may omit the inventory.
@@ -1411,7 +1411,8 @@ a total depth of 12.4 mm.
 
 The same conical entrance can serve as a countersink or an edge break.
 Its shape cannot establish the intended machining operation. A countersink
-can also sit above a counterbore. The optional `profile_changes` array
+can sit above or below a counterbore. Up to four additional sections are
+recognized on each end. More deeply nested bores may be omitted. The optional `profile_changes` array
 contains matched `before` and `after` hole indexes with changed end sections.
 A pair can also occur in `changes` if its pilot dimensions changed.
 Check both lists to catch an angle change with an unchanged pilot.
