@@ -183,8 +183,9 @@ The draft is separate from `outputs`. It expires after 60 seconds and the protoc
 
 STEP exports to GLB can include diameter, depth, axis and through or blind
 classification in `asset.extras.features`. It can also contain countersinks,
-counterbores, drill points and straight edge chamfers. CAD Diff compares
-these features across revisions. See [STEP hole recognition](API.md#step-hole-recognition)
+counterbores, drill points, straight edge chamfers, flat-bottom pockets,
+slots and constant-radius blends. CAD Diff compares these features across
+revisions. See [STEP hole recognition](API.md#step-hole-recognition)
 for units, matching rules, worker versions and limitations.
 
 ## Compare STEP revisions

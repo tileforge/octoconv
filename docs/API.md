@@ -1355,7 +1355,7 @@ chunk at `asset.extras.features`. CAD Diff includes this inventory in its
 GLB and in the `features` field of the JSON report. Both paths use the
 existing STEP import. No extra job or request parameter is required.
 
-Use the CAD worker pinned by this checkout (`git-1540c47c5e77`) or a later
+Use the CAD worker pinned by this checkout (`git-fd986acec06c`) or a later
 build with feature support. On Standalone, check the [worker packages](#local-worker-packages)
 for `cad` (one model) and `cad-diff` (two revisions). Older workers, older
 files and outputs near the size limit may omit the inventory.
@@ -1438,6 +1438,45 @@ as long as their sloping width. Interrupted surfaces, threads, intersecting
 cuts and free-form shapes may be omitted. Each input supports up to 256
 holes and 256 chamfers subject to the shared time and size limits. An empty
 inventory does not rule out features.
+
+### Pockets, slots and fillets
+
+The same STEP to GLB export and CAD Diff report can include a second
+inventory in `features`. Check `machining_status` before interpreting counts.
+When it is `ok`, `pockets`, `slots` and `fillets` are arrays. An absent status
+means an older report. A `limit` or `unavailable` status means these arrays
+are unavailable. The worker keeps the existing hole and chamfer data when
+the additional inventory exceeds its own budget.
+
+| Array | Geometry | Dimensions |
+|---|---|---|
+| `pockets` | Blind, flat-bottom rectangular cuts with straight walls and optional equal corner radii | `length_mm`, `width_mm`, `depth_mm` and `radius_mm` (zero for sharp corners) |
+| `slots` | Round-ended `blind` or `through` slots, or straight rectangular channels `open` at both ends | Overall length including the ends, width, axial depth and end radius, with the same field names as a pocket |
+| `fillets` | Constant-radius cylindrical strips tangent to two planes, `convex` for an outside round and `concave` for an inside blend | `radius_mm`, axial `length_mm` and arc sweep `angle_deg` in degrees |
+
+All items include the one-based solid occurrence `body`. Pocket and slot
+`center_mm` is at half depth, `direction` runs along the length and `axis`
+runs into the cut. Either end can be the reference for a through slot.
+The sketch centre on the entrance plane is `center_mm - axis * depth_mm / 2`.
+Fillet `start_mm` and `end_mm` locate the two arc centres. `radials` gives
+two unit directions from the centre to the tangencies. Pocket corner radii
+and slot ends are counted with their cut.
+
+CAD Diff supplies `before_pockets`, `before_slots`, `before_fillets` and
+`pocket_changes`, `slot_changes`, `fillet_changes`. Changes use the same
+zero-based `before` and `after` references and nullable counterparts as hole
+changes. `fields` can contain `added`, `removed`, `length`, `width`, `depth`,
+`radius`, `angle`, `type`, `direction` and `position`. The worker compares
+nearby cuts using the centres of their openings. It compares fillets by
+reconstructing the sharp edge between the two tangent planes. Large moves,
+ambiguous pairings and changes of feature family may appear as separate
+additions and removals.
+
+Up to 128 of these features per input share the optional analysis budget.
+Recognition is conservative. Tapered or interrupted cuts, open-ended cuts
+of other shapes, nonuniform blends and non-analytic surfaces can be missed.
+Measurements describe the model geometry. They do not determine the
+machining process, tool or design intent.
 
 ## Compare STEP revisions
 
