@@ -266,7 +266,7 @@ func resolveStep(ctx context.Context, q rowQuery, step Step, budgets map[string]
 		SELECT legacy_engine, parameter_schema, c.client_operation
 		FROM worker_capabilities c JOIN worker_identities i USING (worker_id)
 		WHERE c.id = $1 AND c.version = $2 AND i.revoked_at IS NULL AND i.dispatch_enabled AND NOT i.operator_paused AND NOT i.installer_paused
-        AND `+workerproto.DocParseReadySQL, step.CapabilityID, step.CapabilityVersion).Scan(&engine, &schema, &operation)
+        AND `+workerproto.OptionalReadySQL, step.CapabilityID, step.CapabilityVersion).Scan(&engine, &schema, &operation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return storedStep{}, ErrRejected
 	}

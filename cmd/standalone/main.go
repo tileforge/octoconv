@@ -54,6 +54,7 @@ var catalog = []worker{
 	{"tectonic", "tectonic", "manifest-tectonic-convert.json"},
 	{"image-render", "image", "manifest-image-render.json"},
 	{"av-render", "av", "manifest-av-render.json"},
+	{"av-storyboard", "av", "manifest-av-storyboard.json"},
 	{"document-render", "document", "manifest-document-render.json"},
 	{"html-render", "html", "manifest-html-render.json"},
 	{"ocr-render", "ocr", "manifest-ocr-render-standalone.json"},

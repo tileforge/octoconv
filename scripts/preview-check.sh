@@ -25,6 +25,10 @@ esac
 [[ "$2" == amd64 || "$2" == arm64 ]]
 tag="octoconv-build/$1:$2"
 roles=("$conversion")
+if [[ "$family" == av ]]; then
+    roles+=(av-storyboard)
+    profile="$profile,av-storyboard"
+fi
 if [[ -n "$render" ]]; then roles+=("$render"); profile="$profile,$render"; fi
 tmp=$(mktemp -d)
 export COMPOSE_PROFILES=$profile API_PORT=28671 FILES_PORT=28672 STANDALONE_SUBNET_PREFIX=10.231.251
@@ -112,7 +116,7 @@ fi
 
 if [[ "$family" == docparse ]]; then
     for _ in {1..45}; do
-        if api "$base/formats" | jq -e '.engines.document.pairs | index(["pdf","md"]) != null' >/dev/null; then
+        if api "$base/formats" | jq -e 'any(.engines.document.pairs[]?; . == ["pdf","md"])' >/dev/null; then
             break
         fi
         sleep 1
@@ -159,4 +163,21 @@ with ZipFile(sys.argv[1]) as doc:
         raise SystemExit("DOCX is missing the Markdown heading")
 print("Verified sandboxed Markdown to DOCX through Standalone")
 PYDOC
+fi
+
+if [[ "$family" == av ]]; then
+    api "$base/formats" | jq -e 'any(.operations.storyboard.av.pairs[]?; . == ["mp4","webp"])'
+    job=$(api -F operation=storyboard -F target=json -F 'opts={"selection":"interval","rows":2,"columns":2}' \
+        -F "file=@$source_file" "$base/jobs" | jq -er .job_id)
+    wait_job "$job"
+    jq -e 'has("operation") | not' "$tmp/result"
+    api "$base/jobs/$job?include=operation" | jq -e '.operation=="storyboard"'
+    download_result "$(jq -er .download_url "$tmp/result")" "$tmp/frames.json"
+    jq -e '(.frames | length)==4 and .columns==2 and .rows==2 and (.frames[0].time_ms < .frames[3].time_ms)' "$tmp/frames.json"
+    job=$(api -F operation=storyboard -F target=webp -F 'opts={"selection":"scene"}' \
+        -F "file=@$source_file" "$base/jobs" | jq -er .job_id)
+    wait_job "$job"
+    download_result "$(jq -er .download_url "$tmp/result")" "$tmp/sheet.webp"
+    docker run --rm -i --network none --read-only --cap-drop=ALL --entrypoint ffmpeg "$tag" \
+      -v error -xerror -i pipe:0 -f null - < "$tmp/sheet.webp"
 fi

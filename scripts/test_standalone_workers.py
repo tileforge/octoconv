@@ -1,5 +1,6 @@
 """Installer tests with no Docker or private registry dependencies."""
 import fcntl
+import json
 from pathlib import Path
 import runpy
 import tempfile
@@ -51,6 +52,27 @@ class WorkerManagement(unittest.TestCase):
             service["build"]["context"] = context
             with self.assertRaises(ValueError):
                 host.target_version({"image":service}, "image")
+
+    def test_disabled_storyboard_uses_av_build_in_catalog(self):
+        services = {"core": {"environment": {"WORKER_PROFILES": "ui,document"}}}
+        for name, roles in host.ROLES.items():
+            family = name.split("-")[0]
+            for role in roles:
+                services[role] = {
+                    "profiles": [] if name == "archive" else [name],
+                    "entrypoint": ["/bin/sh", "/launcher", "worker"],
+                    "environment": {"OCTOCONV_WORKER_VERSION": item["target"]},
+                    "build": {"context": f"https://github.com/tileforge/octoconv-worker-{family}.git#{pin}"},
+                }
+        self.app.read_compose.return_value = json.dumps({"services": services})
+        entries, _, _ = host.catalog(self.app)
+        self.assertEqual(len(entries), len(host.ROLES))
+        storyboard = next(e for e in entries if e["profile"] == "av-storyboard")
+        self.assertEqual(storyboard, dict(item, profile="av-storyboard"))
+        services["av-storyboard"]["build"]["context"] = "https://github.com/tileforge/octoconv-worker-av-storyboard.git#"+pin
+        self.app.read_compose.return_value = json.dumps({"services": services})
+        with self.assertRaises(ValueError):
+            host.catalog(self.app)
 
     def test_install_preserves_all_other_settings(self):
         self.assertEqual(self.run_install(), "done")

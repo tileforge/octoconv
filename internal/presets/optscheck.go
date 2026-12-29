@@ -43,6 +43,9 @@ func ValidateOptsJSON(options map[string]any) error {
 	if _, err := convert.ParseAudioOpts(raw); err == nil {
 		return nil
 	}
+	if _, err := convert.ParseStoryboardOpts(raw); err == nil {
+		return nil
+	}
 	if _, err := convert.ParseAVOpts(raw); err == nil {
 		return nil
 	}

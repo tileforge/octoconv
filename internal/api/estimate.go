@@ -348,6 +348,14 @@ func (s *Server) availableOperations(ctx context.Context, clientID uuid.UUID, de
 			break
 		}
 	}
+	if workerproto.StoryboardPair(detected, "png") {
+		for _, p := range s.storyboardFormats(ctx).Pairs {
+			if p[0] == detected {
+				pending = append(pending, pendingOffer{operation: convert.OperationStoryboard, target: p[1], engine: convert.EngineAV})
+				engines[convert.EngineAV] = true
+			}
+		}
+	}
 	if detected == "pdf" {
 		for _, target := range s.docParseTargets(ctx) {
 			pending = append(pending, pendingOffer{
@@ -397,7 +405,7 @@ func (s *Server) availableOperations(ctx context.Context, clientID uuid.UUID, de
 			maxBytes = limit
 		}
 		estimateSource := estimateSourceFor(p.engine, secs)
-		if p.operation == convert.OperationRender && p.engine != convert.EngineCAD {
+		if p.operation == convert.OperationStoryboard || (p.operation == convert.OperationRender && p.engine != convert.EngineCAD) {
 			// Timing measurements for conversions do not cover the preview path.
 			estimateSource = EstimateSourceUnmeasured
 		}

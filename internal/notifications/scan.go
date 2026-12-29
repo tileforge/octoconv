@@ -32,7 +32,7 @@ const observations = `WITH live AS (
  AND coalesce(last_heartbeat_at,opened_at)>=now()-interval '30 seconds'
  AND NOT EXISTS (
    SELECT 1 FROM worker_identities wi JOIN worker_capabilities wc USING(worker_id)
-   WHERE wi.worker_id=s.worker_id AND wc.id='octoconv.convert.docparse'
+   WHERE wi.worker_id=s.worker_id AND wc.id IN ('octoconv.convert.docparse','octoconv.storyboard.av')
    AND s.manifest_sha256 IS DISTINCT FROM wi.manifest_sha256
  )
  GROUP BY worker_id

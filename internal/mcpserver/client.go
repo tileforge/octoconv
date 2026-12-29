@@ -123,7 +123,7 @@ type JobOutput struct {
 // get_job_status MCP tool's output type (tools.go:192), so every field's
 // json tag and jsonschema description doubles as agent-facing documentation.
 type JobStatus struct {
-	Operation string `json:"operation,omitempty" jsonschema:"render identifies a non-CAD PNG preview when supplied by Core"`
+	Operation string `json:"operation,omitempty" jsonschema:"storyboard identifies a video storyboard. render identifies a non-CAD PNG preview when supplied by Core"`
 	JobID     string `json:"job_id"`
 	Status    string `json:"status"`
 	// CorrelationID echoes the Correlation-Id header the job was created
@@ -346,7 +346,7 @@ func (c *Client) CreateJob(ctx context.Context, req CreateRequest) (string, erro
 
 // GetJob fetches the current status of jobID via GET /v1/jobs/{id}.
 func (c *Client) GetJob(ctx context.Context, jobID string) (JobStatus, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/v1/jobs/"+jobID, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/v1/jobs/"+jobID+"?include=operation", nil)
 	if err != nil {
 		return JobStatus{}, fmt.Errorf("build request: %w", err)
 	}

@@ -14,6 +14,7 @@ CAD file as a PNG preview and adds its measurements as a second output with role
 | `document` | `docx` `xlsx` `pptx` `odt` `ods` `odp` → `pdf`; `docx`↔`odt`, `xlsx`↔`ods`, `pptx`↔`odp` | LibreOffice headless |
 | `html` | `html` → `pdf` | headless Chromium |
 | `audio` | `mp3` `wav` `m4a` `ogg` and video containers → `txt` `srt` `vtt` `json` | whisper.cpp |
+| `av` | Optional `storyboard` for MP4, MOV, AVI, MKV and WebM → `png`, `webp` or `json` | [AV worker](API.md#video-storyboards) |
 | `av` | `mov`/`avi`/`mkv`/`webm` → `mp4`; `mp4` → `webm`; audio extract; thumbnail | ffmpeg |
 | `document` | `pdf` → `md`, `json` when DocParse is approved, enabled and ready | [DocParse](https://github.com/tileforge/octoconv-worker-docparse) |
 | `ocr` | `jpg` `png` `tiff` `webp` `pdf` → `txt` `hocr` `alto` | Tesseract |

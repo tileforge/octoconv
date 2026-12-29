@@ -35,10 +35,10 @@ type GrantedDefinition struct {
 }
 
 // Keep the effective step duration identical in discovery and admission.
-// Direct document jobs use the 120 s fallback for nonpositive timeouts.
+// Direct document and storyboard jobs use the 120 s fallback for nonpositive timeouts.
 func stepBudget(id, engine string, budgets map[string]time.Duration) (time.Duration, bool) {
 	budget, ok := budgets[engine]
-	if id == workerproto.DocParseCapability && ok && budget <= 0 {
+	if (id == workerproto.DocParseCapability || id == workerproto.StoryboardCapability) && ok && budget <= 0 {
 		budget = 120 * time.Second
 	}
 	return budget, ok
@@ -52,6 +52,13 @@ func stepEngine(id string, version int, legacy *string, operation, source, targe
 			legacy == nil && id == workerproto.DocParseCapability && version == 1 &&
 			workerproto.DocParsePair(operation, source, target)
 		return convert.EngineDocument, valid
+	}
+	if id == workerproto.StoryboardCapability || operation == convert.OperationStoryboard {
+		budget, ok := stepBudget(id, convert.EngineAV, budgets)
+		valid := ok && budget > 0 && budget <= time.Duration(workerproto.FileLinkMaxTTLSeconds)*time.Second &&
+			legacy != nil && *legacy == convert.EngineAV && id == workerproto.StoryboardCapability && version == 1 &&
+			operation == convert.OperationStoryboard && workerproto.StoryboardPair(source, target)
+		return convert.EngineAV, valid
 	}
 	if id == imagepdfCapability {
 		if legacy != nil || version != 1 || !workerproto.ImagePDFPair(operation, source, target) {
@@ -86,7 +93,7 @@ func (s *Store) Catalog(ctx context.Context, budgets map[string]time.Duration, a
  JOIN worker_identities i USING(worker_id)
  JOIN worker_capability_formats f ON f.capability_id=c.id AND f.capability_version=c.version
  WHERE i.revoked_at IS NULL AND i.dispatch_enabled AND NOT i.operator_paused AND NOT i.installer_paused
- AND `+workerproto.DocParseReadySQL+`
+ AND `+workerproto.OptionalReadySQL+`
  GROUP BY c.id,c.version ORDER BY c.id,c.version`)
 	if err != nil {
 		return nil, err

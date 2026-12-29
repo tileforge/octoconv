@@ -41,7 +41,7 @@ func (s *Server) advertisePresetFeatures(w http.ResponseWriter) {
 	}
 }
 func (s *Server) validatePresetFeatures(w http.ResponseWriter, r *http.Request, p presetRequest) bool {
-	if p.Operation != nil && !convert.Default.IsKnownOperation(*p.Operation) {
+	if p.Operation != nil && *p.Operation != convert.OperationStoryboard && !convert.Default.IsKnownOperation(*p.Operation) {
 		writeError(w, 422, errcode.UnsupportedOperation, "unsupported preset operation")
 		return false
 	}

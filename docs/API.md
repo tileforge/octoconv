@@ -1216,3 +1216,41 @@ silently renamed, and every name is flattened to its base, so `../../etc/passwd`
 anything outside the job.
 
 </details>
+
+## Video storyboards
+
+Enable the `av-storyboard` profile on a compatible Core. It runs the AV
+image under a separate identity and shares the AV quota. Check
+`operations.storyboard.av.pairs` in `GET /v1/formats` before submission.
+Poll `GET /v1/jobs/{id}?include=operation` to receive `operation: "storyboard"`.
+The default status response omits that field for storyboard jobs so older
+clients that only recognize `render` can keep polling.
+
+```sh
+curl --fail-with-body -H "Authorization: ApiKey $API_KEY" \
+  -F file=@clip.mp4 -F operation=storyboard -F target=webp \
+  -F 'opts={"selection":"scene","columns":4,"rows":4,"width":1600,"timestamps":true}' \
+  http://127.0.0.1:8090/v1/jobs
+```
+
+Choose `png` or `webp` for a contact sheet and `json` for the matching
+timeline. Each job produces one primary artifact.
+
+| Field | Default | Accepted values |
+|---|---|---|
+| `selection` | `scene` | `scene`, `interval` or `auto` |
+| `columns` and `rows` | 4 each | Integers from 1 to 6 |
+| `width` | 1600 | 640 to 2560 pixels |
+| `timestamps` | true | Boolean |
+
+Scene mode detects changes, prefers clear frames and skips similar samples.
+The grid sets an upper bound. A static clip can produce just one tile.
+Interval mode selects the middle of each time bin. Auto returns a single
+unlabelled representative frame. Timestamps are relative to the playback
+start. The worker samples at up to eight frames per second with up to
+1,440 analysis frames per clip. Quick cuts can fall between samples.
+Coordinates refer to the top left of a tile. Sheet height is capped at
+4,096 pixels. The JSON result records `duration_ms`, `selection`, `width`,
+`height`, `tile_width`, `tile_height`, `columns`, `rows` and ordered `frames`.
+Each frame has `time_ms`, `x` and `y`. These are sample times, not exact cut
+boundaries. Existing `convert` timecodes and `render` requests are unchanged.

@@ -379,7 +379,7 @@ components:
         folder_id: {type: string, description: Empty matches every folder except for move rules which require a destination.}
         enabled: {type: boolean}
         source: {type: string}
-        operation: {type: string, description: convert or render or sanitize. Empty for a workflow.}
+        operation: {type: string, description: convert, render, storyboard or sanitize. Empty for a workflow.}
         target: {type: string}
         workflow: {type: string, description: Granted name@version or empty for a single operation.}
     AutomationRun:
@@ -813,8 +813,8 @@ components:
           $ref: '#/components/schemas/ConversionPreview'
         operation:
           type: string
-          enum: [render]
-          description: Identifies non-CAD PNG previews, including when convert supports the same pair.
+          enum: [render, storyboard]
+          description: Identifies non-CAD PNG previews (render). Video storyboards report storyboard only with the include=operation query parameter.
         correlation_id:
           type: string
           maxLength: 128
@@ -1253,7 +1253,7 @@ components:
           type: string
         operation:
           type: string
-          enum: [convert, render, sanitize]
+          enum: [convert, render, sanitize, storyboard]
           description: Optional supported job operation; create defaults to convert and update preserves the saved operation when omitted.
         expected_version:
           type: integer
@@ -2122,6 +2122,15 @@ paths:
                     omitted or empty; compared exactly, no trimming, no
                     case-folding. The currently available set is discoverable
                     via the operations key of GET /v1/formats.
+
+                    "storyboard" selects representative video frames. Use
+                    target png or webp for a sheet, or json for sample times
+                    and tile coordinates in pixels. The opts JSON object
+                    accepts selection (scene, interval or auto), columns and
+                    rows (1–6, default 4), width (640–2560, default 1600)
+                    and timestamps (boolean, default true). Selection defaults
+                    to scene. Auto returns one unlabelled frame. A scene sheet
+                    can contain fewer tiles than the requested grid.
 
                     "sanitize" rebuilds the file with the enumerated classes of
                     construct removed and produces a second output with
@@ -3476,6 +3485,10 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: include
+          in: query
+          description: Include operation for storyboard jobs. By default only non-CAD render previews return operation.
+          schema: {type: string, enum: [operation]}
       responses:
         "200":
           description: Job found and visible to the caller.
