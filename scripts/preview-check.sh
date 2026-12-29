@@ -116,7 +116,7 @@ fi
 
 if [[ "$family" == docparse ]]; then
     for _ in {1..45}; do
-        if api "$base/formats" | jq -e '.engines.document.pairs | index(["pdf","md"]) != null' >/dev/null; then
+        if api "$base/formats" | jq -e 'any(.engines.document.pairs[]?; . == ["pdf","md"])' >/dev/null; then
             break
         fi
         sleep 1
@@ -166,7 +166,7 @@ PYDOC
 fi
 
 if [[ "$family" == av ]]; then
-    api "$base/formats" | jq -e '.operations.storyboard.av.pairs | index(["mp4","webp"]) != null'
+    api "$base/formats" | jq -e 'any(.operations.storyboard.av.pairs[]?; . == ["mp4","webp"])'
     job=$(api -F operation=storyboard -F target=json -F 'opts={"selection":"interval","rows":2,"columns":2}' \
         -F "file=@$source_file" "$base/jobs" | jq -er .job_id)
     wait_job "$job"
