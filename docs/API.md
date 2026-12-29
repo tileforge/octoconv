@@ -1355,13 +1355,14 @@ chunk at `asset.extras.features`. CAD Diff includes this inventory in its
 GLB and in the `features` field of the JSON report. Both paths use the
 existing STEP import. No extra job or request parameter is required.
 
-Use the CAD worker pinned by this checkout (`git-a81fb62fa25f`) or a later
+Use the CAD worker pinned by this checkout (`git-f965fe201e85`) or a later
 build with feature support. On Standalone, check the [worker packages](#local-worker-packages)
 for `cad` (one model) and `cad-diff` (two revisions). Older workers, older
 files and outputs near the size limit may omit the inventory.
 
 `features.version` is 1. A `status` of `limit` or `unavailable` means no
-inventory was produced. For `ok`, `holes` lists recognized cylindrical bores
+inventory was produced. Recognition runs in a separate process and can
+stop after two seconds or earlier to leave time for the main export. For `ok`, `holes` lists recognized cylindrical bores
 in the single model or the aligned new revision. All positions use the
 Z-up CAD frame in millimetres. To overlay these on raw GLB vertex data,
 subtract `asset.extras.mesh_origin_mm` from points, then convert to
