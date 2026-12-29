@@ -54,3 +54,19 @@ Also reads `OCTOCONV_OUTPUT_DIR`, `OCTOCONV_CONVERT_TIMEOUT`, `OCTOCONV_POLL_INT
   `kubectl -n octoconv port-forward svc/mcp-http 8070:8070`.
 
 [mcp]: https://modelcontextprotocol.io
+
+## Generate a document
+
+Call `convert_file` with `operation` set to `template` and paths on the MCP
+server host. Omit `image_paths` if the template needs no attached images.
+The [template language](API.md#word-templates) is the same as the HTTP API.
+
+```json
+{
+  "operation": "template",
+  "path": "/work/quotation.docx",
+  "data_path": "/work/order.json",
+  "image_paths": ["/work/holder.png"],
+  "target_format": "pdf"
+}
+```

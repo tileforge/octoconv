@@ -64,6 +64,8 @@ func classifyAPIError(err error) error {
 
 // ConvertFileInput is the input to the convert_file tool.
 type ConvertFileInput struct {
+	DataPath     string         `json:"data_path,omitempty" jsonschema:"For operation template, path to a JSON object file. Pass the DOCX template in path and set target_format to docx or pdf."`
+	ImagePaths   []string       `json:"image_paths,omitempty" jsonschema:"Optional local PNG or JPEG files for operation template. Match each basename to its value in the JSON data."`
 	Preview      map[string]any `json:"preview,omitempty" jsonschema:"optional conversion previews. Set enabled to true, sizes to up to three edges from 64 to 1280, format to webp or png, and animated to true only for video. Retrieve extra files with get_job_status."`
 	Path         string         `json:"path" jsonschema:"absolute or relative path to an existing local regular file to convert"`
 	Operation    string         `json:"operation,omitempty" jsonschema:"operation to perform on the file, defaults to convert when omitted: convert is a plain format conversion; sanitize rebuilds the file with the enumerated classes of construct removed and adds a report output (docs/SANITIZE.md); render creates a PNG preview for the pairs in operations.render. For operations.storyboard, select video frames as PNG, WebP or JSON using selection scene, interval or auto, columns, rows, width and timestamps. Omit opts for non-CAD previews. CAD files (step, iges, stl, dxf or dwg) can also produce optional measurements. With target_format zip, archive packs the file into a ZIP. The operations key of the list_supported_formats/GET /v1/formats response lists the pairs each operation serves; docs/CAD.md describes render and the cad class"`
@@ -106,6 +108,10 @@ func convertFileHandler(c *Client) mcp.ToolHandlerFor[ConvertFileInput, ConvertF
 			return nil, ConvertFileOutput{}, err
 		}
 
+		files, err := in.templateFiles()
+		if err != nil {
+			return nil, ConvertFileOutput{}, err
+		}
 		var rawOpts string
 		if len(in.Opts) > 0 {
 			b, err := json.Marshal(in.Opts)
@@ -119,6 +125,7 @@ func convertFileHandler(c *Client) mcp.ToolHandlerFor[ConvertFileInput, ConvertF
 
 		result, err := c.ConvertBlocking(ctx, CreateRequest{
 			Preview:       in.Preview,
+			TemplateFiles: files,
 			FilePath:      path,
 			Operation:     in.Operation,
 			Target:        in.TargetFormat,

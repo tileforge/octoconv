@@ -5,6 +5,7 @@ import (
 
 	"github.com/tileforge/octoconv/internal/accounts"
 	"github.com/tileforge/octoconv/internal/convert"
+	"github.com/tileforge/octoconv/internal/workerproto"
 )
 
 // engineFormats is the JSON shape for a single engine class in the
@@ -148,6 +149,11 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 		operations[operation] = engines2
 	}
 
+	if _, ready, err := s.templateWorker(r.Context(), "docx", "docx"); err == nil && ready {
+		operations[workerproto.TemplateOperation] = map[string]engineFormats{
+			convert.EngineDocument: {Pairs: [][2]string{{"docx", "docx"}, {"docx", "pdf"}}},
+		}
+	}
 	if _, ready, err := s.pdfTools(r.Context(), "pdf", "pdf"); err == nil && ready {
 		operations[convert.OperationPDF] = map[string]engineFormats{
 			convert.EngineDocument: {Pairs: [][2]string{{"pdf", "pdf"}, {"pdf", "zip"}}},

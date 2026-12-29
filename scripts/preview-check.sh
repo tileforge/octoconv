@@ -30,8 +30,8 @@ if [[ "$family" == av ]]; then
     profile="$profile,av-storyboard"
 fi
 if [[ "$family" == document ]]; then
-    roles+=(document-pdf)
-    profile="$profile,document-pdf"
+    roles+=(document-pdf document-template)
+    profile="$profile,document-pdf,document-template"
 fi
 if [[ -n "$render" ]]; then roles+=("$render"); profile="$profile,$render"; fi
 tmp=$(mktemp -d)
@@ -227,4 +227,40 @@ PY
     cmp "$tmp/cover.txt" "$tmp/first.txt"
     cmp "$tmp/original.txt" "$tmp/second.txt"
     echo "Verified ordered PDF merge and split through Standalone"
+fi
+
+if [[ "$family" == document ]]; then
+    python3 - "$tmp" <<'PYTEMPLATE'
+import sys
+from pathlib import Path
+from zipfile import ZipFile
+root = Path(sys.argv[1])
+(root / "data.json").write_text('{"customer":"Workshop","code":"OC-321"}')
+with ZipFile("internal/e2e/testdata/sample.docx") as src, ZipFile(root / "form.docx","w") as out:
+    for part in src.namelist():
+        data = src.read(part)
+        if part == "word/document.xml":
+            data = b'''<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+<w:body><w:p><w:r><w:t>{{ cust</w:t></w:r><w:r><w:t>omer }} / {{ code }}</w:t></w:r></w:p>
+<w:p><w:r><w:t>{{ qr code }}</w:t></w:r></w:p></w:body></w:document>'''
+        out.writestr(part,data)
+PYTEMPLATE
+    for kind in docx pdf; do
+        job=$(api -F operation=template -F "target=$kind" -F "file=@$tmp/form.docx" \
+            -F "file=@$tmp/data.json" "$base/jobs" | jq -er .job_id)
+        wait_job "$job"
+        download_result "$(jq -er .download_url "$tmp/result")" "$tmp/filled.$kind"
+    done
+    python3 - "$tmp/filled.docx" <<'PYVERIFY'
+from xml.etree import ElementTree
+from zipfile import ZipFile
+import sys
+with ZipFile(sys.argv[1]) as z:
+    text = ''.join(ElementTree.fromstring(z.read("word/document.xml")).itertext())
+    if "Workshop / OC-321" not in text or "{{" in text or not z.read("word/media/octoconv-1.png").startswith(b"\x89PNG"):
+        raise SystemExit("Invalid filled document")
+PYVERIFY
+    page_text "$tmp/filled.pdf" > "$tmp/filled.txt"
+    grep -q 'Workshop / OC-321' "$tmp/filled.txt"
+    echo "Verified DOCX and PDF templates"
 fi

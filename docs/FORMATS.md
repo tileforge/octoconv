@@ -52,3 +52,9 @@ DOCX to Markdown. DocParse never registers a fallback in either engine.
 With the optional `document-pdf` profile, `operation=pdf` accepts PDF inputs
 and produces a PDF (merge, extract or rotate) or a ZIP of individual pages
 (split). See [PDF tools](API.md#pdf-tools) for ordered multipart examples.
+
+## Word templates
+
+The optional `document-template` role fills DOCX using a JSON object file
+and attached PNG or JPEG images. Choose `operation=template` and target
+`docx` or `pdf`. See [template syntax and upload order](API.md#word-templates).

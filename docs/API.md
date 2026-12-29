@@ -1346,3 +1346,55 @@ v2. It is removed after the scan, including after a rejection or timeout.
 A durable cleanup task retries interrupted deletions. There is no quarantine
 or customer link to the staged bytes. Only admitted files proceed to normal
 storage. Internal job metadata follows the server's normal retention policy.
+
+## Word templates
+
+Enable the `document-template` profile. Check `operations.template.document.pairs`
+in `GET /v1/formats` before submitting. A request creates one job and produces
+either an editable Word document or a PDF.
+
+```sh
+curl -H "Authorization: ApiKey $API_KEY" "$BASE_URL/v1/jobs" \
+  -F operation=template -F target=pdf \
+  -F file=@quotation.docx -F file=@order.json -F file=@holder.png
+```
+
+Send the DOCX first, a UTF-8 JSON object second, then up to 12 PNG or JPEG
+images. Image basenames must be unique and match JSON string values exactly.
+Maximum 50 MiB total, 2 MiB for JSON and 8 MiB per image. Server limits can be
+lower. All inputs pass through the client's antivirus policy. No separate opts,
+automatic preview or preset is needed. Use `target=docx` for Word.
+
+```json
+{
+  "number": "Q-1042",
+  "customer": {"name": "Workshop"},
+  "date": "2026-12-29",
+  "items": [{"name": "Bracket", "quantity": 10, "price": 12.5}],
+  "total": 125,
+  "delivery": true,
+  "photo": "holder.png"
+}
+```
+
+Write `{{ customer.name }}` for a nested value. Use `{{ date | date }}` for
+day.month.year, `{{ price | number:2 }}` for decimals and
+`{{ total | currency:EUR }}` for a monetary amount. Append `:en` to a
+formatter to use English presentation. Send amounts as JSON numbers and
+calculate totals before submission. OctoConv does not calculate taxes or totals.
+
+In a table row, put `{{#each items}}{{name}}` in the first cell,
+`{{quantity}}` in the next, and `{{price | number:2}}{{/each}}` in the last.
+An empty array removes the data row. Inside a row `{{root.number}}` accesses
+the top level. Each loop accepts up to 1,000 objects. Nested loops are unsupported.
+
+Use `{{#if delivery}}`, `{{else}}` and `{{/if}}` in separate paragraphs at
+the same level. The condition must be a JSON boolean. The else branch is
+optional. Give `{{ image photo 180 }}` or `{{ qr number 96 }}` a separate
+paragraph. The optional width is in pixels. QR content must be a string.
+
+Missing fields, invalid expressions and unsupported packages fail the job.
+Use standard macro-free WordprocessingML with embedded resources. External
+relationships, embedded objects, active fields and remote image URLs are
+unsupported. Template data never executes as a program. Use
+`GET /v1/jobs/{id}?include=operation` for an explicit operation in status.

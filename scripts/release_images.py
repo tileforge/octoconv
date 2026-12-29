@@ -64,6 +64,8 @@ def recipes(services):
     for role in ("antivirus", "antivirus-daemon", "antivirus-updates"):
         if not services.get(role, {}).get("build"):
             raise ValueError(f"missing {role} build")
+    if not services.get("document-template", {}).get("build"):
+        raise ValueError("missing document template build")
     if not services.get("document-pdf", {}).get("build"):
         raise ValueError("missing PDF tools build")
     if not services.get("av-storyboard", {}).get("build"):
@@ -81,7 +83,7 @@ def recipes(services):
             name = "worker-" + family
         if role in ("antivirus-daemon", "antivirus-updates"):
             family, name = "antivirus", "worker-antivirus"
-        if role == "document-pdf":
+        if role in ("document-pdf","document-template"):
             family, name = "document", "worker-document"
         if role == "av-storyboard":
             family, name = "av", "worker-av"
