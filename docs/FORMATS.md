@@ -46,3 +46,9 @@ the original. Treat exported markup as untrusted input.
 
 The existing PDF text recognition routes remain with OCR. Pandoc retains
 DOCX to Markdown. DocParse never registers a fallback in either engine.
+
+## PDF tools
+
+With the optional `document-pdf` profile, `operation=pdf` accepts PDF inputs
+and produces a PDF (merge, extract or rotate) or a ZIP of individual pages
+(split). See [PDF tools](API.md#pdf-tools) for ordered multipart examples.

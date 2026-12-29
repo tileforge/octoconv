@@ -1960,7 +1960,7 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 	}
 	preview := previewCapability(capabilityID)
 	cadDigest := capabilityID == "octoconv.render.cad" && (sess.ManifestSHA != "" || capabilityVersion >= 3)
-	if (preview || cadDigest || capabilityID == StoryboardCapability) && sess.ManifestSHA != digest {
+	if (preview || cadDigest || capabilityID == PDFCapability || capabilityID == StoryboardCapability) && sess.ManifestSHA != digest {
 		wire := emptyPull(cancelIDs)
 		wire.Control.Drain = true
 		return claimDecision{wire: wire, emptyNow: true}, nil
@@ -2077,6 +2077,10 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 	var inputKey, inputFormat string
 	var inputOK bool
 	var sources []storedJobInput
+	ordered, usesOrdered := orderedPort(capabilityID, capabilityVersion, engine)
+	if capabilityID == PDFCapability && (!usesOrdered || snapshotID != nil) {
+		return deferPDFClaim(ctx, tx, jobID)
+	}
 	archiveInputs := engine == convert.EngineArchive
 	tectonicInputs := engine == convert.EngineTectonic
 	if snapshotID != nil {
@@ -2128,6 +2132,11 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 		}
 		var err error
 		switch {
+		case usesOrdered:
+			sources, inputOK, err = ordered.load(ctx, tx, jobID)
+			if inputOK {
+				inputKey, inputFormat = sources[0].Key, sources[0].Format
+			}
 		case archiveInputs:
 			sources, inputOK, err = loadArchiveSources(ctx, tx, jobID)
 			if inputOK {
@@ -2145,6 +2154,9 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 			return claimDecision{}, err
 		}
 		if !inputOK {
+			if usesOrdered {
+				return deferPDFClaim(ctx, tx, jobID)
+			}
 			return claimDecision{skipID: jobID}, nil
 		}
 	}
@@ -2187,6 +2199,12 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 	earlyEx, earlyExtracting, err := parseExtraction(earlyOpts)
 	if err != nil {
 		return claimDecision{}, err
+	}
+	if capabilityID == PDFCapability {
+		invalid := earlyExtracting || earlyEngine != engine || !PDFPair(inputFormat, outputFormat)
+		if invalid || !pdfAssignmentOK(earlyOpts, parameterSchema, outputFormat, len(sources)) {
+			return deferPDFClaim(ctx, tx, jobID)
+		}
 	}
 	if capabilityID == StoryboardCapability {
 		raw := earlyOpts

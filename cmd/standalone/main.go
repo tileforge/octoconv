@@ -56,6 +56,7 @@ var catalog = []worker{
 	{"av-render", "av", "manifest-av-render.json"},
 	{"av-storyboard", "av", "manifest-av-storyboard.json"},
 	{"document-render", "document", "manifest-document-render.json"},
+	{"document-pdf", "document", "manifest-document-pdf.json"},
 	{"html-render", "html", "manifest-html-render.json"},
 	{"ocr-render", "ocr", "manifest-ocr-render-standalone.json"},
 	{"pandoc-render", "pandoc", "manifest-pandoc-render-standalone.json"},

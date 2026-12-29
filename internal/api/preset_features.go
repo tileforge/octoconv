@@ -41,7 +41,12 @@ func (s *Server) advertisePresetFeatures(w http.ResponseWriter) {
 	}
 }
 func (s *Server) validatePresetFeatures(w http.ResponseWriter, r *http.Request, p presetRequest) bool {
-	if p.Operation != nil && *p.Operation != convert.OperationStoryboard && !convert.Default.IsKnownOperation(*p.Operation) {
+	if p.Operation != nil && *p.Operation == convert.OperationPDF {
+		if err := presets.ValidatePDFPreset(p.Options, convert.NormalizeFormat(p.TargetFormat)); err != nil {
+			writeError(w, 422, errcode.InvalidOptions, err.Error())
+			return false
+		}
+	} else if p.Operation != nil && *p.Operation != convert.OperationStoryboard && !convert.Default.IsKnownOperation(*p.Operation) {
 		writeError(w, 422, errcode.UnsupportedOperation, "unsupported preset operation")
 		return false
 	}
@@ -116,6 +121,10 @@ func (s *Server) deactivatePreset(ctx context.Context, scope string, clientID *u
 	return s.presetAdmin.Deactivate(ctx, scope, clientID, name)
 }
 func presetMutationFailure(w http.ResponseWriter, err error) bool {
+	if errors.Is(err, presets.ErrInvalidPDFPreset) {
+		writeError(w, 422, errcode.InvalidOptions, presets.ErrInvalidPDFPreset.Error())
+		return true
+	}
 	if errors.Is(err, presets.ErrVersionConflict) {
 		writeError(w, 409, errcode.InvalidRequest, "preset version changed; reload or save under another name")
 		return true

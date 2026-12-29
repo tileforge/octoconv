@@ -9,7 +9,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/tileforge/octoconv/internal/audit"
+	"github.com/tileforge/octoconv/internal/convert"
 )
+
+var ErrInvalidPDFPreset = errors.New("invalid PDF preset options or target")
 
 var ErrVersionConflict = errors.New("preset version changed")
 
@@ -77,6 +80,11 @@ func (r *Repo) UpdateWithVersion(ctx context.Context, p MutationParams) (int, er
 		}
 		if p.Operation != nil {
 			operation = *p.Operation
+		}
+		// Legacy updates can omit the operation. Validate the effective value
+		// while holding the active row lock, before retiring the previous version.
+		if operation == convert.OperationPDF && ValidatePDFPreset(p.Options, convert.NormalizeFormat(p.TargetFormat)) != nil {
+			return ErrInvalidPDFPreset
 		}
 		next = current + 1
 		if _, err := tx.Exec(ctx, `UPDATE presets SET is_active=false WHERE scope=$1 AND name=$2 AND version=$3 AND (client_id=$4 OR ($4::uuid IS NULL AND client_id IS NULL))`, p.Scope, p.Name, current, p.ClientID); err != nil {

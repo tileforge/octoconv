@@ -317,6 +317,7 @@ func (s *Server) availableOperations(ctx context.Context, clientID uuid.UUID, de
 	}
 
 	type pendingOffer struct {
+		orderedLimit              int64
 		operation, target, engine string
 	}
 	var pending []pendingOffer
@@ -357,6 +358,14 @@ func (s *Server) availableOperations(ctx context.Context, clientID uuid.UUID, de
 		}
 	}
 	if detected == "pdf" {
+		if match, ready, err := s.pdfTools(ctx, detected, "pdf"); err == nil && ready {
+			policy, _ := match.OrderedInputs()
+			for _, target := range []string{"pdf", "zip"} {
+				pending = append(pending, pendingOffer{operation: convert.OperationPDF, target: target,
+					engine: convert.EngineDocument, orderedLimit: policy.MaxBytes})
+			}
+			engines[convert.EngineDocument] = true
+		}
 		for _, target := range s.docParseTargets(ctx) {
 			pending = append(pending, pendingOffer{
 				operation: convert.OperationConvert,
@@ -394,6 +403,9 @@ func (s *Server) availableOperations(ctx context.Context, clientID uuid.UUID, de
 		// vocabulary. The comparison is `>` here because it is `>` there:
 		// a file exactly at the limit is accepted by both.
 		limit, _, gated := s.sizeLimit(p.engine, detected)
+		if p.orderedLimit > 0 && (!gated || p.orderedLimit < limit) {
+			limit, gated = p.orderedLimit, true
+		}
 		available := true
 		unavailableReason := ""
 		if gated && sizeBytes > limit {
@@ -405,7 +417,7 @@ func (s *Server) availableOperations(ctx context.Context, clientID uuid.UUID, de
 			maxBytes = limit
 		}
 		estimateSource := estimateSourceFor(p.engine, secs)
-		if p.operation == convert.OperationStoryboard || (p.operation == convert.OperationRender && p.engine != convert.EngineCAD) {
+		if p.operation == convert.OperationPDF || p.operation == convert.OperationStoryboard || (p.operation == convert.OperationRender && p.engine != convert.EngineCAD) {
 			// Timing measurements for conversions do not cover the preview path.
 			estimateSource = EstimateSourceUnmeasured
 		}

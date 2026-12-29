@@ -1254,3 +1254,36 @@ Coordinates refer to the top left of a tile. Sheet height is capped at
 `height`, `tile_width`, `tile_height`, `columns`, `rows` and ordered `frames`.
 Each frame has `time_ms`, `x` and `y`. These are sample times, not exact cut
 boundaries. Existing `convert` timecodes and `render` requests are unchanged.
+
+## PDF tools
+
+Enable the `document-pdf` profile. Check `operations.pdf.document.pairs`
+in `GET /v1/formats`. One request creates one job with one primary result.
+Repeat the multipart `file` field in the desired order for a merge. The
+worker reads the original parts by ordinal, so file names may repeat.
+
+```sh
+curl -H "Authorization: ApiKey $API_KEY" "$BASE_URL/v1/jobs" \
+  -F operation=pdf -F target=pdf -F 'opts={"action":"merge"}' \
+  -F file=@cover.pdf -F file=@report.pdf
+```
+
+| Action | Inputs | Target | Example opts |
+|---|---|---|---|
+| Merge | 2–32 PDFs | pdf | `{"action":"merge"}` |
+| Extract into one PDF | 1 PDF | pdf | `{"action":"extract","pages":"1,3-5"}` |
+| One file per page | 1 PDF | zip | `{"action":"split"}` |
+| Rotate clockwise | 1 PDF | pdf | `{"action":"rotate","angle":90,"pages":"2-3"}` |
+
+Page numbers start at 1. Use ascending, disjoint ranges with no spaces
+(up to 1,024 characters). Omit `pages` to split or rotate all pages.
+Angles are relative to each page's current orientation and allow 90,
+180 or 270 degrees. A ZIP contains up to 200 entries named `page-0001.pdf`
+and so on, using the original page numbers. Use smaller ranges for large
+documents. The worker accepts up to 5,000 source pages and 100 MiB combined
+input, subject to lower server limits. Core verifies input signatures and
+options before storage. The worker verifies page counts during processing.
+
+Poll `GET /v1/jobs/{id}?include=operation` to see `operation: "pdf"`.
+Keep original documents. Rewriting a PDF invalidates digital signatures,
+and page assembly can omit bookmarks and interactive form data.

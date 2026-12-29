@@ -13,7 +13,7 @@ import threading
 import time
 
 # Map UI selections to bundled services, never to caller-supplied commands.
-SINGLE = """archive image image-render imagepdf docparse document document-render audio av av-render av-storyboard
+SINGLE = """archive image image-render imagepdf docparse document document-render document-pdf audio av av-render av-storyboard
 html html-render ocr ocr-render pandoc pandoc-render probe tectonic tectonic-render""".split()
 ROLES = {name: [name] for name in SINGLE}
 ROLES["cad"] = ["cad-convert", "cad-render", "caddraw-convert", "caddraw-render"]
@@ -56,7 +56,7 @@ def target_version(services, profile):
         if (entry[:3] != ["/bin/sh", "/launcher", "worker"] or service.get("profiles", []) != expected
                 or service.get("image")):
             raise ValueError("Unrecognized Standalone service")
-        family = "av" if profile == "av-storyboard" else profile.removesuffix("-render")
+        family = {"av-storyboard":"av", "document-pdf":"document"}.get(profile, profile.removesuffix("-render"))
         prefix = "https://github.com/tileforge/octoconv-worker-" + family + ".git#"
         context = build["context"]
         if not context.startswith(prefix) or not re.fullmatch("[0-9a-f]{40}", context[len(prefix):]):

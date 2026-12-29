@@ -29,7 +29,7 @@ TOOLS = {
     "worker-archive": ["archive-worker"],
     "worker-audio": ["audio-worker", "whisper-cli", "ffmpeg"],
     "worker-av": ["av-worker", "ffmpeg", "ffprobe"],
-    "worker-document": ["document-worker", "soffice", "pdfinfo", "pdftoppm"],
+    "worker-document": ["document-worker", "soffice", "pdfinfo", "pdftoppm", "qpdf"],
     "worker-html": ["html-worker", "chromium-headless-shell", "pdftoppm"],
     "worker-image": ["image-worker", "vips"],
     "worker-ocr": ["ocr-worker", "tesseract", "pdftoppm"],
@@ -60,6 +60,8 @@ def recipes(services):
     for role in ("cad-convert", "cad-render", "caddraw-convert", "caddraw-render"):
         if not services.get(role, {}).get("build"):
             raise ValueError(f"{role}: missing CAD build")
+    if not services.get("document-pdf", {}).get("build"):
+        raise ValueError("missing PDF tools build")
     if not services.get("av-storyboard", {}).get("build"):
         raise ValueError("missing AV storyboard build")
     for family in RENDERERS:
@@ -73,6 +75,8 @@ def recipes(services):
         if role.endswith("-render") and role.removesuffix("-render") in RENDERERS:
             family = role.removesuffix("-render")
             name = "worker-" + family
+        if role == "document-pdf":
+            family, name = "document", "worker-document"
         if role == "av-storyboard":
             family, name = "av", "worker-av"
         build = service["build"]

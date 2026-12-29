@@ -143,6 +143,11 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 		operations[operation] = engines2
 	}
 
+	if _, ready, err := s.pdfTools(r.Context(), "pdf", "pdf"); err == nil && ready {
+		operations[convert.OperationPDF] = map[string]engineFormats{
+			convert.EngineDocument: {Pairs: [][2]string{{"pdf", "pdf"}, {"pdf", "zip"}}},
+		}
+	}
 	if f := s.storyboardFormats(r.Context()); len(f.Pairs) > 0 {
 		operations[convert.OperationStoryboard] = map[string]engineFormats{convert.EngineAV: f}
 	}
