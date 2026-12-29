@@ -18,7 +18,7 @@ import standalone_backup as app
 
 def metadata():
     model = (app.ROOT / "deploy/standalone/compose.yaml").read_text().split("\nvolumes:\n")[-1]
-    keys = sorted(line.strip()[:-1] for line in model.splitlines() if line.endswith(":"))
+    keys = sorted(line.strip()[:-1] for line in model.splitlines() if line.endswith(":") and line.strip()[:-1] not in app.install.REGENERATED)
     return dict(version=1, project="example", volumes=keys, settings={"API_PORT": "8000"},
                 files=["compose.yaml"], architecture="amd64", revision="b" * 40)
 
@@ -61,6 +61,19 @@ class Archive(unittest.TestCase):
         with tarfile.open(fileobj=io.BytesIO(target.getvalue())) as archive:
             self.assertNotIn("manifest.json", archive.getnames())
             self.assertTrue(archive.getmember("tls-core/current").issym())
+
+    def test_antivirus_backups_omit_cache_and_socket_but_keep_identity(self):
+        meta = metadata()
+        meta["settings"]["COMPOSE_PROFILES"] = "ui,antivirus"
+        app.validate_meta(meta)
+        for key in ("antivirus-db", "antivirus-socket"):
+            with self.assertRaises(app.Error):
+                app.validate_meta(dict(meta, volumes=sorted(meta["volumes"] + [key])))
+        meta["volumes"].remove("tls-antivirus")
+        with self.assertRaises(app.Error):
+            app.validate_meta(meta)
+        meta["settings"]["COMPOSE_PROFILES"] = "ui,imagepdf"
+        app.validate_meta(meta)
 
     def test_before_ui_trust_volume(self):
         meta = metadata()

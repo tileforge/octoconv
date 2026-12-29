@@ -18,6 +18,8 @@ UI_ORIGIN = "https://github.com/tileforge/octoconv-ui.git"
 UI_COMPOSE = "compose.yaml:ui-source.yaml"
 ROOT = Path(__file__).resolve().parent
 DEPLOY = ROOT / "deploy/standalone"
+# Sockets are process-local. FreshClam rebuilds its signature cache.
+REGENERATED = {"issuer-socket", "renewal-socket", "antivirus-socket", "antivirus-db"}
 PERSISTENT = ("pgdata", "objects", "authority", "db-secret", "object-secret", "api-secret",
               "tls-core", "tls-storage", "tls-archive")
 
@@ -206,10 +208,9 @@ def check_project(model, *, updating, previous=None, fresh_only=False):
                     "--format", '{{.Label "com.docker.compose.project.working_dir"}}')
     if any(Path(directory).resolve() != DEPLOY for directory in owners.splitlines()):
         raise InstallError(f"Compose project {project} belongs to another installation.")
-    # Include optional identities and remote enrollment grants. The two
-    # socket volumes are disposable IPC directories, not persistent stores.
+    # Include optional identities and remote enrollment grants.
     names = {key: value["name"] for key, value in model["volumes"].items()
-             if key not in ("issuer-socket", "renewal-socket")}
+             if key not in REGENERATED}
     known = previous["volumes"] if previous is not None else {}
     if previous is not None and previous["project"] != project:
         raise InstallError("Compose project name changed. Restore the original installation settings.")

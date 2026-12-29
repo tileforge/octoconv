@@ -285,9 +285,9 @@ services:
       antivirus-daemon: {condition: service_healthy}
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-95ea70302962"
+      OCTOCONV_WORKER_VERSION: "git-a6c41c142eb6"
     build:
-      context: https://github.com/tileforge/octoconv-worker-antivirus.git#95ea70302962734e282252c7976b74b8023d3dae
+      context: https://github.com/tileforge/octoconv-worker-antivirus.git#a6c41c142eb66b20c09e3486bc2e201311d1a6d4
     user: "65534:65534"
     entrypoint: ["/bin/sh", "/launcher", "worker", "ANTIVIRUS", "/usr/local/bin/antivirus-worker"]
     read_only: true
@@ -641,7 +641,7 @@ configs:
 networks:
   signatures:
     ipam:
-      config: [{subnet: "${STANDALONE_SUBNET_PREFIX:-10.232.254}.96/27"}]
+      config: [{subnet: "${STANDALONE_SUBNET_PREFIX:-10.232.254}.224/28"}]
   public:
     ipam:
       config: [{subnet: "${STANDALONE_SUBNET_PREFIX:-10.232.254}.64/27"}]
