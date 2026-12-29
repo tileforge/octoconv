@@ -1355,7 +1355,7 @@ chunk at `asset.extras.features`. CAD Diff includes this inventory in its
 GLB and in the `features` field of the JSON report. Both paths use the
 existing STEP import. No extra job or request parameter is required.
 
-Use the CAD worker pinned by this checkout (`git-f965fe201e85`) or a later
+Use the CAD worker pinned by this checkout (`git-1540c47c5e77`) or a later
 build with feature support. On Standalone, check the [worker packages](#local-worker-packages)
 for `cad` (one model) and `cad-diff` (two revisions). Older workers, older
 files and outputs near the size limit may omit the inventory.
@@ -1371,9 +1371,9 @@ Y-up metres. The node translation restores the offset in world space.
 | Hole field | Meaning |
 |---|---|
 | `body` | One-based solid occurrence within the corresponding STEP file |
-| `type` | `through` or `blind` with a flat bottom |
+| `type` | `through` or `blind`. A blind hole can end in a flat disk or drill point. |
 | `diameter_mm`, `depth_mm` | Diameter and length of the cylindrical wall |
-| `start_mm`, `end_mm` | XYZ endpoints. Blind holes start at the opening. For through holes the dominant axis component is positive before alignment. |
+| `start_mm`, `end_mm` | XYZ endpoints of the pilot cylinder. Blind holes start on the entrance side. For through holes the dominant axis component is positive before alignment. |
 | `axis` | Unit direction vector from start to end |
 
 When alignment is enabled, the worker rotates the new revision's axis and
@@ -1393,11 +1393,51 @@ can be paired as a move. Ambiguous matches appear as separate removals
 and additions. Two unrelated cuts can look like a move. Review changes
 against the highlighted model.
 
-The inventory covers complete circular rims bounded by perpendicular
-planes, with at most 256 recognized holes per input. It can omit chamfers,
-threads, countersinks, compound or intersecting cuts and non-analytic
-surfaces. A cylindrical segment can be measured independently of other
-features that share its axis. An empty inventory does not rule out holes.
+### Countersinks, counterbores and drill points
+
+A compound hole has one entry in `holes`. Its `diameter_mm`, `depth_mm`
+and endpoints describe the pilot cylinder as before. The optional `profile`
+array lists extra sections, in order from the cylinder outwards on each
+`side` (`start` or `end`). `total_depth_mm` is the axial distance including
+the extra sections. Use `depth_mm` as the total when no profile is present.
+A cylindrical section 10 mm deep with a 2.4 mm drill point therefore has
+a total depth of 12.4 mm.
+
+| `kind` | Dimensions |
+|---|---|
+| `counterbore` | `diameter_mm` of the wider recess and its cylindrical `depth_mm` above a flat annular shoulder |
+| `countersink` | `diameter_mm` at the mouth, axial `depth_mm` and full included `angle_deg`. This also describes a hole entrance chamfer. |
+| `drill_point` | `diameter_mm` of zero at the apex, axial `depth_mm` and full included `angle_deg` |
+
+The same conical entrance can serve as a countersink or an edge break.
+Its shape cannot establish the intended machining operation. A countersink
+can sit above or below a counterbore. Up to four additional sections are
+recognized on each end. More deeply nested bores may be omitted. The optional `profile_changes` array
+contains matched `before` and `after` hole indexes with changed end sections.
+A pair can also occur in `changes` if its pilot dimensions changed.
+Check both lists to catch an angle change with an unchanged pilot.
+
+### Straight edge chamfers
+
+`chamfers` describes candidate bevels on convex right-angle edges. Each
+entry has a one-based `body`, four ordered `corners_mm` and two `edge_mm`
+endpoints of the reconstructed sharp edge. `length_mm` runs along that
+edge. `setbacks_mm` contains the two leg lengths in increasing order.
+`angle_deg` is the smaller angle between the strip and its adjacent planes.
+This angle differs from a cone's included angle.
+
+In comparisons, `before_chamfers` and `chamfers` use the same frame as the
+hole lists. `chamfer_changes` indexes them with `before` and `after` and
+lists `geometry`, `added` or `removed` in `fields`. Matching uses both
+endpoints of the untrimmed edge. Shortened or moved edges may appear
+separately as removals and additions.
+
+Profiles and edge data are optional additions to version 1. Recognition
+requires complete circular rims or rectangular planar strips at least twice
+as long as their sloping width. Interrupted surfaces, threads, intersecting
+cuts and free-form shapes may be omitted. Each input supports up to 256
+holes and 256 chamfers subject to the shared time and size limits. An empty
+inventory does not rule out features.
 
 ## Compare STEP revisions
 
