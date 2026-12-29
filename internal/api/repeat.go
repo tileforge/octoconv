@@ -8,6 +8,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -285,6 +286,11 @@ func (s *Server) admitStored(w http.ResponseWriter, r *http.Request, accepted *a
 	if err != nil {
 		writeError(w, 500, errcode.InternalError, "failed to prepare request")
 		return
+	}
+	// Forward only the scan opt-in. Preserve duplicates for rejection by
+	// the common admission gate, without inheriting unrelated URL fields.
+	if flags, ok := r.URL.Query()["scan"]; ok {
+		created.URL.RawQuery = url.Values{"scan": flags}.Encode()
 	}
 	created.Header.Set("Content-Type", contentType)
 	// Fresh request inherits caller context but no notification/correlation headers or fields.

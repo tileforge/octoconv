@@ -41,13 +41,17 @@ func (s *Server) scanRequested(w http.ResponseWriter, r *http.Request) (string, 
 	if !ok {
 		return "", false
 	}
-	// FormValue also includes the URL query. Never interpret a false value
-	// as permission to override a mandatory policy.
-	flag := r.URL.Query().Get("scan")
+	// Use only the query and already-parsed fields. A duplicate option
+	// must not hide an explicit request for a scan.
+	values := r.URL.Query()["scan"]
 	if r.MultipartForm != nil {
-		flag = r.FormValue("scan")
+		values = append(values, r.MultipartForm.Value["scan"]...)
 	}
-	if flag != "" && flag != "true" && flag != "false" {
+	flag := ""
+	if len(values) == 1 {
+		flag = values[0]
+	}
+	if len(values) > 1 || (len(values) == 1 && flag != "true" && flag != "false") {
 		writeError(w, 422, errcode.InvalidRequest, "scan must be true or false")
 		return "", false
 	}

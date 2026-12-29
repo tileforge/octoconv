@@ -2547,6 +2547,8 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
         "500":
           description: Internal error.
           content:
@@ -2607,6 +2609,8 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
         "500":
           description: Internal error.
           content:
@@ -2651,6 +2655,8 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
         "500":
           description: Internal error.
           content:
@@ -2668,13 +2674,12 @@ paths:
         characteristics applicable to that format, a typed findings/checks
         report over a closed vocabulary (docs/FINDINGS.md), and the
         (operation, target) triples available for it with an upper-bound
-        duration estimate and a live quota check. This endpoint NEVER
-        writes to S3 or Postgres and NEVER rejects on content -- an
-        unrecognized upload is a normal 200 with an empty format and
-        honest "unknown" statuses, not a 422. It also pins nothing a
-        subsequent POST /v1/jobs could use to skip its own fail-closed
-        validation: inspecting a file has no effect whatsoever on a later
-        job-creation request, even for the identical bytes.
+        duration estimate and a live quota check. Content analysis is
+        read-only and reports unrecognized formats as unknown. Requested
+        or mandatory antivirus scanning runs first and uses a private
+        temporary object and a client-scoped report. Detections and
+        incomplete scans block analysis. Job submission independently
+        enforces the current policy and all normal content validation.
       requestBody:
         required: true
         content:
@@ -2686,14 +2691,17 @@ paths:
                   type: string
                   format: binary
                   description: The file to inspect.
+                scan:
+                  type: string
+                  enum: ["true", "false"]
+                  description: Request a scan before inspection. False cannot override required mode.
               required: [file]
               additionalProperties: false
       responses:
         "200":
           description: >-
             The file was parsed (or, for unrecognized content, honestly
-            reported as such). Always 200 -- this endpoint reports, it
-            never rejects on content.
+            reported as such) after passing any applicable antivirus check.
           content:
             application/json:
               schema:
@@ -2729,6 +2737,16 @@ paths:
                 code: payload_too_large
         "404":
           $ref: "#/components/responses/NotFound"
+        "422":
+          description: The scan was disabled, incomplete or detected a threat.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: The antivirus worker or policy was unavailable.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
         "429":
           description: >-
             One of THREE independent 429 producers rejected this request,
@@ -6475,6 +6493,8 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
         "500":
           description: Internal error.
           content:
@@ -6503,7 +6523,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/AntivirusPolicy"}
         "400":
-          description: Malformed request or invalid file count.
+          description: Malformed or oversized request. The JSON body has 1250 ms to arrive in full once the server starts reading it. An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
@@ -6539,6 +6559,8 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
         "500":
           description: Internal error.
           content:

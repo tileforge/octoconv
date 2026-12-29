@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/tileforge/octoconv/internal/antivirus"
 	"github.com/tileforge/octoconv/internal/clients"
+	"github.com/tileforge/octoconv/internal/jobs"
 )
 
 type testPolicy string
@@ -45,6 +46,7 @@ func TestAntivirusGate(t *testing.T) {
 		{name: "disabled", policy: "disabled", verdict: "detected", status: 202},
 		{name: "optional", policy: "optional", status: 202},
 		{name: "requested", policy: "optional", query: "?scan=true", verdict: "detected", status: 422, scans: 1},
+		{name: "duplicate", policy: "optional", query: "?scan=true&scan=false", status: 422},
 		{name: "no downgrade", policy: "required", query: "?scan=false", verdict: "detected", status: 422, scans: 1},
 		{name: "encrypted", policy: "required", verdict: "incomplete", status: 422, scans: 1},
 		{name: "invalid result", policy: "required", verdict: "unknown", status: 503, scans: 1},
@@ -106,5 +108,25 @@ func TestAntivirusScanAndLibrary(t *testing.T) {
 				t.Fatal("blocked input retained")
 			}
 		})
+	}
+}
+
+func TestAntivirusRepeatKeepsExplicitOptIn(t *testing.T) {
+	id := uuid.New()
+	repo := &repeatRepoFake{fakeRepo: fakeRepo{getJob: &jobs.Job{ID: id, Status: jobs.StatusDone,
+		Operation: "convert", SourceFormat: "png", TargetFormat: "jpg"}},
+		inputs: []jobs.Input{{Filename: "source.png", Format: "png", ObjectKey: "uploads/old", SizeBytes: int64(len(pngBytesFixture()))}}}
+	store := &repeatStoreFake{available: true}
+	srv, resolver := newTestServer(repo, store, &fakeQueue{})
+	repo.getJob.ClientID = resolver.client.ID
+	srv.SetCapabilityCatalog(imageCatalog())
+	scanner := &testScanner{verdict: antivirus.Detected}
+	srv.SetAntivirus(testPolicy(clients.ScanOptional), scanner)
+	body := bytes.NewBufferString(`{"operation":"convert","target":"webp","opts":{}}`)
+	req := authed(httptest.NewRequest("POST", "/v1/jobs/"+id.String()+"/repeat?scan=true", body))
+	w := httptest.NewRecorder()
+	srv.Routes().ServeHTTP(w, req)
+	if w.Code != 422 || scanner.scans != 1 || store.uploaded || repo.created != nil {
+		t.Fatalf("status %d, scans %d, upload %t: %s", w.Code, scanner.scans, store.uploaded, w.Body)
 	}
 }

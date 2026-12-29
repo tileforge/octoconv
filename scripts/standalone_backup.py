@@ -367,7 +367,18 @@ def read_snapshot(stream, writer=None, expected=None):
         required = {"authority/initialized", "authority/authority.pem", "db-secret/password",
                     "object-secret/password", "api-secret/salt", "pgdata/18/docker/PG_VERSION",
                     "objects/.minio.sys/format.json", "tls-core/archive.id", "tls-archive/worker.id"}
-        for key in {"tls-core", "tls-archive", "tls-storage"} | ({"tls-enroll"} & keys) | set(links):
+        # Only configured local roles have client credentials. Disabled
+        # profiles may have empty provisioned directories.
+        profiles = set(meta["settings"].get("COMPOSE_PROFILES", "").split(",")) - {"", "ui"}
+        roles = (profiles - {"cad"}) | {"archive"}
+        if "cad" in profiles:
+            roles.update({"cad-convert", "cad-render", "caddraw-convert", "caddraw-render"})
+        identities = {"tls-core", "tls-storage"} | ({"tls-enroll"} & keys) | set(links)
+        for role in roles:
+            identities.add("tls-" + role)
+            required.update({"tls-core/" + role + ".id", "tls-" + role + "/worker.id",
+                             "tls-" + role + "/manifest.json"})
+        for key in identities:
             if key not in links:
                 raise Error("Missing TLS generation.")
             required.update({key + "/ca.crt", key + "/" + links[key] + "/private.key",

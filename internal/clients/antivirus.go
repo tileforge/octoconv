@@ -36,19 +36,20 @@ func (r *Repo) SetScanMode(ctx context.Context, id uuid.UUID, previous, next str
 		return errors.New("invalid antivirus policy")
 	}
 	return r.withManagedClient(ctx, id, func(tx pgx.Tx, _ bool) error {
-		tag, err := tx.Exec(ctx, `UPDATE clients SET antivirus_mode=$2
-    WHERE id=$1 AND antivirus_mode=$3`, id, next, previous)
+		var name string
+		err := tx.QueryRow(ctx, `UPDATE clients SET antivirus_mode=$2
+    WHERE id=$1 AND antivirus_mode=$3 RETURNING name`, id, next, previous).Scan(&name)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrScanModeChanged
+		}
 		if err != nil {
 			return err
-		}
-		if tag.RowsAffected() != 1 {
-			return ErrScanModeChanged
 		}
 		if previous == next {
 			return nil
 		}
 		return audit.Record(ctx, tx, audit.Event{
-			Action: "settings.changed", TargetID: &id,
+			Action: "settings.changed", TargetID: &id, Name: name,
 			Details: audit.Details{Changes: []audit.Change{{Field: "antivirus_mode", Before: &previous, After: &next}}},
 		})
 	})

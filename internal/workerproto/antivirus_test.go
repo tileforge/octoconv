@@ -1,9 +1,11 @@
 package workerproto
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAntivirusManifest(t *testing.T) {
@@ -28,5 +30,18 @@ func TestAntivirusManifest(t *testing.T) {
 				t.Fatal("invalid manifest accepted")
 			}
 		})
+	}
+}
+
+func TestAntivirusIndependentBudget(t *testing.T) {
+	t.Parallel()
+	h := &Handler{imageAttemptBudget: 5 * time.Second}
+	raw, fallback := h.attemptBudgetArgs()
+	var budgets map[string]int64
+	if err := json.Unmarshal([]byte(raw), &budgets); err != nil {
+		t.Fatal(err)
+	}
+	if fallback != 5 || budgets["antivirus"] != ScanAttemptSeconds || budgets["antivirus"] <= 5 {
+		t.Fatalf("budgets %s with fallback %d", raw, fallback)
 	}
 }

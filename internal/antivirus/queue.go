@@ -48,7 +48,7 @@ func (q *Queue) Scan(parent context.Context, in Input) (report Report) {
 		report.Reason = "busy"
 		return
 	}
-	ctx, cancel := context.WithTimeout(parent, 35*time.Second)
+	ctx, cancel := context.WithTimeout(parent, workerproto.ScanAttemptSeconds*time.Second)
 	defer cancel()
 	id := uuid.New()
 	// Commit a cleanup record before staging anything. A crash or loss of
@@ -156,8 +156,8 @@ func (q *Queue) enqueue(ctx context.Context, id uuid.UUID, size int64, options [
 		_, err := tx.Exec(ctx, `INSERT INTO jobs
    (id,operation,engine,status,source_format,target_format,options,
     capability_id,capability_version,dispatch_owner,protocol_deadline)
-   VALUES($1,'scan','antivirus','queued','file','json',$2::jsonb,$3,1,'protocol',now()+interval '35 seconds')`,
-			id, string(options), workerproto.AntivirusCapability)
+   VALUES($1,'scan','antivirus','queued','file','json',$2::jsonb,$3,1,'protocol',now()+make_interval(secs=>$4))`,
+			id, string(options), workerproto.AntivirusCapability, workerproto.ScanAttemptSeconds)
 		if err != nil {
 			return err
 		}

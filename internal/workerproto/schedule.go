@@ -2575,6 +2575,9 @@ func (h *Handler) attemptBudgetArgs() (string, int64) {
 			}
 		}
 	}
+	// The scanner has its own intake deadline and must never inherit
+	// a short image conversion timeout.
+	seconds["antivirus"] = ScanAttemptSeconds
 	raw, err := json.Marshal(seconds)
 	if err != nil {
 		return "{}", fallback

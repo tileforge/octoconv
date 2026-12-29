@@ -7,6 +7,8 @@ import (
 	"github.com/google/uuid"
 )
 
+const ScanAttemptSeconds = 35
+
 const AntivirusCapability = "octoconv.scan.antivirus"
 
 func (m Match) MatchesAntivirus() bool {

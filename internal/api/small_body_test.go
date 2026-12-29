@@ -419,11 +419,13 @@ func TestEveryBodyReadOutsideASlotIsASmallBody(t *testing.T) {
 		t.Fatal("net/http has no MaxBytesReader or NoBody")
 	}
 	slotOf := map[string]*types.Var{
+		"(*Server).handleScan":    namedStructField(t, p.pkg.Scope(), "Server", "createIntakeSem"),
 		"(*Server).uploadLibrary": namedStructField(t, p.pkg.Scope(), "Server", "createIntakeSem"),
 		"(*Server).admitJob":      namedStructField(t, p.pkg.Scope(), "Server", "createIntakeSem"),
 		"(*Server).handleInspect": namedStructField(t, p.pkg.Scope(), "Server", "inspectIntakeSem"),
 	}
 	roles := map[string]string{
+		"(*Server).handleScan":                  "slot",
 		"(*Server).uploadLibrary":               "slot",
 		"(*Server).admitJob":                    "slot",
 		"(*Server).handleInspect":               "slot",

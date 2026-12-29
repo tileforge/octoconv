@@ -15,7 +15,7 @@ Only the login endpoint can start a session without a credential.
 | `GET /v1/jobs/{id}` | Job status, and a presigned download URL once `done` |
 | `GET /v1/jobs/{id}/events` | Server-sent progress and optional [CAD draft events](CAD.md#optional-progressive-preview) for one job |
 | `POST /v1/jobs/{id}/cancel` | Cancel a `queued` or `active` job |
-| `POST /v1/inspect` | Inspect a file synchronously — no job, no storage write |
+| `POST /v1/inspect` | Inspect a file synchronously after any applicable antivirus check |
 | `POST /v1/diagnostics/ui` | Optional authenticated workspace error report |
 | `GET /v1/formats` | Supported operations and format pairs, from the live registry |
 | `GET /v1/capabilities` | Format availability and operator-only worker links |
