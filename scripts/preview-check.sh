@@ -170,7 +170,8 @@ if [[ "$family" == av ]]; then
     job=$(api -F operation=storyboard -F target=json -F 'opts={"selection":"interval","rows":2,"columns":2}' \
         -F "file=@$source_file" "$base/jobs" | jq -er .job_id)
     wait_job "$job"
-    jq -e '.operation=="storyboard"' "$tmp/result"
+    jq -e 'has("operation") | not' "$tmp/result"
+    api "$base/jobs/$job?include=operation" | jq -e '.operation=="storyboard"'
     download_result "$(jq -er .download_url "$tmp/result")" "$tmp/frames.json"
     jq -e '(.frames | length)==4 and .columns==2 and .rows==2 and (.frames[0].time_ms < .frames[3].time_ms)' "$tmp/frames.json"
     job=$(api -F operation=storyboard -F target=webp -F 'opts={"selection":"scene"}' \

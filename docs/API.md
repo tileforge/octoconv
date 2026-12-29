@@ -1222,6 +1222,9 @@ anything outside the job.
 Enable the `av-storyboard` profile on a compatible Core. It runs the AV
 image under a separate identity and shares the AV quota. Check
 `operations.storyboard.av.pairs` in `GET /v1/formats` before submission.
+Poll `GET /v1/jobs/{id}?include=operation` to receive `operation: "storyboard"`.
+The default status response omits that field for storyboard jobs so older
+clients that only recognize `render` can keep polling.
 
 ```sh
 curl --fail-with-body -H "Authorization: ApiKey $API_KEY" \

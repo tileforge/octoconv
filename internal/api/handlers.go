@@ -2055,7 +2055,9 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 	}
 	_, extracting := job.Opts["archive_extraction"]
 	isPreview := job.Engine != "" && workerproto.PreviewEngine(job.Operation, job.SourceFormat, job.TargetFormat) == job.Engine
-	if !extracting && (isPreview || job.Operation == convert.OperationStoryboard) {
+	// Older clients validate the optional operation against a render-only enum.
+	includeStoryboard := job.Operation == convert.OperationStoryboard && r.URL.Query().Get("include") == "operation"
+	if !extracting && (isPreview || includeStoryboard) {
 		resp["operation"] = job.Operation
 	}
 	// Echoed so the caller can VERIFY its value arrived, rather than assume

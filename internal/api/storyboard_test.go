@@ -8,7 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/tileforge/octoconv/internal/convert"
+	"github.com/tileforge/octoconv/internal/jobs"
 	"github.com/tileforge/octoconv/internal/workerproto"
 )
 
@@ -82,5 +85,35 @@ func TestStoryboardAdmission(t *testing.T) {
 				t.Fatal("missing storyboard formats")
 			}
 		})
+	}
+}
+
+func TestStoryboardStatusOptIn(t *testing.T) {
+	repo := &fakeRepo{}
+	srv, resolver := newTestServer(repo, &fakeStorage{}, &fakeQueue{})
+	id := uuid.New()
+	repo.getJob = &jobs.Job{ID: id, ClientID: resolver.client.ID, Status: jobs.StatusQueued,
+		Engine: convert.EngineAV, SourceFormat: "mp4", TargetFormat: "png"}
+	for _, tc := range []struct {
+		op, query string
+		want      any
+	}{
+		{"storyboard", "", nil},
+		{"storyboard", "?include=other", nil},
+		{"storyboard", "?include=operation", "storyboard"},
+		{"render", "", "render"},
+		{"render", "?include=operation", "render"},
+		{"convert", "?include=operation", nil},
+	} {
+		repo.getJob.Operation = tc.op
+		res := httptest.NewRecorder()
+		srv.Routes().ServeHTTP(res, authed(httptest.NewRequest("GET", "/v1/jobs/"+id.String()+tc.query, nil)))
+		var result map[string]any
+		if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &result) != nil {
+			t.Fatalf("status %d: %s", res.Code, res.Body)
+		}
+		if got, ok := result["operation"]; got != tc.want || ok != (tc.want != nil) {
+			t.Errorf("operation %s with query %q: got %v (present %t), want %v", tc.op, tc.query, got, ok, tc.want)
+		}
 	}
 }

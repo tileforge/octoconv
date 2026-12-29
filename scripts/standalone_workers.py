@@ -56,7 +56,7 @@ def target_version(services, profile):
         if (entry[:3] != ["/bin/sh", "/launcher", "worker"] or service.get("profiles", []) != expected
                 or service.get("image")):
             raise ValueError("Unrecognized Standalone service")
-        family = "cad" if profile == "cad" else profile.removesuffix("-render")
+        family = "av" if profile == "av-storyboard" else profile.removesuffix("-render")
         prefix = "https://github.com/tileforge/octoconv-worker-" + family + ".git#"
         context = build["context"]
         if not context.startswith(prefix) or not re.fullmatch("[0-9a-f]{40}", context[len(prefix):]):

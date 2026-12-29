@@ -383,10 +383,10 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-02f232ca4f8a"
+      OCTOCONV_WORKER_VERSION: "git-5606e4767225"
     profiles: [av]
     build:
-      context: https://github.com/tileforge/octoconv-worker-av.git#02f232ca4f8ab2f3e59494ab46d20e1a6bc22f37
+      context: https://github.com/tileforge/octoconv-worker-av.git#5606e476722559d60799353cd326dd9696d4a257
     entrypoint: ["/bin/sh", "/launcher", "worker", "AV", "/usr/local/bin/av-worker"]
     volumes:
       - tls-av:/identity:ro

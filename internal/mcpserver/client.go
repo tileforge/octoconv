@@ -346,7 +346,7 @@ func (c *Client) CreateJob(ctx context.Context, req CreateRequest) (string, erro
 
 // GetJob fetches the current status of jobID via GET /v1/jobs/{id}.
 func (c *Client) GetJob(ctx context.Context, jobID string) (JobStatus, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/v1/jobs/"+jobID, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/v1/jobs/"+jobID+"?include=operation", nil)
 	if err != nil {
 		return JobStatus{}, fmt.Errorf("build request: %w", err)
 	}
