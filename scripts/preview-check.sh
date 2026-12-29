@@ -189,8 +189,19 @@ fi
 if [[ "$family" == document ]]; then
     download_result "$(jq -er .download_url "$tmp/result")" "$tmp/original.pdf"
     api "$base/formats" | jq -e 'any(.operations.pdf.document.pairs[]?; . == ["pdf","zip"])'
+    cover=internal/convert/testdata/ocr/born_digital.pdf
+    page_text() {
+        docker run --rm -i --network none --read-only --cap-drop=ALL --entrypoint pdftotext "$tag" \
+            -f 1 -l 1 - - < "$1"
+    }
+    page_text "$cover" > "$tmp/cover.txt"
+    page_text "$tmp/original.pdf" > "$tmp/original.txt"
+    if cmp -s "$tmp/cover.txt" "$tmp/original.txt"; then
+        echo "PDF order check needs distinct first pages" >&2
+        exit 1
+    fi
     job=$(api -F operation=pdf -F target=pdf -F 'opts={"action":"merge"}' \
-        -F "file=@$tmp/original.pdf" -F "file=@$tmp/original.pdf" "$base/jobs" | jq -er .job_id)
+        -F "file=@$cover;filename=part.pdf" -F "file=@$tmp/original.pdf;filename=part.pdf" "$base/jobs" | jq -er .job_id)
     wait_job "$job"
     download_result "$(jq -er .download_url "$tmp/result")" "$tmp/combined.pdf"
     job=$(api -F operation=pdf -F target=zip -F 'opts={"action":"split","pages":"1-2"}' \
@@ -199,14 +210,21 @@ if [[ "$family" == document ]]; then
     download_result "$(jq -er .download_url "$tmp/result")" "$tmp/pages.zip"
     python3 - "$tmp/pages.zip" <<'PY'
 import sys
+from pathlib import Path
 from zipfile import ZipFile
 
 with ZipFile(sys.argv[1]) as doc:
     if doc.namelist() != ["page-0001.pdf", "page-0002.pdf"]:
         raise SystemExit("Unexpected split pages")
     for name in doc.namelist():
-        if not doc.read(name).startswith(b"%PDF-"):
+        page = doc.read(name)
+        if not page.startswith(b"%PDF-"):
             raise SystemExit("Expected a PDF page")
-print("Verified ordered PDF merge and split through Standalone")
+        Path(sys.argv[1]).with_name(name).write_bytes(page)
 PY
+    page_text "$tmp/page-0001.pdf" > "$tmp/first.txt"
+    page_text "$tmp/page-0002.pdf" > "$tmp/second.txt"
+    cmp "$tmp/cover.txt" "$tmp/first.txt"
+    cmp "$tmp/original.txt" "$tmp/second.txt"
+    echo "Verified ordered PDF merge and split through Standalone"
 fi

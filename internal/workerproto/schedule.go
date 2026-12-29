@@ -2079,7 +2079,7 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 	var sources []storedJobInput
 	ordered, usesOrdered := orderedPort(capabilityID, capabilityVersion, engine)
 	if capabilityID == PDFCapability && (!usesOrdered || snapshotID != nil) {
-		return claimDecision{skipID: jobID}, nil
+		return deferPDFClaim(ctx, tx, jobID)
 	}
 	archiveInputs := engine == convert.EngineArchive
 	tectonicInputs := engine == convert.EngineTectonic
@@ -2154,6 +2154,9 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 			return claimDecision{}, err
 		}
 		if !inputOK {
+			if usesOrdered {
+				return deferPDFClaim(ctx, tx, jobID)
+			}
 			return claimDecision{skipID: jobID}, nil
 		}
 	}
@@ -2200,7 +2203,7 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 	if capabilityID == PDFCapability {
 		invalid := earlyExtracting || earlyEngine != engine || !PDFPair(inputFormat, outputFormat)
 		if invalid || !pdfAssignmentOK(earlyOpts, parameterSchema, outputFormat, len(sources)) {
-			return claimDecision{skipID: jobID}, nil
+			return deferPDFClaim(ctx, tx, jobID)
 		}
 	}
 	if capabilityID == StoryboardCapability {

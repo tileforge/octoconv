@@ -79,3 +79,15 @@ func pdfAssignmentOK(raw, schema []byte, target string, n int) bool {
 	params := map[string]any{}
 	return json.Unmarshal(raw, &params) == nil && ValidateParameters(schema, params) == nil
 }
+
+// A replacement manifest can narrow its parameter schema while jobs are
+// queued. Keep the job eligible for a later approval, but let the next pull
+// advance beyond the same 32 rows. No slot or attempt has been reserved.
+func deferPDFClaim(ctx context.Context, tx pgx.Tx, id uuid.UUID) (claimDecision, error) {
+	_, err := tx.Exec(ctx, `UPDATE jobs SET not_before=now()+interval '30 seconds'
+  WHERE id=$1 AND status='queued' AND capability_id=$2`, id, PDFCapability)
+	if err != nil {
+		return claimDecision{}, err
+	}
+	return claimDecision{skipID: id}, nil
+}

@@ -121,6 +121,10 @@ func (s *Server) deactivatePreset(ctx context.Context, scope string, clientID *u
 	return s.presetAdmin.Deactivate(ctx, scope, clientID, name)
 }
 func presetMutationFailure(w http.ResponseWriter, err error) bool {
+	if errors.Is(err, presets.ErrInvalidPDFPreset) {
+		writeError(w, 422, errcode.InvalidOptions, presets.ErrInvalidPDFPreset.Error())
+		return true
+	}
 	if errors.Is(err, presets.ErrVersionConflict) {
 		writeError(w, 409, errcode.InvalidRequest, "preset version changed; reload or save under another name")
 		return true

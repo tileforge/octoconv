@@ -85,3 +85,36 @@ func TestPDFJobAdmission(t *testing.T) {
 		})
 	}
 }
+
+func TestPDFEstimateSizeLimit(t *testing.T) {
+	srv, client := newTestServer(&fakeRepo{}, &fakeStorage{}, &fakeQueue{})
+	match := workerproto.Match{CapabilityID: workerproto.PDFCapability, CapabilityVersion: 1,
+		ClientOperation: "pdf", LegacyOperation: "pdf", LegacyEngine: "document", ParameterSchema: []byte("{}")}
+	srv.SetCapabilityCatalog(&fakeCatalog{match: match, found: true})
+	for _, tc := range []struct {
+		name             string
+		configured, want int64
+	}{
+		{name: "document ceiling", configured: 50 << 20, want: 50 << 20},
+		{name: "worker ceiling", configured: 150 << 20, want: 100 << 20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv.maxEngineBytes = map[string]int64{"document": tc.configured}
+			for _, size := range []int64{tc.want, tc.want + 1} {
+				count := 0
+				for _, offer := range srv.availableOperations(t.Context(), client.client.ID, "pdf", size) {
+					if offer.Operation != "pdf" {
+						continue
+					}
+					count++
+					if offer.MaxBytes != tc.want || offer.Available != (size <= tc.want) {
+						t.Fatalf("size %d: offer %+v", size, offer)
+					}
+				}
+				if count != 2 {
+					t.Fatalf("expected two PDF offers, got %d", count)
+				}
+			}
+		})
+	}
+}
