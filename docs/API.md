@@ -1347,12 +1347,58 @@ A durable cleanup task retries interrupted deletions. There is no quarantine
 or customer link to the staged bytes. Only admitted files proceed to normal
 storage. Internal job metadata follows the server's normal retention policy.
 
+## STEP hole recognition
+
+Use `operation=convert` with a STEP or STP file and `target=glb`. The
+`cad-convert` worker includes an optional hole inventory in the GLB JSON
+chunk at `asset.extras.features`. CAD Diff includes this inventory in its
+GLB and in the `features` field of the JSON report. Both paths use the
+existing STEP import. No extra job or request parameter is required.
+
+Use the CAD worker pinned by this checkout (`git-a81fb62fa25f`) or a later
+build with feature support. On Standalone, check the [worker packages](#local-worker-packages)
+for `cad` (one model) and `cad-diff` (two revisions). Older workers, older
+files and outputs near the size limit may omit the inventory.
+
+`features.version` is 1. A `status` of `limit` or `unavailable` means no
+inventory was produced. For `ok`, `holes` lists recognized cylindrical bores
+in the single model or the aligned new revision. All positions use the
+Z-up CAD frame in millimetres. To overlay these on raw GLB vertex data,
+subtract `asset.extras.mesh_origin_mm` from points, then convert to
+Y-up metres. The node translation restores the offset in world space.
+
+| Hole field | Meaning |
+|---|---|
+| `body` | One-based solid occurrence within the corresponding STEP file |
+| `type` | `through` or `blind` with a flat bottom |
+| `diameter_mm`, `depth_mm` | Diameter and length of the cylindrical wall |
+| `start_mm`, `end_mm` | XYZ endpoints. Blind holes start at the opening. Through holes use a positive dominant axis component. |
+| `axis` | Unit direction vector from start to end |
+
+Comparisons include `features.before` and `features.changes`. Each change
+references zero-based indexes `before` and `after` in `before` and `holes`,
+respectively. A missing counterpart is `null`. The `fields` array lists
+`diameter`, `depth`, `type`, `direction`, `position`, `added` or `removed`.
+A new hole removes material. This makes the hole list and the coloured
+material layers complementary.
+
+Matching is geometric. Like-sized parallel holes within one diameter
+can be paired as a move. Ambiguous matches appear as separate removals
+and additions. Two unrelated cuts can look like a move. Review changes
+against the highlighted model.
+
+The inventory covers complete circular rims bounded by perpendicular
+planes, with at most 256 recognized holes per input. It can omit chamfers,
+threads, countersinks, compound or intersecting cuts and non-analytic
+surfaces. A cylindrical segment can be measured independently of other
+features that share its axis. An empty inventory does not rule out holes.
+
 ## Compare STEP revisions
 
 Enable the optional `cad-diff` worker and check `operations.compare.cad.pairs`
 in `GET /v1/formats`. Older workers also advertise this pair but accept
 only single-solid parts. For assemblies, use the CAD worker pinned by this
-checkout (`git-9c2eecd10447`) or a later build with assembly support.
+checkout or a build with assembly support (introduced in `git-9c2eecd10447`).
 
 On Standalone, an administrator can open the [local worker catalog](#local-worker-packages)
 with `GET /v1/system/worker-packages`. For the `cad-diff` profile, check that
