@@ -160,7 +160,7 @@ func sweepReleasedStaging(ctx context.Context, pool *pgxpool.Pool, store objectS
 	}
 	rows, err := pool.Query(ctx, `
 		SELECT id, attempt_deadline, EXISTS (
-         SELECT 1 FROM jobs WHERE jobs.id=worker_slot_holds.job_id AND jobs.preview IS NOT NULL)
+         SELECT 1 FROM jobs WHERE jobs.id=worker_slot_holds.job_id AND (jobs.preview IS NOT NULL OR jobs.operation='compare'))
 		FROM worker_slot_holds
 		WHERE released_at IS NOT NULL
 		  AND staging_removed_at IS NULL

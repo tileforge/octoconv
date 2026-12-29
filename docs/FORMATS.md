@@ -53,6 +53,11 @@ With the optional `document-pdf` profile, `operation=pdf` accepts PDF inputs
 and produces a PDF (merge, extract or rotate) or a ZIP of individual pages
 (split). See [PDF tools](API.md#pdf-tools) for ordered multipart examples.
 
+## CAD comparison
+
+The optional `cad-diff` role compares two STEP files and returns GLB, JSON
+and PNG together. See [revision order and alignment](API.md#compare-step-revisions).
+
 ## Word templates
 
 The optional `document-template` role fills DOCX using a JSON object file

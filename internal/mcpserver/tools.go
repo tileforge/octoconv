@@ -64,6 +64,7 @@ func classifyAPIError(err error) error {
 
 // ConvertFileInput is the input to the convert_file tool.
 type ConvertFileInput struct {
+	RevisionPath string         `json:"revision_path,omitempty" jsonschema:"For compare only. Set path to the original STEP and revision_path to the new STEP, target_format to glb, and optionally opts.align to true for rigid alignment. get_job_status returns the report and preview."`
 	DataPath     string         `json:"data_path,omitempty" jsonschema:"For operation template, path to a JSON object file. Pass the DOCX template in path and set target_format to docx or pdf."`
 	ImagePaths   []string       `json:"image_paths,omitempty" jsonschema:"Optional local PNG or JPEG files for operation template. Match each basename to its value in the JSON data."`
 	Preview      map[string]any `json:"preview,omitempty" jsonschema:"optional conversion previews. Set enabled to true, sizes to up to three edges from 64 to 1280, format to webp or png, and animated to true only for video. Retrieve extra files with get_job_status."`
@@ -112,6 +113,18 @@ func convertFileHandler(c *Client) mcp.ToolHandlerFor[ConvertFileInput, ConvertF
 		if err != nil {
 			return nil, ConvertFileOutput{}, err
 		}
+		var revision string
+		if in.Operation == "compare" {
+			if in.RevisionPath == "" {
+				return nil, ConvertFileOutput{}, errors.New("compare requires revision_path")
+			}
+			revision, err = sanitizeInputPath(in.RevisionPath)
+			if err != nil {
+				return nil, ConvertFileOutput{}, err
+			}
+		} else if in.RevisionPath != "" {
+			return nil, ConvertFileOutput{}, errors.New("revision_path requires compare")
+		}
 		var rawOpts string
 		if len(in.Opts) > 0 {
 			b, err := json.Marshal(in.Opts)
@@ -126,6 +139,7 @@ func convertFileHandler(c *Client) mcp.ToolHandlerFor[ConvertFileInput, ConvertF
 		result, err := c.ConvertBlocking(ctx, CreateRequest{
 			Preview:       in.Preview,
 			TemplateFiles: files,
+			RevisionPath:  revision,
 			FilePath:      path,
 			Operation:     in.Operation,
 			Target:        in.TargetFormat,

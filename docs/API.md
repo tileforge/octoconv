@@ -1347,6 +1347,47 @@ A durable cleanup task retries interrupted deletions. There is no quarantine
 or customer link to the staged bytes. Only admitted files proceed to normal
 storage. Internal job metadata follows the server's normal retention policy.
 
+## Compare STEP revisions
+
+Enable the optional `cad-diff` worker and check `operations.compare.cad.pairs`
+in `GET /v1/formats`. Submit exactly two STEP or STP files, original first.
+Filenames can match. Both files together must fit the STEP limit of 63 MiB
+and any lower limit configured for this installation.
+
+```sh
+curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
+  -F operation=compare -F target=glb \
+  -F file=@original.step -F file=@revision.stp "$OCTOCONV_URL/v1/jobs"
+```
+
+Each model must contain one valid closed solid. Open shells and multi-solid
+assemblies are unsupported. Original coordinates are preserved by default.
+For automatic rigid alignment, add `-F 'opts={"align":true}'`. Check the
+reported transform when the part has symmetries or major changes. The
+algorithm can choose among several plausible positions.
+
+Poll `GET /v1/jobs/{id}?include=operation`. Select results in `outputs` by role.
+All three files belong to the same successful comparison.
+
+| Role | File | Contents |
+|---|---|---|
+| `primary` | GLB | Common material in grey, additions in green and removals in red. Empty layers are omitted. |
+| `preview` | PNG | A 1440 × 1440 projection with the same colours. |
+| `report` | JSON | Version 1, original volumes and bounds, alignment, volumes by region and net change. |
+
+`added_mm3` measures the revision outside the original. `removed_mm3` measures
+the original outside the revision. `net_mm3` is their difference. A moved
+hole can have zero net change while `changed` is true. `common_mm3` is
+the intersection. Each region in `added` and `removed` has `volume_mm3` and
+`bounds_mm` in minimum and maximum XYZ order. `before` and `after` describe
+the input files. `after_to_before` is a row-major 3 × 4 matrix applied to
+the revision in millimetres. `aligned_after_bounds_mm` describes the result.
+To preserve fine details far from the world origin, vertices are stored
+relative to `mesh_origin_mm`. Each GLB node translates its vertices back into
+world space in metres with Y up. Both input bounds and all region bounds
+remain in millimetres. A STEP import error or a model with multiple solids
+fails the comparison with `cad_unreadable`.
+
 ## Word templates
 
 Enable the `document-template` profile. Check `operations.template.document.pairs`

@@ -606,10 +606,11 @@ func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemp
 		}
 		var status, source, target, engine string
 		var snapshotID *uuid.UUID
+		var operation string
 		var previewRaw []byte
 		if err := tx.QueryRow(ctx, `
-			SELECT status, COALESCE(source_format, ''), target_format, engine, workflow_snapshot_id, preview
-			FROM jobs WHERE id = $1`, jobID).Scan(&status, &source, &target, &engine, &snapshotID, &previewRaw); err != nil {
+			SELECT status, COALESCE(source_format, ''), target_format, engine, workflow_snapshot_id, preview, operation
+			FROM jobs WHERE id = $1`, jobID).Scan(&status, &source, &target, &engine, &snapshotID, &previewRaw, &operation); err != nil {
 			return fmt.Errorf("read job: %w", err)
 		}
 		var stepID uuid.UUID
@@ -678,6 +679,9 @@ func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemp
 			wantFormat = "zip"
 		}
 		role := ""
+		if operation == CompareOperation && (snapshotID != nil || extracting || limitEngine != convert.EngineCAD || !ComparePair(source, target)) {
+			return &completeFailure{status: http.StatusConflict, code: "artifact_rejected"}
+		}
 		if limitEngine == convert.EngineProbe {
 			role = jobs.OutputRoleReport
 		} else if limitEngine == convert.EngineCAD && len(arts) == 2 {
@@ -688,6 +692,10 @@ func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemp
 		}
 		maxOut := protocolOutputLimit(limitEngine, wantFormat)
 		pieces, matched := matchCompleteArtifacts(role, arts, wantFormat, maxOut)
+		if operation == CompareOperation {
+			pieces, matched = matchCompareArtifacts(arts, maxOut)
+			dropExtra = 3
+		}
 		if !matched {
 			return &completeFailure{status: http.StatusConflict, code: "artifact_rejected"}
 		}
@@ -874,12 +882,18 @@ func (h *Handler) copyMatched(ctx context.Context, tx pgx.Tx, src, dst, sourceFo
 	if err != nil {
 		return 0, &completeFailure{status: http.StatusInternalServerError, code: "invalid_message"}
 	}
+	// On transient read failures the caller only knows about earlier copies.
+	// Discard this uncommitted object too, keeping the original retry response.
+	verificationFailure := func() (int64, error) {
+		_ = h.removeUnnamedCopy(ctx, tx, dst)
+		return 0, &completeFailure{status: http.StatusInternalServerError, code: "invalid_message"}
+	}
 	gotSize, err := h.store.ObjectSize(ctx, dst)
 	if errors.Is(err, storage.ErrNotFound) {
 		return 0, h.rejectCopied(ctx, tx, dst)
 	}
 	if err != nil {
-		return 0, &completeFailure{status: http.StatusInternalServerError, code: "invalid_message"}
+		return verificationFailure()
 	}
 	if gotSize > maxOut || gotSize != size {
 		return 0, h.rejectCopied(ctx, tx, dst)
@@ -889,11 +903,11 @@ func (h *Handler) copyMatched(ctx context.Context, tx pgx.Tx, src, dst, sourceFo
 		return 0, h.rejectCopied(ctx, tx, dst)
 	}
 	if err != nil {
-		return 0, &completeFailure{status: http.StatusInternalServerError, code: "invalid_message"}
+		return verificationFailure()
 	}
 	valid, err := verifyArtifact(rc, art, sourceFormat, size)
 	if err != nil {
-		return 0, &completeFailure{status: http.StatusInternalServerError, code: "invalid_message"}
+		return verificationFailure()
 	}
 	if !valid {
 		return 0, h.rejectCopied(ctx, tx, dst)
@@ -939,19 +953,11 @@ func (h *Handler) acceptCopied(ctx context.Context, tx *jobs.ProtocolTx, jobID, 
 		SizeBytes:   gotSizes[0],
 		ContentType: pieces[0].ContentType,
 	}
-	if len(pieces) == 1 {
-		return h.jobsRepo.AcceptProtocol(ctx, tx, jobID, attemptID, out, optional...)
+	for i := 1; i < len(pieces); i++ {
+		piece := pieces[i]
+		optional = append(optional, jobs.Output{Ordinal: i, ObjectKey: dsts[i], Filename: piece.Role + "." + piece.Format, Format: piece.Format, SizeBytes: gotSizes[i], ContentType: piece.ContentType, Role: piece.Role})
 	}
-	extra := jobs.Output{
-		Ordinal:     1,
-		ObjectKey:   dsts[1],
-		Filename:    pieces[1].Role + ".json",
-		Format:      pieces[1].Format,
-		SizeBytes:   gotSizes[1],
-		ContentType: pieces[1].ContentType,
-		Role:        pieces[1].Role,
-	}
-	return h.jobsRepo.AcceptProtocol(ctx, tx, jobID, attemptID, out, extra)
+	return h.jobsRepo.AcceptProtocol(ctx, tx, jobID, attemptID, out, optional...)
 }
 
 // The approved manifest can change while a render is running. Honor only
@@ -1962,7 +1968,7 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 	}
 	preview := previewCapability(capabilityID)
 	cadDigest := capabilityID == "octoconv.render.cad" && (sess.ManifestSHA != "" || capabilityVersion >= 3)
-	if (preview || cadDigest || capabilityID == TemplateCapability || capabilityID == PDFCapability || capabilityID == StoryboardCapability) && sess.ManifestSHA != digest {
+	if (preview || cadDigest || capabilityID == CompareCapability || capabilityID == TemplateCapability || capabilityID == PDFCapability || capabilityID == StoryboardCapability) && sess.ManifestSHA != digest {
 		wire := emptyPull(cancelIDs)
 		wire.Control.Drain = true
 		return claimDecision{wire: wire, emptyNow: true}, nil
@@ -2085,7 +2091,7 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 	if capabilityID == AntivirusCapability && (snapshotID != nil || clientID != nil || outputFormat != "json") {
 		return claimDecision{skipID: jobID}, nil
 	}
-	if (capabilityID == PDFCapability || capabilityID == TemplateCapability) && (!usesOrdered || snapshotID != nil) {
+	if (capabilityID == PDFCapability || capabilityID == TemplateCapability || capabilityID == CompareCapability) && (!usesOrdered || snapshotID != nil) {
 		return deferOrderedClaim(ctx, tx, jobID, capabilityID)
 	}
 	archiveInputs := engine == convert.EngineArchive
@@ -2211,6 +2217,12 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 		isolated := earlyEngine == "antivirus" && inputFormat == "file" && inputKey == "scan-staging/"+jobID.String()
 		if !isolated || earlyExtracting || !validScanOptions(parameterSchema, earlyOpts) {
 			return claimDecision{skipID: jobID}, nil
+		}
+	}
+	if capabilityID == CompareCapability {
+		params, err := assignmentParameters(earlyOpts)
+		if err != nil || earlyExtracting || earlyEngine != engine || !ComparePair(inputFormat, outputFormat) || len(params) > 0 && !ValidCompareOptions(params) {
+			return deferOrderedClaim(ctx, tx, jobID, capabilityID)
 		}
 	}
 	if capabilityID == TemplateCapability {
@@ -2375,6 +2387,13 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 			Role: role, Ordinal: 1, Format: "json", Href: url,
 		})
 	}
+	if capabilityID == CompareCapability {
+		url, err := h.store.PresignPut(ctx, storage.AttemptOutputKey(attemptID, 2), putTTL)
+		if err != nil {
+			return claimDecision{}, fmt.Errorf("presign comparison preview: %w", err)
+		}
+		outputs = append(outputs, fileLinkWire{Role: jobs.OutputRolePreview, Ordinal: 2, Format: "png", Href: url})
+	}
 	if packOutputsAreZip(jobEngine, snapshotID, optsRaw) {
 		outputFormat = "zip"
 		if len(outputs) > 0 {
@@ -2470,7 +2489,7 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 }
 
 func claimSecondaryOutputRole(ctx context.Context, tx pgx.Tx, engine, capability string, version int) (string, error) {
-	if engine == convert.EngineProbe {
+	if engine == convert.EngineProbe || (engine == convert.EngineCAD && capability == CompareCapability && version == 1) {
 		return jobs.OutputRoleReport, nil
 	}
 	if engine != convert.EngineCAD || capability != "octoconv.render.cad" || (version != 2 && version != 3) {

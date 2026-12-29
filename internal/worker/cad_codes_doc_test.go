@@ -370,13 +370,16 @@ func TestCADCodesDocMatchesTheMapping(t *testing.T) {
 	}
 
 	outputs := cadCodesOutputs(t, doc)
-	for _, role := range []string{jobs.OutputRolePrimary, jobs.OutputRoleMeasurements} {
+	// The protocol-only STEP comparison adds a JSON report and PNG preview.
+	roles := map[string]bool{jobs.OutputRolePrimary: true, jobs.OutputRoleMeasurements: true,
+		jobs.OutputRoleReport: true, jobs.OutputRolePreview: true}
+	for role := range roles {
 		if !outputs[role] {
 			t.Errorf("the Outputs table of docs/CAD.md has no row for role %q", role)
 		}
 	}
 	for role := range outputs {
-		if role != jobs.OutputRolePrimary && role != jobs.OutputRoleMeasurements {
+		if !roles[role] {
 			t.Errorf("the Outputs table of docs/CAD.md lists role %q, which a cad job does not write", role)
 		}
 	}

@@ -1,16 +1,15 @@
 # CAD class
 
-The `cad` engine converts and previews 3D models (STEP, IGES, STL) and 2D drawings (DXF). A client uploads a
-file to `POST /v1/jobs` with a `target`, an optional `operation` (`convert` by default, or `render`) and
-optional `opts`, and reads the result from `GET /v1/jobs/{id}`. This document is the client contract of the
-class: what it accepts, what it returns, the limits it enforces and the codes it fails with. Tests in
-`internal/convert` and `internal/worker` hold every table here equal to the code, in both directions.
+The `cad` engine converts and previews 3D models and 2D drawings. It also compares STEP revisions.
+Upload files to `POST /v1/jobs` with a `target` and optional `opts`. The default operation is `convert`.
+Use `render` for a preview or `compare` with two files for a comparison. Read the result from
+`GET /v1/jobs/{id}`. The operations available on a particular installation depend on its workers.
 
 ## Formats
 
 | format | aliases | operations |
 |---|---|---|
-| `step` | `stp` | `convert`, `render` |
+| `step` | `stp` | `convert`, `render`, `compare` |
 | `iges` | `igs` | `convert`, `render` |
 | `stl` | — | `convert`, `render` |
 | `dxf` | — | `convert`, `render` |
@@ -27,6 +26,7 @@ A DWG whose header is `AC10` plus two digits is format `dwg`. A pre-R2.5 signatu
 | `convert` | `step` | `stl` |
 | `convert` | `iges` | `stl` |
 | `convert` | `step` | `glb` |
+| `compare` | `step` | `glb` |
 | `convert` | `iges` | `glb` |
 | `convert` | `stl` | `glb` |
 | `convert` | `dxf` | `svg` |
@@ -40,7 +40,7 @@ A DWG whose header is `AC10` plus two digits is format `dwg`. A pre-R2.5 signatu
 | `render` | `dxf` | `png` |
 | `render` | `dwg` | `png` |
 
-The `glb` target appears in `GET /v1/formats` when the v2 CAD conversion manifest is approved.
+The `compare` pair requires the separate `cad-diff` profile. For `convert`, the `glb` target appears in `GET /v1/formats` when the v2 CAD conversion manifest is approved.
 It produces a self-contained glTF 2.0 binary with world-space solids, STEP face colors when
 available and a 64 MiB output limit. Coordinates are in metres with Y up. STL files form a single node, even with disconnected parts. Each coordinate
 is interpreted as one millimetre. Measurements in the viewer are approximate distances
@@ -140,6 +140,7 @@ The annotation font is the embedded Go Regular font. DXF drawings retain their o
 | operation | format | accepted options |
 |---|---|---|
 | `convert` | `step` | `quality` |
+| `compare` | `step` | `align` |
 | `convert` | `iges` | `quality` |
 | `convert` | `stl` | — |
 | `convert` | `dxf` | `layout` |
@@ -178,11 +179,19 @@ The worker draws one unannotated technical frame from the final mesh after impor
 
 The draft is separate from `outputs`. It expires after 60 seconds and the protocol reconciler removes expired objects. A draft failure does not change the requested mode, dimensions, measurements or the final checks. Progressive jobs spend extra time on a second draw.
 
+## Compare STEP revisions
+
+The optional `cad-diff` role accepts `operation=compare` and `target=glb`
+with two single-solid STEP files. The only option is a boolean `align`,
+off by default. See [input order, limitations and report fields](API.md#compare-step-revisions).
+
 ## Outputs
 
 | role | format | when |
 |---|---|---|
-| `primary` | the requested target: `stl` or `glb` for a 3D `convert`, `svg` or `pdf` for a DXF `convert`, `svg`, `pdf` or `png` for a DWG `convert`, `png` for every `render` | every successful job |
+| `report` | `json` | every successful `compare` |
+| `preview` | `png` | every successful `compare` |
+| `primary` | `glb` for a `compare`, the requested target: `stl` or `glb` for a 3D `convert`, `svg` or `pdf` for a DXF `convert`, `svg`, `pdf` or `png` for a DWG `convert`, `png` for every `render` | every successful job |
 | `measurements` | `json`, the document of docs/MEASUREMENTS.md | optional on a successful `render` |
 
 For STEP, IGES and STL renders, the scheduler supplies a second upload link when the approved
@@ -198,7 +207,7 @@ and drawing renders.
 
 ## Stages
 
-A `cad` job reports its stage through `GET /v1/jobs/{id}` and progress snapshots on
+CAD comparisons report job status without individual stage events. A `convert` or `render` job reports its stage through `GET /v1/jobs/{id}` and progress snapshots on
 `GET /v1/jobs/{id}/events`. CAD jobs do not support progress webhooks. Each snapshot includes
 the stage name (`stage`), its one-based position (`stage_index`) and the route length
 (`stage_count`). Other engines omit those fields. For CAD, `progress_pct` and `eta_seconds`

@@ -563,6 +563,7 @@ included. The optional profiles use these capabilities.
 | `pandoc-render` | Preview of Markdown, reStructuredText, Org and EPUB |
 | `tectonic-render` | LaTeX preview, including supporting files |
 | `document` | LibreOffice conversions between Office and OpenDocument formats and PDF export |
+| `cad-diff` | [Compare two STEP revisions and inspect changed volumes](../../docs/API.md#compare-step-revisions) |
 | `cad` | Four independent workers for 3D conversion, 3D previews, drawing conversion and drawing previews |
 | `audio` | Local transcription with the worker's packaged model |
 | `av` | Audio and video conversion |
