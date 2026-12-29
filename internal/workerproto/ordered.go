@@ -24,6 +24,7 @@ func (m Match) MatchesPDF() bool {
 // OrderedInputs describes one repeated source port. Jobs own the order.
 // A legacy engine or an unrecognised manifest cannot independently opt in.
 type OrderedInputs struct {
+	template bool
 	Format   string
 	Min, Max int
 	MaxBytes int64
@@ -33,6 +34,9 @@ func (m Match) OrderedInputs() (OrderedInputs, bool) {
 	return orderedPort(m.CapabilityID, m.CapabilityVersion, m.LegacyEngine)
 }
 func orderedPort(id string, version int, engine string) (OrderedInputs, bool) {
+	if id == TemplateCapability && version == 1 && engine == convert.EngineDocument {
+		return OrderedInputs{template: true, Format: "docx", Min: 2, Max: 2 + MaxTemplateImages, MaxBytes: 50 << 20}, true
+	}
 	if id == PDFCapability && version == 1 && engine == convert.EngineDocument {
 		return OrderedInputs{Format: "pdf", Min: 1, Max: convert.MaxPDFInputs, MaxBytes: 100 << 20}, true
 	}
@@ -43,8 +47,16 @@ func (p OrderedInputs) accepts(rows []storedJobInput) bool {
 	if len(rows) < p.Min || len(rows) > p.Max {
 		return false
 	}
+	seen := map[string]bool{}
 	for i, row := range rows {
-		if row.Ordinal != i || row.Format != p.Format || row.Key == "" {
+		expected := p.FormatAt(i, row.Filename)
+		if p.template && i >= 2 {
+			if row.Filename == "" || seen[row.Filename] {
+				return false
+			}
+			seen[row.Filename] = true
+		}
+		if row.Ordinal != i || expected == "" || row.Format != expected || row.Key == "" {
 			return false
 		}
 	}
@@ -52,7 +64,7 @@ func (p OrderedInputs) accepts(rows []storedJobInput) bool {
 }
 
 func (p OrderedInputs) load(ctx context.Context, tx pgx.Tx, id uuid.UUID) ([]storedJobInput, bool, error) {
-	rows, err := tx.Query(ctx, `SELECT ordinal, object_key, COALESCE(format,'') FROM job_inputs
+	rows, err := tx.Query(ctx, `SELECT ordinal, object_key, COALESCE(format,''), COALESCE(filename,'') FROM job_inputs
   WHERE job_id=$1 ORDER BY ordinal LIMIT $2`, id, p.Max+1)
 	if err != nil {
 		return nil, false, err
@@ -61,7 +73,7 @@ func (p OrderedInputs) load(ctx context.Context, tx pgx.Tx, id uuid.UUID) ([]sto
 	inputs := make([]storedJobInput, 0, p.Max)
 	for rows.Next() {
 		var src storedJobInput
-		if err := rows.Scan(&src.Ordinal, &src.Key, &src.Format); err != nil {
+		if err := rows.Scan(&src.Ordinal, &src.Key, &src.Format, &src.Filename); err != nil {
 			return nil, false, err
 		}
 		inputs = append(inputs, src)
@@ -83,9 +95,9 @@ func pdfAssignmentOK(raw, schema []byte, target string, n int) bool {
 // A replacement manifest can narrow its parameter schema while jobs are
 // queued. Keep the job eligible for a later approval, but let the next pull
 // advance beyond the same 32 rows. No slot or attempt has been reserved.
-func deferPDFClaim(ctx context.Context, tx pgx.Tx, id uuid.UUID) (claimDecision, error) {
+func deferOrderedClaim(ctx context.Context, tx pgx.Tx, id uuid.UUID, capability string) (claimDecision, error) {
 	_, err := tx.Exec(ctx, `UPDATE jobs SET not_before=now()+interval '30 seconds'
-  WHERE id=$1 AND status='queued' AND capability_id=$2`, id, PDFCapability)
+  WHERE id=$1 AND status='queued' AND capability_id=$2`, id, capability)
 	if err != nil {
 		return claimDecision{}, err
 	}

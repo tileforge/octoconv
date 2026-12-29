@@ -252,6 +252,7 @@ func (e *TimeoutError) Error() string {
 // positional string: five interchangeable strings in a row is already a
 // signature where a transposed pair compiles and does the wrong thing.
 type CreateRequest struct {
+	TemplateFiles []string
 	Preview       map[string]any
 	FilePath      string
 	Operation     string
@@ -271,12 +272,18 @@ func (c *Client) CreateJob(ctx context.Context, req CreateRequest) (string, erro
 
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
-	fw, err := mw.CreateFormFile(formFieldFile, filepath.Base(filePath))
-	if err != nil {
-		return "", fmt.Errorf("build multipart request: %w", err)
-	}
-	if _, err := io.Copy(fw, f); err != nil {
-		return "", fmt.Errorf("build multipart request: %w", err)
+	if operation == "template" {
+		if err := writeTemplateParts(mw, f, req.TemplateFiles); err != nil {
+			return "", err
+		}
+	} else {
+		fw, err := mw.CreateFormFile(formFieldFile, filepath.Base(filePath))
+		if err != nil {
+			return "", fmt.Errorf("build multipart request: %w", err)
+		}
+		if _, err := io.Copy(fw, f); err != nil {
+			return "", fmt.Errorf("build multipart request: %w", err)
+		}
 	}
 	if req.Preview != nil {
 		data, err := json.Marshal(req.Preview)

@@ -379,7 +379,7 @@ components:
         folder_id: {type: string, description: Empty matches every folder except for move rules which require a destination.}
         enabled: {type: boolean}
         source: {type: string}
-        operation: {type: string, description: convert, render, storyboard, pdf or sanitize. Empty for a workflow.}
+        operation: {type: string, description: "Allowed operations are convert, render, storyboard and sanitize. Empty for a workflow."}
         target: {type: string}
         workflow: {type: string, description: Granted name@version or empty for a single operation.}
     AutomationRun:
@@ -838,8 +838,8 @@ components:
           $ref: '#/components/schemas/ConversionPreview'
         operation:
           type: string
-          enum: [render, storyboard, pdf]
-          description: Identifies non-CAD PNG previews (render). Video storyboards and PDF tools report their operation only with the include=operation query parameter.
+          enum: [render, storyboard, pdf, template]
+          description: Identifies non-CAD PNG previews (render). Video storyboards, templates and PDF tools report their operation only with the include=operation query parameter.
         correlation_id:
           type: string
           maxLength: 128
@@ -2065,11 +2065,11 @@ paths:
                     generated single-file signature for a server that still
                     accepts exactly what it always did. Both branches are true
                     of this endpoint. The FIRST part is the document and decides
-                    the conversion, and any further parts
-                    are attachments stored beside it under their own names --
-                    which is how a LaTeX project's \input and \addbibresource
-                    resolve. The tex engine, archives and PDF merges accept
-                    multiple file parts. For PDF merges repeat file 2 to 32
+                    the conversion. For template, send one DOCX, one JSON
+                    object file and up to 12 uniquely named PNG or JPEG files,
+                    in that order. Maximum 50 MiB combined, 2 MiB of JSON and
+                    8 MiB per image. TeX projects store their attachments
+                    beside the main file. For PDF merges repeat file 2 to 32
                     times in the desired page order. PDF names may repeat.
                     Other operations reject extra files with 422. Archive
                     file parts are members of one ZIP, not attachments of a
@@ -2152,6 +2152,12 @@ paths:
                     omitted or empty; compared exactly, no trimming, no
                     case-folding. The currently available set is discoverable
                     via the operations key of GET /v1/formats.
+
+                    "template" fills a DOCX using the second file (JSON).
+                    Select docx or pdf as target. Use additional file parts
+                    for pictures, referenced by exact basename. Do not send
+                    options, a preset or an automatic preview. An optional
+                    scan applies to every input. See docs/API.md#word-templates.
 
                     "pdf" requires opts.action. Choose merge for 2 to 32 ordered
                     PDFs, extract for a page range, or rotate with angle 90, 180
@@ -3675,7 +3681,7 @@ paths:
             format: uuid
         - name: include
           in: query
-          description: Include operation for storyboard and PDF tools jobs. By default only non-CAD render previews return operation.
+          description: Include operation for storyboard, template and PDF tools jobs. By default only non-CAD render previews return operation.
           schema: {type: string, enum: [operation]}
       responses:
         "200":

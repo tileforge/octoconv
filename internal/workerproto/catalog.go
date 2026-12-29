@@ -434,6 +434,17 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 		parsed.legacyOp = cap.Legacy.Operation
 		parsed.legacyEngine = cap.Legacy.Engine
 	}
+	template := parsed.id == TemplateCapability
+	if template || parsed.clientOperation == TemplateOperation || parsed.legacyOp == TemplateOperation {
+		match := Match{CapabilityID: parsed.id, CapabilityVersion: parsed.version, ClientOperation: parsed.clientOperation,
+			LegacyEngine: parsed.legacyEngine, LegacyOperation: parsed.legacyOp}
+		policy, ok := match.OrderedInputs()
+		validIn := len(inputs) == 1 && inputs[0].min == policy.Min && inputs[0].max == policy.Max
+		validOut := len(outputs) == 1 && outputs[0].role == "primary" && outputs[0].min == 1 && outputs[0].max == 1
+		if !ok || !match.MatchesTemplate() || !validIn || !validOut || len(cap.Formats) != 2 || schema.Validate(map[string]any{}) != nil {
+			return parsedManifest{}, errors.New("approve manifest: invalid template capability")
+		}
+	}
 	pdf := parsed.id == PDFCapability
 	if pdf || parsed.clientOperation == convert.OperationPDF || parsed.legacyOp == convert.OperationPDF {
 		match := Match{CapabilityID: parsed.id, CapabilityVersion: parsed.version, ClientOperation: parsed.clientOperation,
@@ -492,7 +503,11 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 		if target == "glb" && (parsed.id != "octoconv.convert.cad" || parsed.version != 2 || parsed.legacyOp != convert.OperationConvert || parsed.clientOperation != convert.OperationConvert || parsed.legacyEngine != convert.EngineCAD) {
 			return parsedManifest{}, errors.New("approve manifest: invalid CAD model capability")
 		}
-		if pdf {
+		if template {
+			if !TemplatePair(source, target) {
+				return parsedManifest{}, errors.New("approve manifest: invalid template pair")
+			}
+		} else if pdf {
 			if !PDFPair(source, target) {
 				return parsedManifest{}, errors.New("approve manifest: invalid PDF tools pair")
 			}

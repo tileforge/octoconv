@@ -357,6 +357,16 @@ func (s *Server) availableOperations(ctx context.Context, clientID uuid.UUID, de
 			}
 		}
 	}
+	if detected == "docx" {
+		if match, ready, err := s.templateWorker(ctx, detected, "pdf"); err == nil && ready {
+			policy, _ := match.OrderedInputs()
+			for _, target := range []string{"docx", "pdf"} {
+				pending = append(pending, pendingOffer{operation: workerproto.TemplateOperation, target: target,
+					engine: convert.EngineDocument, orderedLimit: policy.MaxBytes})
+			}
+			engines[convert.EngineDocument] = true
+		}
+	}
 	if detected == "pdf" {
 		if match, ready, err := s.pdfTools(ctx, detected, "pdf"); err == nil && ready {
 			policy, _ := match.OrderedInputs()
@@ -417,7 +427,7 @@ func (s *Server) availableOperations(ctx context.Context, clientID uuid.UUID, de
 			maxBytes = limit
 		}
 		estimateSource := estimateSourceFor(p.engine, secs)
-		if p.operation == convert.OperationPDF || p.operation == convert.OperationStoryboard || (p.operation == convert.OperationRender && p.engine != convert.EngineCAD) {
+		if p.operation == workerproto.TemplateOperation || p.operation == convert.OperationPDF || p.operation == convert.OperationStoryboard || (p.operation == convert.OperationRender && p.engine != convert.EngineCAD) {
 			// Timing measurements for conversions do not cover the preview path.
 			estimateSource = EstimateSourceUnmeasured
 		}

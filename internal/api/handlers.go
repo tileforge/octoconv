@@ -641,7 +641,7 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 	// points at GET /v1/formats for the current list -- it does not itself
 	// enumerate operations, which stays the responsibility of that
 	// authenticated endpoint (T-57-16).
-	if operation != convert.OperationPDF && operation != convert.OperationStoryboard && !convert.Default.IsKnownOperation(operation) {
+	if operation != workerproto.TemplateOperation && operation != convert.OperationPDF && operation != convert.OperationStoryboard && !convert.Default.IsKnownOperation(operation) {
 		writeError(w, http.StatusUnprocessableEntity, errcode.UnsupportedOperation,
 			"unsupported operation: "+operation+" -- see GET /v1/formats for supported operations")
 		return
@@ -765,7 +765,7 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 	// becomes a file on disk in the worker.
 	names := map[string]bool{filename: true}
 	totalBytes := header.Size
-	for _, a := range attachments {
+	for i, a := range attachments {
 		name, nerr := jobs.SafeInputFilename(rawPartFilename(a))
 		if nerr != nil {
 			log.Printf("content validation rejected: client_id=%s reason=unsafe_filename filename=%q", client.ID, a.Filename)
@@ -774,6 +774,15 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 			return
 		}
 		if ordered {
+			if match.MatchesTemplate() {
+				if names[name] || !validTemplatePart(a, policy.FormatAt(i+1, name)) {
+					writeError(w, 422, errcode.InvalidRequest, "expected a JSON object and optional uniquely named PNG or JPEG files")
+					return
+				}
+				names[name] = true
+				totalBytes += a.Size
+				continue
+			}
 			if !validOrderedPart(a, policy.Format) {
 				writeError(w, 422, errcode.InvalidRequest, "invalid file in ordered input")
 				return
@@ -960,6 +969,10 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 			rawOpts = ""
 		}
 	}
+	if operation == workerproto.TemplateOperation && rawOpts != "" && !emptyPreviewOptions(rawOpts) {
+		writeError(w, 422, errcode.InvalidOptions, "template settings belong in the JSON file")
+		return
+	}
 	if operation == convert.OperationPDF && (rawOpts == "" || rawOpts == "{}") {
 		writeError(w, 422, errcode.InvalidOptions, "PDF tools require an action")
 		return
@@ -972,6 +985,8 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 		}
 		var normalizedRaw []byte
 		switch {
+		case operation == workerproto.TemplateOperation:
+			normalizedRaw = []byte("{}")
 		case operation == convert.OperationPDF:
 			opts, parseErr := convert.ParsePDFOptions([]byte(rawOpts), target, len(attachments)+1)
 			if parseErr != nil {
@@ -1319,7 +1334,7 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 		}
 		partType := "application/octet-stream"
 		if ordered {
-			partType = convert.MIMEType(policy.Format)
+			partType = convert.MIMEType(policy.FormatAt(ordinal, name))
 		}
 		akey := storage.InputKey(jobID, ordinal, name)
 		uerr := func() error {
@@ -1335,7 +1350,7 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 			ObjectKey:   akey,
 			Filename:    name,
 			SizeBytes:   a.Size,
-			Format:      policy.Format,
+			Format:      policy.FormatAt(ordinal, name),
 			ContentType: partType,
 		})
 	}
@@ -2100,7 +2115,7 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 	_, extracting := job.Opts["archive_extraction"]
 	isPreview := job.Engine != "" && workerproto.PreviewEngine(job.Operation, job.SourceFormat, job.TargetFormat) == job.Engine
 	// Older clients validate the optional operation against a render-only enum.
-	includeOperation := (job.Operation == convert.OperationPDF || job.Operation == convert.OperationStoryboard) && r.URL.Query().Get("include") == "operation"
+	includeOperation := (job.Operation == workerproto.TemplateOperation || job.Operation == convert.OperationPDF || job.Operation == convert.OperationStoryboard) && r.URL.Query().Get("include") == "operation"
 	if !extracting && (isPreview || includeOperation) {
 		resp["operation"] = job.Operation
 	}

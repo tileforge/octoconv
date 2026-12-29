@@ -1962,7 +1962,7 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 	}
 	preview := previewCapability(capabilityID)
 	cadDigest := capabilityID == "octoconv.render.cad" && (sess.ManifestSHA != "" || capabilityVersion >= 3)
-	if (preview || cadDigest || capabilityID == PDFCapability || capabilityID == StoryboardCapability) && sess.ManifestSHA != digest {
+	if (preview || cadDigest || capabilityID == TemplateCapability || capabilityID == PDFCapability || capabilityID == StoryboardCapability) && sess.ManifestSHA != digest {
 		wire := emptyPull(cancelIDs)
 		wire.Control.Drain = true
 		return claimDecision{wire: wire, emptyNow: true}, nil
@@ -2085,8 +2085,8 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 	if capabilityID == AntivirusCapability && (snapshotID != nil || clientID != nil || outputFormat != "json") {
 		return claimDecision{skipID: jobID}, nil
 	}
-	if capabilityID == PDFCapability && (!usesOrdered || snapshotID != nil) {
-		return deferPDFClaim(ctx, tx, jobID)
+	if (capabilityID == PDFCapability || capabilityID == TemplateCapability) && (!usesOrdered || snapshotID != nil) {
+		return deferOrderedClaim(ctx, tx, jobID, capabilityID)
 	}
 	archiveInputs := engine == convert.EngineArchive
 	tectonicInputs := engine == convert.EngineTectonic
@@ -2162,7 +2162,7 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 		}
 		if !inputOK {
 			if usesOrdered {
-				return deferPDFClaim(ctx, tx, jobID)
+				return deferOrderedClaim(ctx, tx, jobID, capabilityID)
 			}
 			return claimDecision{skipID: jobID}, nil
 		}
@@ -2213,10 +2213,16 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 			return claimDecision{skipID: jobID}, nil
 		}
 	}
+	if capabilityID == TemplateCapability {
+		params, err := assignmentParameters(earlyOpts)
+		if err != nil || earlyExtracting || earlyEngine != engine || !TemplatePair(inputFormat, outputFormat) || len(params) > 0 {
+			return deferOrderedClaim(ctx, tx, jobID, capabilityID)
+		}
+	}
 	if capabilityID == PDFCapability {
 		invalid := earlyExtracting || earlyEngine != engine || !PDFPair(inputFormat, outputFormat)
 		if invalid || !pdfAssignmentOK(earlyOpts, parameterSchema, outputFormat, len(sources)) {
-			return deferPDFClaim(ctx, tx, jobID)
+			return deferOrderedClaim(ctx, tx, jobID, capabilityID)
 		}
 	}
 	if capabilityID == StoryboardCapability {
@@ -2433,6 +2439,9 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 		})
 	}
 	extensions := cadCacheExtensions(sess.ID, clientID, capabilityID, capabilityVersion, inputFormat, outputFormat)
+	if capabilityID == TemplateCapability {
+		extensions = templateExtensions(sources)
+	}
 	if len(previewRaw) > 0 && snapshotID == nil && !extracting && len(outputs) == 1 && extensions == nil {
 		extensions = h.previewLinks(ctx, attemptID, previewRaw, putTTL)
 	}

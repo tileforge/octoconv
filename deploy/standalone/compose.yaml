@@ -50,6 +50,7 @@ services:
       - tls-document:/provision/document
       - tls-document-render:/provision/document-render
       - tls-document-pdf:/provision/document-pdf
+      - tls-document-template:/provision/document-template
       - tls-imagepdf:/provision/imagepdf
       - tls-docparse:/provision/docparse
       - tls-antivirus:/provision/antivirus
@@ -94,6 +95,7 @@ services:
       - tls-document:/provision/document
       - tls-document-render:/provision/document-render
       - tls-document-pdf:/provision/document-pdf
+      - tls-document-template:/provision/document-template
       - tls-imagepdf:/provision/imagepdf
       - tls-docparse:/provision/docparse
       - tls-antivirus:/provision/antivirus
@@ -253,10 +255,10 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-725bc7e4956c"
+      OCTOCONV_WORKER_VERSION: "git-e2beb40318c4"
     profiles: [document]
     build:
-      context: https://github.com/tileforge/octoconv-worker-document.git#725bc7e4956c71cac3e6ce8e4cb8e84f44e9bd21
+      context: https://github.com/tileforge/octoconv-worker-document.git#e2beb40318c4119cbb58bea03e0148a2373b8c34
     entrypoint: ["/bin/sh", "/launcher", "worker", "DOCUMENT", "/usr/local/bin/document-worker"]
     read_only: true
     tmpfs:
@@ -270,6 +272,13 @@ services:
     profiles: [document-render]
     volumes:
       - tls-document-render:/identity:ro
+
+  document-template:
+    <<: *document-worker
+    profiles: [document-template]
+    mem_limit: 1g
+    volumes:
+      - tls-document-template:/identity:ro
 
   document-pdf:
     <<: *document-worker
@@ -669,6 +678,7 @@ volumes:
   tls-image-render:
   tls-document:
   tls-document-render:
+  tls-document-template:
   tls-document-pdf:
   tls-imagepdf:
   tls-antivirus:
