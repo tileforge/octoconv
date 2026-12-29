@@ -1350,7 +1350,17 @@ storage. Internal job metadata follows the server's normal retention policy.
 ## Compare STEP revisions
 
 Enable the optional `cad-diff` worker and check `operations.compare.cad.pairs`
-in `GET /v1/formats`. Submit exactly two STEP or STP files, original first.
+in `GET /v1/formats`. Older workers also advertise this pair but accept
+only single-solid parts. For assemblies, use the CAD worker pinned by this
+checkout (`git-9c2eecd10447`) or a later build with assembly support.
+
+On Standalone, an administrator can open the [local worker catalog](#local-worker-packages)
+with `GET /v1/system/worker-packages`. For the `cad-diff` profile, check that
+`current` matches `target` on the updated checkout. Update the worker if it
+still runs the earlier build. For remote workers, verify the deployed image
+against the [pinned CAD revision](../deploy/standalone/compose.yaml).
+
+Submit exactly two STEP or STP files, original first.
 Filenames can match. Both files together must fit the STEP limit of 63 MiB
 and any lower limit configured for this installation.
 
