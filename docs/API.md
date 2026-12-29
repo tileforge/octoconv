@@ -1372,8 +1372,13 @@ Y-up metres. The node translation restores the offset in world space.
 | `body` | One-based solid occurrence within the corresponding STEP file |
 | `type` | `through` or `blind` with a flat bottom |
 | `diameter_mm`, `depth_mm` | Diameter and length of the cylindrical wall |
-| `start_mm`, `end_mm` | XYZ endpoints. Blind holes start at the opening. Through holes use a positive dominant axis component. |
+| `start_mm`, `end_mm` | XYZ endpoints. Blind holes start at the opening. For through holes the dominant axis component is positive before alignment. |
 | `axis` | Unit direction vector from start to end |
+
+When alignment is enabled, the worker rotates the new revision's axis and
+transforms both endpoints with the model. A through hole can therefore have
+a negative dominant axis component in the comparison. Reversing a through
+hole's axis alone does not count as a change.
 
 Comparisons include `features.before` and `features.changes`. Each change
 references zero-based indexes `before` and `after` in `before` and `holes`,
