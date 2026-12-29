@@ -60,6 +60,8 @@ def recipes(services):
     for role in ("cad-convert", "cad-render", "caddraw-convert", "caddraw-render"):
         if not services.get(role, {}).get("build"):
             raise ValueError(f"{role}: missing CAD build")
+    if not services.get("av-storyboard", {}).get("build"):
+        raise ValueError("missing AV storyboard build")
     for family in RENDERERS:
         if not services.get(family, {}).get("build") or not services.get(family + "-render", {}).get("build"):
             raise ValueError(f"{family}: missing conversion or preview build")
@@ -71,6 +73,8 @@ def recipes(services):
         if role.endswith("-render") and role.removesuffix("-render") in RENDERERS:
             family = role.removesuffix("-render")
             name = "worker-" + family
+        if role == "av-storyboard":
+            family, name = "av", "worker-av"
         build = service["build"]
         expected = f"https://github.com/tileforge/octoconv-worker-{family}.git#"
         if (name not in TOOLS or not re.fullmatch(re.escape(expected) + "[0-9a-f]{40}", build["context"])):

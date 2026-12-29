@@ -554,6 +554,7 @@ included. The optional profiles use these capabilities.
 | `imagepdf` | A single PNG image to a one-page PDF |
 | `image-render` | PNG preview of JPG, PNG, WebP, HEIC and TIFF images |
 | `av-render` | Frame from an MP4, MOV, AVI, MKV or WebM video |
+| `av-storyboard` | [Video contact sheets, automatic posters and timestamp maps](../../docs/API.md#video-storyboards) |
 | `document-render` | Preview of DOCX, ODT, XLSX, ODS, PPTX and ODP |
 | `html-render` | HTML page preview |
 | `ocr-render` | PDF page preview without text recognition |

@@ -638,7 +638,7 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 	// points at GET /v1/formats for the current list -- it does not itself
 	// enumerate operations, which stays the responsibility of that
 	// authenticated endpoint (T-57-16).
-	if !convert.Default.IsKnownOperation(operation) {
+	if operation != convert.OperationStoryboard && !convert.Default.IsKnownOperation(operation) {
 		writeError(w, http.StatusUnprocessableEntity, errcode.UnsupportedOperation,
 			"unsupported operation: "+operation+" -- see GET /v1/formats for supported operations")
 		return
@@ -948,6 +948,17 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 		}
 		var normalizedRaw []byte
 		switch {
+		case operation == convert.OperationStoryboard:
+			opts, err := convert.ParseStoryboardOpts([]byte(rawOpts))
+			if err != nil {
+				writeError(w, 422, errcode.InvalidOptions, "invalid storyboard options")
+				return
+			}
+			normalizedRaw, err = json.Marshal(opts)
+			if err != nil {
+				writeError(w, 500, errcode.InternalError, "failed to normalize options")
+				return
+			}
 		case operation == convert.OperationRender && engine != convert.EngineCAD:
 			if !emptyPreviewOptions(rawOpts) {
 				writeError(w, http.StatusUnprocessableEntity, errcode.InvalidOptions, "preview jobs do not accept conversion options")
@@ -1661,6 +1672,13 @@ func normalizePairOpts(engine, operation, source, target, rawOpts string) (map[s
 	if len(rawOpts) > maxOptsBytes {
 		return nil, &pairOptsRefusal{status: http.StatusUnprocessableEntity, code: errcode.PayloadTooLarge, msg: "opts field too large"}
 	}
+	if operation == convert.OperationStoryboard {
+		opts, err := convert.ParseStoryboardOpts([]byte(rawOpts))
+		if err != nil {
+			return nil, &pairOptsRefusal{status: 422, code: errcode.InvalidOptions, msg: "invalid storyboard options"}
+		}
+		return opts, nil
+	}
 	if operation == convert.OperationRender && engine != convert.EngineCAD {
 		if !emptyPreviewOptions(rawOpts) {
 			return nil, &pairOptsRefusal{status: http.StatusUnprocessableEntity, code: errcode.InvalidOptions, msg: "preview jobs do not accept conversion options"}
@@ -2036,7 +2054,8 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 		resp["preview"] = json.RawMessage(job.Preview)
 	}
 	_, extracting := job.Opts["archive_extraction"]
-	if !extracting && job.Engine != "" && workerproto.PreviewEngine(job.Operation, job.SourceFormat, job.TargetFormat) == job.Engine {
+	isPreview := job.Engine != "" && workerproto.PreviewEngine(job.Operation, job.SourceFormat, job.TargetFormat) == job.Engine
+	if !extracting && (isPreview || job.Operation == convert.OperationStoryboard) {
 		resp["operation"] = job.Operation
 	}
 	// Echoed so the caller can VERIFY its value arrived, rather than assume

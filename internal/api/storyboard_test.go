@@ -1,0 +1,86 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"mime/multipart"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/tileforge/octoconv/internal/convert"
+	"github.com/tileforge/octoconv/internal/workerproto"
+)
+
+func TestStoryboardAdmission(t *testing.T) {
+	for _, tc := range []struct {
+		name, opts string
+		status     int
+	}{
+		{"scene", `{"selection":"scene","rows":2,"columns":3,"width":800,"timestamps":false}`, 202},
+		{"automatic", `{"selection":"auto"}`, 202},
+		{"defaults", "", 202},
+		{"no approval", "", 422}, {"legacy", "", 422}, {"wrong version", "", 422}, {"budget", "", 422},
+		{"invalid", `{"rows":0}`, 422}, {"unrelated", `{"timecode":10}`, 422}, {"duplicate", `{"width":640,"width":800}`, 422},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, store, q := &fakeRepo{}, &fakeStorage{}, &fakeQueue{}
+			srv, _ := newTestServer(repo, store, q)
+			match := workerproto.Match{CapabilityID: workerproto.StoryboardCapability, CapabilityVersion: 1,
+				ClientOperation: convert.OperationStoryboard, LegacyOperation: convert.OperationStoryboard, LegacyEngine: convert.EngineAV,
+				ParameterSchema: []byte("{}")}
+			switch tc.name {
+			case "legacy":
+				match.LegacyOperation = "convert"
+			case "wrong version":
+				match.CapabilityVersion++
+			case "budget":
+				srv.engineTimeouts["av"] = time.Hour
+			}
+			srv.SetCapabilityCatalog(&fakeCatalog{match: match, found: tc.name != "no approval"})
+			var buf bytes.Buffer
+			form := multipart.NewWriter(&buf)
+			file, err := form.CreateFormFile("file", "demo.mp4")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = file.Write(mp4BytesFixture()); err != nil {
+				t.Fatal(err)
+			}
+			for k, v := range map[string]string{"operation": "storyboard", "target": "webp", "opts": tc.opts} {
+				if err = form.WriteField(k, v); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err = form.Close(); err != nil {
+				t.Fatal(err)
+			}
+			r := authed(httptest.NewRequest("POST", "/v1/jobs", &buf))
+			r.Header.Set("Content-Type", form.FormDataContentType())
+			w := httptest.NewRecorder()
+			srv.Routes().ServeHTTP(w, r)
+			if w.Code != tc.status {
+				t.Fatalf("status %d: %s", w.Code, w.Body)
+			}
+			if tc.status != 202 {
+				assertNoUploadOrEnqueue(t, repo, store, q)
+				return
+			}
+			j := repo.created
+			if j == nil || j.Operation != "storyboard" || j.CapabilityID != match.CapabilityID || j.DispatchOwner != "protocol" || j.Engine != "av" || q.enqueueCalls != 0 {
+				t.Fatalf("unexpected job %+v", j)
+			}
+			if tc.name == "scene" && j.Opts["timestamps"] != false {
+				t.Fatal("lost explicit false")
+			}
+			res := httptest.NewRecorder()
+			srv.Routes().ServeHTTP(res, authed(httptest.NewRequest("GET", "/v1/formats", nil)))
+			var formats struct {
+				Operations map[string]map[string]engineFormats
+			}
+			if json.Unmarshal(res.Body.Bytes(), &formats) != nil || len(formats.Operations["storyboard"]["av"].Pairs) != 15 {
+				t.Fatal("missing storyboard formats")
+			}
+		})
+	}
+}

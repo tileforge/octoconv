@@ -1960,7 +1960,7 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 	}
 	preview := previewCapability(capabilityID)
 	cadDigest := capabilityID == "octoconv.render.cad" && (sess.ManifestSHA != "" || capabilityVersion >= 3)
-	if (preview || cadDigest) && sess.ManifestSHA != digest {
+	if (preview || cadDigest || capabilityID == StoryboardCapability) && sess.ManifestSHA != digest {
 		wire := emptyPull(cancelIDs)
 		wire.Control.Drain = true
 		return claimDecision{wire: wire, emptyNow: true}, nil
@@ -2187,6 +2187,24 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 	earlyEx, earlyExtracting, err := parseExtraction(earlyOpts)
 	if err != nil {
 		return claimDecision{}, err
+	}
+	if capabilityID == StoryboardCapability {
+		raw := earlyOpts
+		if earlyExtracting && earlyEx.Phase == "convert" {
+			raw = pairParameters(earlyEx)
+		}
+		params := map[string]any{}
+		if len(raw) > 0 && string(raw) != "null" {
+			var err error
+			params, err = convert.ParseStoryboardOpts(raw)
+			if err != nil {
+				return claimDecision{skipID: jobID}, nil
+			}
+		}
+		if capabilityVersion != 1 || engine != convert.EngineAV || earlyEngine != engine ||
+			!StoryboardPair(inputFormat, outputFormat) || ValidateParameters(parameterSchema, params) != nil {
+			return claimDecision{skipID: jobID}, nil
+		}
 	}
 	if capabilityID == ImagePDFCapability || capabilityID == DocParseCapability {
 		raw := earlyOpts

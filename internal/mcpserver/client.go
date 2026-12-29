@@ -123,7 +123,7 @@ type JobOutput struct {
 // get_job_status MCP tool's output type (tools.go:192), so every field's
 // json tag and jsonschema description doubles as agent-facing documentation.
 type JobStatus struct {
-	Operation string `json:"operation,omitempty" jsonschema:"render identifies a non-CAD PNG preview when supplied by Core"`
+	Operation string `json:"operation,omitempty" jsonschema:"storyboard identifies a video storyboard. render identifies a non-CAD PNG preview when supplied by Core"`
 	JobID     string `json:"job_id"`
 	Status    string `json:"status"`
 	// CorrelationID echoes the Correlation-Id header the job was created

@@ -13,7 +13,7 @@ import threading
 import time
 
 # Map UI selections to bundled services, never to caller-supplied commands.
-SINGLE = """archive image image-render imagepdf docparse document document-render audio av av-render
+SINGLE = """archive image image-render imagepdf docparse document document-render audio av av-render av-storyboard
 html html-render ocr ocr-render pandoc pandoc-render probe tectonic tectonic-render""".split()
 ROLES = {name: [name] for name in SINGLE}
 ROLES["cad"] = ["cad-convert", "cad-render", "caddraw-convert", "caddraw-render"]

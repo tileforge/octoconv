@@ -143,6 +143,9 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 		operations[operation] = engines2
 	}
 
+	if f := s.storyboardFormats(r.Context()); len(f.Pairs) > 0 {
+		operations[convert.OperationStoryboard] = map[string]engineFormats{convert.EngineAV: f}
+	}
 	for engine, f := range s.previewFormats(r.Context()) {
 		operations[convert.OperationRender][engine] = f
 	}

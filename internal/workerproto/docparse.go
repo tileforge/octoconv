@@ -16,11 +16,11 @@ func (m Match) MatchesDocParse() bool {
 		m.ClientOperation == convert.OperationConvert && m.LegacyEngine == "" && m.LegacyOperation == ""
 }
 
-// DocParseReadySQL gates new work during first installation or reapproval.
+// OptionalReadySQL gates new work during first installation or reapproval.
 // The enclosing query joins worker_capabilities c and worker_identities i.
 // Session creation and pulls do not use this predicate, so a paused installer
 // can verify a fresh heartbeat before it opens admission.
-const DocParseReadySQL = `(c.id <> 'octoconv.convert.docparse' OR EXISTS (
+const OptionalReadySQL = `(c.id NOT IN ('octoconv.convert.docparse','octoconv.storyboard.av') OR EXISTS (
  SELECT 1 FROM worker_sessions s
  WHERE s.worker_id = i.worker_id AND s.manifest_sha256 = i.manifest_sha256
  AND s.closed_at IS NULL AND s.drain_at IS NULL AND s.expires_at > now()
