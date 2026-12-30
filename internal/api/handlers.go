@@ -901,7 +901,12 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 	}
 
 	if convert.HasDimensionLimit(detected) {
-		width, height, _, err := convert.Dimensions(detected, rest)
+		var width, height uint32
+		if operation == workerproto.SearchableOperation && detected == "tiff" {
+			width, height, err = convert.TIFFSearchableDimensions(file, header.Size)
+		} else {
+			width, height, _, err = convert.Dimensions(detected, rest)
+		}
 		if err != nil {
 			log.Printf("content validation rejected: client_id=%s filename=%q reason=dimensions_unknown", client.ID, filename)
 			writeError(w, http.StatusUnprocessableEntity, errcode.InvalidRequest,

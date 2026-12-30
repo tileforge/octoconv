@@ -12,6 +12,7 @@ case "$1" in
     worker-docparse) source_file=internal/convert/testdata/ocr/born_digital.pdf; target=md; render="" ;;
     worker-document) source_file=internal/e2e/testdata/sample.docx; target=pdf ;;
     worker-html) source_file=internal/e2e/testdata/sample.html; target=pdf ;;
+    worker-tabular) source_file=""; target=json; render="" ;;
     worker-ocr) source_file=internal/convert/testdata/ocr/born_digital.pdf; target=txt ;;
     worker-pandoc) source_file=internal/e2e/testdata/sample.md; target=html ;;
     worker-tectonic) source_file=internal/convert/testdata/tectonic/corpus/single-s.tex; target=pdf ;;
@@ -28,6 +29,10 @@ roles=("$conversion")
 if [[ "$family" == av ]]; then
     roles+=(av-storyboard)
     profile="$profile,av-storyboard"
+fi
+if [[ "$family" == ocr ]]; then
+    roles+=(ocr-searchable)
+    profile="$profile,ocr-searchable"
 fi
 if [[ "$family" == document ]]; then
     roles+=(document-pdf document-template)
@@ -86,6 +91,42 @@ download_result() {
     curl --noproxy '*' --max-time 30 --fail --silent --show-error --cacert "$tmp/ca.crt" \
       --resolve "files.localhost:$FILES_PORT:127.0.0.1" "$url" -o "$destination"
 }
+
+# Wait for optional roles to open their protocol sessions before admission.
+wait_pair() {
+    for _ in {1..60}; do
+        if api "$base/formats" | jq -e --arg op "$1" --arg engine "$2" --arg source "$3" --arg target "$4" \
+            'any(.operations[$op][$engine].pairs[]?; . == [$source,$target])' >/dev/null; then
+            return 0
+        fi
+        sleep 1
+    done
+    return 1
+}
+
+if [[ "$family" == tabular ]]; then
+    wait_pair tabular document csv parquet
+    printf 'sku,amount\n00123,12\n' > "$tmp/data.csv"
+    job=$(api -F operation=tabular -F target=parquet -F "file=@$tmp/data.csv" "$base/jobs" | jq -er .job_id)
+    wait_job "$job"
+    download_result "$(jq -er .download_url "$tmp/result")" "$tmp/data.parquet"
+    job=$(api -F operation=tabular -F target=json -F "file=@$tmp/data.parquet" "$base/jobs" | jq -er .job_id)
+    wait_job "$job"
+    download_result "$(jq -er .download_url "$tmp/result")" "$tmp/data.json"
+    jq -e '. == [{"sku":"00123","amount":12}]' "$tmp/data.json"
+    echo "Verified CSV to Parquet to JSON with zero-padded identifiers"
+    exit 0
+fi
+
+if [[ "$family" == ocr ]]; then
+    wait_pair searchable ocr pdf pdf
+    job=$(api -F operation=searchable -F target=pdf -F 'file=@internal/convert/testdata/ocr/multipage_image_only.pdf' "$base/jobs" | jq -er .job_id)
+    wait_job "$job"
+    download_result "$(jq -er .download_url "$tmp/result")" "$tmp/searchable.pdf"
+    docker run -i --rm --network none --read-only --entrypoint pdftotext "$tag" - - < "$tmp/searchable.pdf" > "$tmp/text.txt"
+    grep -Eq 'Page 3 scan' "$tmp/text.txt"
+    echo "Verified searchable scan"
+fi
 
 cat > "$tmp/check.go" <<'GO'
 package main
