@@ -9,6 +9,7 @@ import (
 func TestDataOperationsNotAdvertisedInWorkflows(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ op, id, source, target string }{
+		{"cutout", workerproto.CutoutCapability, "png", "png"},
 		{"diagram", workerproto.DiagramCapability, "dot", "svg"},
 		{"tabular", workerproto.TabularCapability, "csv", "xlsx"},
 		{"searchable", workerproto.SearchableCapability, "pdf", "pdf"},

@@ -12,6 +12,7 @@ func TestDataManifests(t *testing.T) {
 		name, op, id string
 		pairs        int
 	}{
+		{"image-cutout", CutoutOperation, CutoutCapability, 6},
 		{"diagram", DiagramOperation, DiagramCapability, 6},
 		{"tabular", TabularOperation, TabularCapability, 12},
 		{"ocr-searchable", SearchableOperation, SearchableCapability, 5},
@@ -35,6 +36,9 @@ func TestDataManifests(t *testing.T) {
 			}
 		})
 	}
+	if jobOutputLimit(CutoutOperation, "image", "png") > MaxCutoutOutput {
+		t.Fatal("cutout output too large")
+	}
 	if jobOutputLimit(DiagramOperation, "document", "svg") != 8<<20 || jobOutputLimit(DiagramOperation, "document", "png") != 16<<20 {
 		t.Fatal("incorrect diagram limits")
 	}
@@ -49,6 +53,14 @@ func TestDataOptions(t *testing.T) {
 		name, op, in, out, opts string
 		valid                   bool
 	}{
+		{"original size", "cutout", "png", "png", `{}`, true},
+		{"custom background", "cutout", "jpg", "webp", `{"background":"#2A95dc"}`, true},
+		{"no alpha source", "cutout", "jpg", "png", `{"background":"transparent"}`, true},
+		{"white", "cutout", "webp", "webp", `{"background":"white"}`, true},
+		{"duplicate value", "cutout", "png", "png", `{"background":"white","background":"white"}`, false},
+		{"not a color", "cutout", "png", "png", `{"background":"#fff"}`, false},
+		{"unknown option", "cutout", "jpg", "png", `{"scale":2}`, false},
+		{"invalid format", "cutout", "jpg", "jpg", `{}`, false},
 		{"transparent SVG", "diagram", "mmd", "svg", `{"background":"transparent"}`, true},
 		{"scaled PNG", "diagram", "dot", "png", `{"scale":2}`, true},
 		{"invalid source", "diagram", "txt", "png", `{}`, false},

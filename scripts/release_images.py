@@ -35,6 +35,7 @@ TOOLS = {
     "worker-document": ["document-worker", "soffice", "pdfinfo", "pdftoppm", "qpdf"],
     "worker-html": ["html-worker", "chromium-headless-shell", "pdftoppm"],
     "worker-image": ["image-worker", "vips"],
+    "worker-image-cutout": ["image-worker", "vips", "python3"],
     "worker-ocr": ["ocr-worker", "tesseract", "pdftoppm", "python3"],
     "worker-pandoc": ["pandoc-worker", "pandoc", "weasyprint", "pdftoppm"],
     "worker-probe": ["probe-worker", "tini", "gs", "pdfinfo"],
@@ -89,6 +90,8 @@ def recipes(services):
             family, name = "antivirus", "worker-antivirus"
         if role in ("document-pdf","document-template"):
             family, name = "document", "worker-document"
+        if role == "image-cutout":
+            family = "image"
         if role == "ocr-searchable":
             family, name = "ocr", "worker-ocr"
         if role == "av-storyboard":
@@ -100,7 +103,7 @@ def recipes(services):
         if name in ("worker-html", "worker-tectonic"):
             if not build.get("dockerfile_inline"):
                 raise ValueError(f"{role}: missing inline Dockerfile")
-        elif build.get("dockerfile") != ("Dockerfile.drawing" if name == "worker-caddraw" else "Dockerfile"):
+        elif build.get("dockerfile") != {"worker-caddraw": "Dockerfile.drawing", "worker-image-cutout": "Dockerfile.cutout"}.get(name, "Dockerfile"):
             raise ValueError(f"{role}: unexpected Dockerfile")
         if (set(build) - {"context", "dockerfile", "dockerfile_inline"}
                 or (build.get("dockerfile_inline") and build.get("dockerfile"))):
@@ -122,7 +125,8 @@ def catalog():
 def check_manifests(name, context):
     stem = name.removeprefix("worker-")
     expected = [p for p in MANIFESTS.glob("manifest-*.json")
-                if p.stem.split("-")[1] == stem]
+                if (p.stem.split("-")[1] == stem and p.stem != "manifest-image-cutout")
+                or (stem == "image-cutout" and p.stem == "manifest-image-cutout")]
     if not expected:
         raise ValueError(f"{name}: no approved manifest")
     for path in expected:
@@ -181,6 +185,8 @@ def build(name, arch, version, revision):
         "check", *TOOLS.get(name, [name]))
     if name == "core":
         run(*smoke, "octoconv worker --help")
+    if name == "worker-image-cutout":
+        run(*smoke, "python3 -I -B /opt/cutout/segment.py --check")
     if name == "worker-diagram":
         run(*smoke, "test -r /opt/diagram/plantuml.jar && python -c 'import octoconv_worker_diagram, mmdr, defusedxml'")
     if name == "worker-tabular":

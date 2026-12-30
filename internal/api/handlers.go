@@ -407,6 +407,10 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 	// read ONCE below and used twice: for the content check that sets
 	// detected == "latex", and for the tex-package admission gate after the
 	// engine is known (TEX-03). nil for every other upload.
+	if operation == workerproto.CutoutOperation && header.Size > workerproto.MaxCutoutBytes {
+		writeError(w, 413, errcode.PayloadTooLarge, "cutout input exceeds 16 MiB")
+		return
+	}
 	if operation == workerproto.DiagramOperation && header.Size > workerproto.MaxDiagramBytes {
 		writeError(w, 413, errcode.PayloadTooLarge, "diagram input exceeds 256 KiB")
 		return

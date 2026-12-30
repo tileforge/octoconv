@@ -60,6 +60,7 @@ var catalog = []worker{
 	{"pandoc", "pandoc", "manifest-pandoc-convert.json"},
 	{"probe", "probe", "manifest-probe-sanitize.json"},
 	{"tectonic", "tectonic", "manifest-tectonic-convert.json"},
+	{"image-cutout", "image", "manifest-image-cutout.json"},
 	{"image-render", "image", "manifest-image-render.json"},
 	{"av-render", "av", "manifest-av-render.json"},
 	{"av-storyboard", "av", "manifest-av-storyboard.json"},

@@ -1537,6 +1537,33 @@ parts list stays unchanged. Changing a material can affect only the BOM.
 The body numbers in these two inventories belong to their source revisions.
 They cannot select individual solids on the fused comparison layers.
 
+## Background removal
+
+Enable `image-cutout` in Standalone to run [IS-Net](https://github.com/xuebinqin/DIS)
+locally. This optional profile uses the image quota. Check
+`operations.cutout.image.pairs` in `GET /v1/formats` for availability.
+Submit one still JPEG (`jpg` or `jpeg`), PNG or WebP per job. Select
+`target=png` or `target=webp`, including same-format pairs.
+
+```sh
+curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
+  -F operation=cutout -F target=png -F file=@photo.jpg \
+  -F 'opts={"background":"#15918b"}' "$OCTOCONV_URL/v1/jobs"
+```
+
+Omit `opts` for transparency. The only option, `background`, accepts
+`transparent`, `white` or an RGB color in `#RRGGBB` notation. Read
+`GET /v1/jobs/{id}?include=operation` and download the primary result.
+Use direct uploads. Extraction, workflows and optional conversion previews
+are unavailable for this operation.
+
+Inputs are limited to 16 MiB. The isolated worker rejects animation, more
+than 12 million pixels or a side longer than 8192 pixels. It corrects EXIF
+orientation, preserves displayed dimensions, removes metadata and limits
+alpha by the original opacity. The PNG or lossless WebP result must fit in
+64 MiB and any smaller installation limit. Check fine edges and shadows
+before using an automated cutout.
+
 ## Diagram rendering
 
 Enable the optional [`diagram` profile](https://github.com/tileforge/octoconv-worker-diagram).

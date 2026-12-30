@@ -20,7 +20,7 @@ func (m Match) MatchesDocParse() bool {
 // The enclosing query joins worker_capabilities c and worker_identities i.
 // Session creation and pulls do not use this predicate, so a paused installer
 // can verify a fresh heartbeat before it opens admission.
-const OptionalReadySQL = `(c.id NOT IN ('octoconv.convert.docparse','octoconv.storyboard.av','octoconv.pdf.document','octoconv.template.document','octoconv.compare.cad','octoconv.compare.caddraw','octoconv.repair.cad','octoconv.drawing.cad','octoconv.diagram.document','octoconv.tabular.document','octoconv.searchable.ocr','octoconv.scan.antivirus') OR EXISTS (
+const OptionalReadySQL = `(c.id NOT IN ('octoconv.convert.docparse','octoconv.storyboard.av','octoconv.pdf.document','octoconv.template.document','octoconv.compare.cad','octoconv.compare.caddraw','octoconv.repair.cad','octoconv.drawing.cad','octoconv.cutout.image','octoconv.diagram.document','octoconv.tabular.document','octoconv.searchable.ocr','octoconv.scan.antivirus') OR EXISTS (
  SELECT 1 FROM worker_sessions s
  WHERE s.worker_id = i.worker_id AND s.manifest_sha256 = i.manifest_sha256
  AND s.closed_at IS NULL AND s.drain_at IS NULL AND s.expires_at > now()

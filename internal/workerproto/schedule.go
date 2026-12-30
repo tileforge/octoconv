@@ -1077,6 +1077,9 @@ const protocolDefaultOutputBytes int64 = 100 << 20
 // Use the same per-operation ceiling for the worker assignment and completion.
 func jobOutputLimit(operation, engine, target string) int64 {
 	limit := protocolOutputLimit(engine, target)
+	if operation == CutoutOperation {
+		return min(limit, MaxCutoutOutput)
+	}
 	if operation == DiagramOperation {
 		if target == "svg" {
 			return min(limit, 8<<20)

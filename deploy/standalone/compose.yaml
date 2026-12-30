@@ -47,6 +47,7 @@ services:
       - tls-archive:/provision/archive
       - tls-image:/provision/image
       - tls-image-render:/provision/image-render
+      - tls-image-cutout:/provision/image-cutout
       - tls-document:/provision/document
       - tls-document-render:/provision/document-render
       - tls-document-pdf:/provision/document-pdf
@@ -99,6 +100,7 @@ services:
       - tls-archive:/provision/archive
       - tls-image:/provision/image
       - tls-image-render:/provision/image-render
+      - tls-image-cutout:/provision/image-cutout
       - tls-document:/provision/document
       - tls-document-render:/provision/document-render
       - tls-document-pdf:/provision/document-pdf
@@ -442,6 +444,24 @@ services:
     volumes:
       - tls-image-render:/identity:ro
 
+  image-cutout:
+    <<: *worker
+    profiles: [image-cutout]
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-4131ee62b904"
+    build:
+      context: https://github.com/tileforge/octoconv-worker-image.git#4131ee62b9043098cc4a6a7747e815df70f40411
+      dockerfile: Dockerfile.cutout
+    entrypoint: ["/bin/sh", "/launcher", "worker", "IMAGE", "/usr/local/bin/image-worker"]
+    volumes:
+      - tls-image-cutout:/identity:ro
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=192m
+      - /var/tmp:rw,nosuid,nodev,noexec,size=8m
+    mem_limit: 3g
+
   cad-convert:
     <<: *worker
     environment:
@@ -779,6 +799,7 @@ volumes:
   tls-archive:
   tls-image:
   tls-image-render:
+  tls-image-cutout:
   tls-document:
   tls-document-render:
   tls-document-template:
