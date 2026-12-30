@@ -1842,6 +1842,12 @@ func normalizePairOpts(engine, operation, source, target, rawOpts string) (map[s
 }
 
 func (s *Server) createExtractionJob(w http.ResponseWriter, r *http.Request, accepted *admittedJob, operation, correlationID string) {
+	// Repair requires a retained STL source and a separate report. An
+	// extraction continuation cannot provide this contract.
+	if operation == workerproto.RepairOperation {
+		writeError(w, http.StatusUnprocessableEntity, errcode.UnsupportedConversion, "upload the STL directly for repair")
+		return
+	}
 	ctx := r.Context()
 	client, _ := auth.ClientFromContext(ctx)
 	source := convert.NormalizeFormat(r.Form.Get(formFieldSource))

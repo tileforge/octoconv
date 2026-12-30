@@ -1,9 +1,12 @@
 package api
 
 import (
-	"github.com/tileforge/octoconv/internal/workerproto"
 	"net/http/httptest"
 	"testing"
+	"time"
+
+	"github.com/tileforge/octoconv/internal/convert"
+	"github.com/tileforge/octoconv/internal/workerproto"
 )
 
 func TestRepairAdmission(t *testing.T) {
@@ -54,4 +57,30 @@ func TestRepairAdmission(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRepairRefusesArchiveBeforeUpload(t *testing.T) {
+	t.Parallel()
+	repo, store, q := &fakeRepo{}, &fakeStorage{}, &fakeQueue{}
+	srv, _ := newTestServer(repo, store, q)
+	// Keep both workers within the file-link budget so it cannot mask the rejection.
+	srv.engineTimeouts = map[string]time.Duration{convert.EngineCAD: 300 * time.Second, convert.EngineArchive: 120 * time.Second}
+	srv.SetCapabilityCatalog(&fakeCatalog{allow: func(op, from, to string) (workerproto.Match, bool) {
+		if op == convert.OperationArchive && from == "files" && to == "zip" {
+			return archiveMatch(), true
+		}
+		if op == workerproto.RepairOperation && workerproto.RepairPair(from, to) {
+			return workerproto.Match{CapabilityID: workerproto.RepairCapability, CapabilityVersion: 1, ClientOperation: op, LegacyOperation: op, LegacyEngine: convert.EngineCAD, ParameterSchema: []byte("{}")}, true
+		}
+		return workerproto.Match{}, false
+	}})
+	body, ct := multipartFields(t, "part.zip", bareZipFixture(t), map[string]string{"operation": "repair", "source": "stl", "target": "stl"})
+	r := authed(httptest.NewRequest("POST", "/v1/jobs", body))
+	r.Header.Set("Content-Type", ct)
+	w := httptest.NewRecorder()
+	srv.Routes().ServeHTTP(w, r)
+	if w.Code != 422 {
+		t.Fatalf("got %d, expected 422", w.Code)
+	}
+	assertNoUploadOrEnqueue(t, repo, store, q)
 }
