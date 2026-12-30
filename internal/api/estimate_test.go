@@ -794,10 +794,25 @@ func TestAvailableOperationsImagePDF(t *testing.T) {
 			if found != tc.want || repo.calls[convert.EngineImage] != 1 {
 				t.Fatalf("offered %v, quota calls %v", found, repo.calls)
 			}
-			calls := cat.calls
-			srv.availableOperations(t.Context(), uuid.New(), "jpg", tc.size)
-			if cat.calls != calls {
-				t.Error("unrelated format queried ImagePDF")
+			// JPEG may be a searchable PDF source, but ImagePDF remains PNG-only.
+			cat.allow = func(op, from, to string) (workerproto.Match, bool) {
+				if op == workerproto.SearchableOperation && from == "jpg" && to == "pdf" {
+					return workerproto.Match{CapabilityID: workerproto.SearchableCapability, CapabilityVersion: 1, LegacyEngine: convert.EngineOCR, ClientOperation: op, LegacyOperation: op}, true
+				}
+				t.Errorf("unexpected catalog lookup %s %s -> %s", op, from, to)
+				return workerproto.Match{}, false
+			}
+			sawSearchable := false
+			for _, offer := range srv.availableOperations(t.Context(), uuid.New(), "jpg", tc.size) {
+				if offer.Target == "pdf" {
+					if offer.Operation != workerproto.SearchableOperation || offer.Engine != convert.EngineOCR {
+						t.Fatalf("wrong PDF owner: %+v", offer)
+					}
+					sawSearchable = true
+				}
+			}
+			if !sawSearchable {
+				t.Error("missing searchable PDF offer")
 			}
 		})
 	}

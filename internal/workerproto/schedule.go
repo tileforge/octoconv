@@ -682,6 +682,9 @@ func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemp
 		if operation == CompareOperation && (snapshotID != nil || extracting || limitEngine != convert.EngineCAD || !ComparePair(source, target)) {
 			return &completeFailure{status: http.StatusConflict, code: "artifact_rejected"}
 		}
+		if engine := DataEngine(operation); engine != "" && (snapshotID != nil || extracting || engine != limitEngine || !DataPair(operation, source, target)) {
+			return &completeFailure{status: http.StatusConflict, code: "artifact_rejected"}
+		}
 		if operation == DrawingOperation {
 			if snapshotID != nil || extracting || limitEngine != convert.EngineCAD || !DrawingPair(source, target) {
 				return &completeFailure{status: http.StatusConflict, code: "artifact_rejected"}
@@ -1074,6 +1077,9 @@ const protocolDefaultOutputBytes int64 = 100 << 20
 // Use the same per-operation ceiling for the worker assignment and completion.
 func jobOutputLimit(operation, engine, target string) int64 {
 	limit := protocolOutputLimit(engine, target)
+	if operation == TabularOperation {
+		return min(limit, MaxTableOutput)
+	}
 	if operation == DrawingOperation {
 		return min(limit, 16<<20)
 	}
@@ -1991,7 +1997,7 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 	}
 	preview := previewCapability(capabilityID)
 	cadDigest := capabilityID == "octoconv.render.cad" && (sess.ManifestSHA != "" || capabilityVersion >= 3)
-	if (preview || cadDigest || capabilityID == DrawingCapability || capabilityID == RepairCapability || IsCompareCapability(capabilityID) || capabilityID == TemplateCapability || capabilityID == PDFCapability || capabilityID == StoryboardCapability) && sess.ManifestSHA != digest {
+	if (preview || cadDigest || dataCapability(capabilityID) || capabilityID == DrawingCapability || capabilityID == RepairCapability || IsCompareCapability(capabilityID) || capabilityID == TemplateCapability || capabilityID == PDFCapability || capabilityID == StoryboardCapability) && sess.ManifestSHA != digest {
 		wire := emptyPull(cancelIDs)
 		wire.Control.Drain = true
 		return claimDecision{wire: wire, emptyNow: true}, nil
@@ -2239,6 +2245,13 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 	if capabilityID == AntivirusCapability {
 		isolated := earlyEngine == "antivirus" && inputFormat == "file" && inputKey == "scan-staging/"+jobID.String()
 		if !isolated || earlyExtracting || !validScanOptions(parameterSchema, earlyOpts) {
+			return claimDecision{skipID: jobID}, nil
+		}
+	}
+	if dataCapability(capabilityID) || DataEngine(jobOperation) != "" {
+		match := Match{CapabilityID: capabilityID, CapabilityVersion: capabilityVersion, ClientOperation: jobOperation, LegacyOperation: jobOperation, LegacyEngine: engine}
+		params, err := assignmentParameters(earlyOpts)
+		if err != nil || snapshotID != nil || earlyExtracting || earlyEngine != engine || !match.MatchesData(jobOperation) || !dataAssignmentOK(jobOperation, inputFormat, outputFormat, params, parameterSchema) {
 			return claimDecision{skipID: jobID}, nil
 		}
 	}

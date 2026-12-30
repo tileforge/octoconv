@@ -241,6 +241,10 @@ func MIMEType(format string) string {
 		return "application/x-subrip"
 	case "vtt":
 		return "text/vtt"
+	case "csv":
+		return "text/csv"
+	case "parquet":
+		return "application/vnd.apache.parquet"
 	case "json":
 		return "application/json"
 	case "mp4":

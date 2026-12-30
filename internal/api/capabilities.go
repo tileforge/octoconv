@@ -68,6 +68,11 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 			if valid {
 				row.Engine = convert.EngineCAD
 			}
+		} else if engine := workerproto.DataEngine(op); engine != "" {
+			valid = workerproto.DataPair(op, from, to) && owner.MatchesData(op) && s.previewBudgetFits(engine)
+			if valid {
+				row.Engine = engine
+			}
 		} else if op == workerproto.DrawingOperation {
 			valid = workerproto.DrawingPair(from, to) && owner.MatchesDrawing() && s.previewBudgetFits(convert.EngineCAD)
 			if valid {

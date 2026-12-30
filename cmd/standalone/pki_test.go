@@ -215,7 +215,7 @@ func TestProfileSelection(t *testing.T) {
 		{"ui", 1}, {"ui,image,cad,audio", 7}, {"ui,unknown", 0},
 		{"html,av,ocr,image,audio,probe,pandoc,tectonic,cad", 13},
 		{"untrusted", 0}, {"../cad", 0}, {"document", 2}, {"imagepdf", 2},
-		{"antivirus", 2}, {"docparse", 2}, {"ui,docparse,ocr,document", 4},
+		{"antivirus", 2}, {"tabular", 2}, {"ocr-searchable", 2}, {"ocr,ocr-searchable,ocr-render,tabular", 5}, {"docparse", 2}, {"ui,docparse,ocr,document", 4},
 		{"document,imagepdf", 3}, {"ui,document,imagepdf", 3},
 	} {
 		t.Run("profiles="+tc.profiles, func(t *testing.T) {

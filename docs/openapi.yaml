@@ -838,8 +838,8 @@ components:
           $ref: '#/components/schemas/ConversionPreview'
         operation:
           type: string
-          enum: [render, storyboard, pdf, template, compare, repair, drawing]
-          description: Identifies non-CAD PNG previews (render). CAD drawings, repairs and comparisons, video storyboards, templates and PDF tools report their operation only with the include=operation query parameter.
+          enum: [render, storyboard, pdf, template, compare, repair, drawing, tabular, searchable]
+          description: Identifies non-CAD PNG previews (render). Table conversions, searchable PDFs, CAD drawings, repairs and comparisons, video storyboards, templates and PDF tools report their operation only with the include=operation query parameter.
         correlation_id:
           type: string
           maxLength: 128
@@ -2155,6 +2155,17 @@ paths:
                     omitted or empty; compared exactly, no trimming, no
                     case-folding. The currently available set is discoverable
                     via the operations key of GET /v1/formats.
+
+                    "tabular" converts one table between csv, xlsx, json and
+                    parquet (different source and target, 16 MiB input, 32 MiB
+                    output). Use opts.sheet for an XLSX worksheet name and
+                    opts.delimiter (comma, semicolon, tab) for CSV. JSON is
+                    an array of flat objects. See docs/API.md#table-conversion.
+
+                    "searchable" accepts one PDF, JPEG, PNG, TIFF or WebP and
+                    target pdf. Set opts.language to eng, rus, eng+rus (default)
+                    or rus+eng. Pages with existing text are skipped.
+                    See docs/API.md#searchable-pdf.
 
                     "drawing" accepts one STEP, IGES or STL model and target
                     pdf or svg. The primary file contains three orthographic
