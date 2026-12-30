@@ -9,9 +9,9 @@ Use `render` for a preview or `compare` with two files for a comparison. Read th
 
 | format | aliases | operations |
 |---|---|---|
-| `step` | `stp` | `convert`, `render`, `compare` |
-| `iges` | `igs` | `convert`, `render` |
-| `stl` | — | `convert`, `render`, `repair` |
+| `step` | `stp` | `convert`, `render`, `compare`, `drawing` |
+| `iges` | `igs` | `convert`, `render`, `drawing` |
+| `stl` | — | `convert`, `render`, `repair`, `drawing` |
 | `dxf` | — | `convert`, `render`, `compare` |
 | `pdf` | — | `compare` |
 | `dwg` | — | `convert`, `render` |
@@ -27,6 +27,12 @@ A DWG whose header is `AC10` plus two digits is format `dwg`. A pre-R2.5 signatu
 | `convert` | `step` | `stl` |
 | `convert` | `iges` | `stl` |
 | `convert` | `step` | `glb` |
+| `drawing` | `step` | `pdf` |
+| `drawing` | `step` | `svg` |
+| `drawing` | `iges` | `pdf` |
+| `drawing` | `iges` | `svg` |
+| `drawing` | `stl` | `pdf` |
+| `drawing` | `stl` | `svg` |
 | `repair` | `stl` | `stl` |
 | `compare` | `step` | `glb` |
 | `compare` | `dxf` | `png` |
@@ -43,6 +49,10 @@ A DWG whose header is `AC10` plus two digits is format `dwg`. A pre-R2.5 signatu
 | `render` | `stl` | `png` |
 | `render` | `dxf` | `png` |
 | `render` | `dwg` | `png` |
+
+For `drawing`, enable [`cad-drawing`](API.md#create-a-drawing-sheet). The output
+is a vector PDF or SVG with overall dimensions and a JSON report. Views are
+derived from the display mesh. Use the sheet for reference.
 
 For `repair`, enable [`cad-repair` for STL](API.md#repair-an-stl-mesh). The output is a new binary STL and a required JSON report. `fill_holes` defaults to false.
 
@@ -146,6 +156,9 @@ The annotation font is the embedded Go Regular font. DXF drawings retain their o
 | operation | format | accepted options |
 |---|---|---|
 | `convert` | `step` | `quality` |
+| `drawing` | `step` | `sheet`, `projection`, `hidden_lines` |
+| `drawing` | `iges` | `sheet`, `projection`, `hidden_lines` |
+| `drawing` | `stl` | `sheet`, `projection`, `hidden_lines`, `assume_unit` |
 | `repair` | `stl` | `fill_holes` |
 | `compare` | `step` | `align` |
 | `compare` | `dxf` | `align` |

@@ -416,7 +416,7 @@ func TestCADDocMatchesTheCode(t *testing.T) {
 		}
 	}
 	var protocolManifests []protocolManifest
-	for _, role := range []string{"cad-diff", "caddraw-diff", "cad-repair"} {
+	for _, role := range []string{"cad-diff", "caddraw-diff", "cad-repair", "cad-drawing"} {
 		raw, err := os.ReadFile("../../cmd/standalone/manifests/manifest-" + role + ".json")
 		if err != nil {
 			t.Fatal(err)
@@ -609,6 +609,9 @@ func TestCADDocMatchesTheCode(t *testing.T) {
 				names := map[string]bool{}
 				for name := range capability.Schema.Properties {
 					names[name] = true
+				}
+				if capability.Operation == "drawing" && p.From != "stl" {
+					delete(names, "assume_unit")
 				}
 				if p.From != "pdf" {
 					delete(names, "page")

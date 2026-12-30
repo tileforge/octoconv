@@ -157,6 +157,17 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 	if _, _, ready, err := s.resolveJobPair(r.Context(), workerproto.RepairOperation, "stl", "stl"); err == nil && ready {
 		operations[workerproto.RepairOperation] = map[string]engineFormats{convert.EngineCAD: {Pairs: [][2]string{{"stl", "stl"}}}}
 	}
+	var drawings [][2]string
+	for _, source := range []string{"step", "iges", "stl"} {
+		for _, target := range []string{"pdf", "svg"} {
+			if _, _, ready, err := s.resolveJobPair(r.Context(), workerproto.DrawingOperation, source, target); err == nil && ready {
+				drawings = append(drawings, [2]string{source, target})
+			}
+		}
+	}
+	if len(drawings) > 0 {
+		operations[workerproto.DrawingOperation] = map[string]engineFormats{convert.EngineCAD: {Pairs: drawings}}
+	}
 	var comparisons [][2]string
 	for _, from := range []string{"step", "pdf", "dxf"} {
 		to := workerproto.CompareTarget(from)

@@ -838,8 +838,8 @@ components:
           $ref: '#/components/schemas/ConversionPreview'
         operation:
           type: string
-          enum: [render, storyboard, pdf, template, compare, repair]
-          description: Identifies non-CAD PNG previews (render). CAD repairs and comparisons, video storyboards, templates and PDF tools report their operation only with the include=operation query parameter.
+          enum: [render, storyboard, pdf, template, compare, repair, drawing]
+          description: Identifies non-CAD PNG previews (render). CAD drawings, repairs and comparisons, video storyboards, templates and PDF tools report their operation only with the include=operation query parameter.
         correlation_id:
           type: string
           maxLength: 128
@@ -2155,6 +2155,15 @@ paths:
                     omitted or empty; compared exactly, no trimming, no
                     case-folding. The currently available set is discoverable
                     via the operations key of GET /v1/formats.
+
+                    "drawing" accepts one STEP, IGES or STL model and target
+                    pdf or svg. The primary file contains three orthographic
+                    projections and an isometric view. A JSON report records
+                    overall dimensions in mm and scale. Options include sheet
+                    (a3 or a4), projection (first_angle or third_angle),
+                    hidden_lines (boolean) and assume_unit (STL only).
+                    Defaults are a3, first_angle, false and mm.
+                    See docs/API.md#create-a-drawing-sheet.
 
                     "repair" takes one STL file with target stl. It returns a
                     separate binary STL and a required JSON report with before

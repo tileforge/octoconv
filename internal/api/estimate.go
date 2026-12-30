@@ -363,6 +363,12 @@ func (s *Server) availableOperations(ctx context.Context, clientID uuid.UUID, de
 			engines[convert.EngineCAD] = true
 		}
 	}
+	for _, to := range []string{"pdf", "svg"} {
+		if _, _, ready, err := s.resolveJobPair(ctx, workerproto.DrawingOperation, detected, to); err == nil && ready {
+			pending = append(pending, pendingOffer{operation: workerproto.DrawingOperation, target: to, engine: convert.EngineCAD})
+			engines[convert.EngineCAD] = true
+		}
+	}
 	if to := workerproto.CompareTarget(detected); to != "" {
 		if _, match, ready, err := s.resolveJobPair(ctx, workerproto.CompareOperation, detected, to); err == nil && ready {
 			policy, _ := match.OrderedInputs()
@@ -440,7 +446,7 @@ func (s *Server) availableOperations(ctx context.Context, clientID uuid.UUID, de
 			maxBytes = limit
 		}
 		estimateSource := estimateSourceFor(p.engine, secs)
-		if p.operation == workerproto.RepairOperation || p.operation == workerproto.CompareOperation || p.operation == workerproto.TemplateOperation || p.operation == convert.OperationPDF || p.operation == convert.OperationStoryboard || (p.operation == convert.OperationRender && p.engine != convert.EngineCAD) {
+		if p.operation == workerproto.DrawingOperation || p.operation == workerproto.RepairOperation || p.operation == workerproto.CompareOperation || p.operation == workerproto.TemplateOperation || p.operation == convert.OperationPDF || p.operation == convert.OperationStoryboard || (p.operation == convert.OperationRender && p.engine != convert.EngineCAD) {
 			// Timing measurements for conversions do not cover the preview path.
 			estimateSource = EstimateSourceUnmeasured
 		}

@@ -1356,7 +1356,7 @@ chunk at `asset.extras.features`. CAD Diff includes this inventory in its
 GLB and in the `features` field of the JSON report. Both paths use the
 existing STEP import. No extra job or request parameter is required.
 
-Use the CAD worker pinned by this checkout (`git-fb7c0b66c0b9`) or a later
+Use the CAD worker pinned by this checkout (`git-7248a6604216`) or a later
 build with feature support. On Standalone, check the [worker packages](#local-worker-packages)
 for `cad` (one model) and `cad-diff` (two revisions). Older workers, older
 files and outputs near the size limit may omit the inventory.
@@ -1536,6 +1536,40 @@ Moving an unchanged component can change the geometric layers while the
 parts list stays unchanged. Changing a material can affect only the BOM.
 The body numbers in these two inventories belong to their source revisions.
 They cannot select individual solids on the fused comparison layers.
+
+## Create a drawing sheet
+
+Enable the optional `cad-drawing` profile. Check `operations.drawing.cad.pairs`
+in `GET /v1/formats`. Submit one STEP/STP, IGES/IGS or STL file directly.
+Choose `pdf` for a printable vector sheet or `svg` for further editing.
+
+```sh
+curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
+  -F operation=drawing -F target=pdf -F file=@bracket.step \
+  -F 'opts={"sheet":"a3","projection":"first_angle","hidden_lines":true}' \
+  "$OCTOCONV_URL/v1/jobs"
+```
+
+| Option | Meaning |
+|---|---|
+| `sheet` | Landscape `a3` (default, 420 × 297 mm) or `a4` (297 × 210 mm). Print at 100%. |
+| `projection` | `first_angle` (default) places the right view to the left of the front and the top view below. `third_angle` places the right view on the right and the top view above. |
+| `hidden_lines` | Boolean, default `false`. Show hidden edges as dashes in the three orthographic views. |
+| `assume_unit` | STL only. Interpret coordinates as `mm` (default), `cm`, `m`, `inch`, `foot` or `micrometre`. |
+
+The `primary` output shows front (XZ), right (YZ), top (XY) and isometric
+views at the same scale. Overall dimensions are in millimetres. OCCT
+normalizes STEP and IGES coordinates. Assumed source units are marked.
+The `report` output is JSON with `sheet`, `paper_mm`, `scale`, `projection`,
+`dimensions_mm` in X, Y, Z order, `source_unit`, `unit_source`, `hidden_lines`
+and each view's center in paper millimetres and visible and hidden segment counts.
+Request `?include=operation` for the operation name in job details.
+
+The sheet is for reference. Outlines are approximated from mesh edges and
+curves may be faceted. No tolerances, feature dimensions or manufacturing
+approval are implied. The worker limits inputs to 250,000 triangles or
+150,000 wire segments and caps vector paths at 150,000 segments per sheet.
+Very dense visibility checks may also return `cad_too_complex`.
 
 ## Repair an STL mesh
 

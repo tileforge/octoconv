@@ -149,6 +149,9 @@ func cadProtocolJob(engine, operation, capabilityID string, capabilityVersion in
 	if engine != convert.EngineCAD {
 		return false
 	}
+	if operation == workerproto.DrawingOperation {
+		return capabilityID == workerproto.DrawingCapability && capabilityVersion == 1
+	}
 	if operation == workerproto.RepairOperation {
 		return capabilityID == workerproto.RepairCapability && capabilityVersion == 1
 	}
@@ -647,7 +650,7 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 	// points at GET /v1/formats for the current list -- it does not itself
 	// enumerate operations, which stays the responsibility of that
 	// authenticated endpoint (T-57-16).
-	if operation != workerproto.RepairOperation && operation != workerproto.CompareOperation && operation != workerproto.TemplateOperation && operation != convert.OperationPDF && operation != convert.OperationStoryboard && !convert.Default.IsKnownOperation(operation) {
+	if operation != workerproto.DrawingOperation && operation != workerproto.RepairOperation && operation != workerproto.CompareOperation && operation != workerproto.TemplateOperation && operation != convert.OperationPDF && operation != convert.OperationStoryboard && !convert.Default.IsKnownOperation(operation) {
 		writeError(w, http.StatusUnprocessableEntity, errcode.UnsupportedOperation,
 			"unsupported operation: "+operation+" -- see GET /v1/formats for supported operations")
 		return
@@ -994,6 +997,12 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 		}
 		var normalizedRaw []byte
 		switch {
+		case operation == workerproto.DrawingOperation:
+			if !workerproto.ValidDrawingOptions(detected, []byte(rawOpts)) {
+				writeError(w, 422, errcode.InvalidOptions, "expected drawing sheet, projection, hidden_lines or STL assume_unit")
+				return
+			}
+			normalizedRaw = []byte(rawOpts)
 		case operation == workerproto.RepairOperation:
 			if !workerproto.ValidRepairOptions([]byte(rawOpts)) {
 				writeError(w, 422, errcode.InvalidOptions, "expected optional boolean fill_holes")
@@ -1842,8 +1851,12 @@ func normalizePairOpts(engine, operation, source, target, rawOpts string) (map[s
 }
 
 func (s *Server) createExtractionJob(w http.ResponseWriter, r *http.Request, accepted *admittedJob, operation, correlationID string) {
-	// Repair requires a retained STL source and a separate report. An
+	// Drawings and repairs require a direct input and a separate report. An
 	// extraction continuation cannot provide this contract.
+	if operation == workerproto.DrawingOperation {
+		writeError(w, http.StatusUnprocessableEntity, errcode.UnsupportedConversion, "upload the model directly for drawing")
+		return
+	}
 	if operation == workerproto.RepairOperation {
 		writeError(w, http.StatusUnprocessableEntity, errcode.UnsupportedConversion, "upload the STL directly for repair")
 		return
@@ -2142,7 +2155,7 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 	_, extracting := job.Opts["archive_extraction"]
 	isPreview := job.Engine != "" && workerproto.PreviewEngine(job.Operation, job.SourceFormat, job.TargetFormat) == job.Engine
 	// Older clients validate the optional operation against a render-only enum.
-	includeOperation := (job.Operation == workerproto.RepairOperation || job.Operation == workerproto.CompareOperation || job.Operation == workerproto.TemplateOperation || job.Operation == convert.OperationPDF || job.Operation == convert.OperationStoryboard) && r.URL.Query().Get("include") == "operation"
+	includeOperation := (job.Operation == workerproto.DrawingOperation || job.Operation == workerproto.RepairOperation || job.Operation == workerproto.CompareOperation || job.Operation == workerproto.TemplateOperation || job.Operation == convert.OperationPDF || job.Operation == convert.OperationStoryboard) && r.URL.Query().Get("include") == "operation"
 	if !extracting && (isPreview || includeOperation) {
 		resp["operation"] = job.Operation
 	}
