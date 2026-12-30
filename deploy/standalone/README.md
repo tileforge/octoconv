@@ -571,6 +571,8 @@ included. The optional profiles use these capabilities.
 | `audio` | Local transcription with the worker's packaged model |
 | `av` | Audio and video conversion |
 | `ocr` | Text recognition |
+| `ocr-searchable` | [Make scanned PDFs and images searchable](../../docs/API.md#searchable-pdf) |
+| `tabular` | [Convert CSV, XLSX, JSON and Parquet tables](../../docs/API.md#table-conversion) |
 | `antivirus` | [Local ClamAV scanning, optional or required per client](../../docs/API.md#antivirus) |
 | `docparse` | PDF to Markdown and structured JSON with Russian and English OCR |
 | `html` | HTML to PDF |

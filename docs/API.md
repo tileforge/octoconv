@@ -1537,6 +1537,64 @@ parts list stays unchanged. Changing a material can affect only the BOM.
 The body numbers in these two inventories belong to their source revisions.
 They cannot select individual solids on the fused comparison layers.
 
+## Table conversion
+
+Enable the optional `tabular` profile. Check `operations.tabular.document.pairs`
+in `GET /v1/formats`. The profile uses the document quota. Send one CSV, XLSX,
+JSON or Parquet input and choose any of the other three formats.
+
+```sh
+curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
+  -F operation=tabular -F target=parquet -F file=@parts.xlsx \
+  -F 'opts={"sheet":"Parts"}' "$OCTOCONV_URL/v1/jobs"
+```
+
+| Option | Applies to | Meaning |
+|---|---|---|
+| `sheet` | XLSX input | Exact worksheet name, 1–31 characters. Default is the first worksheet. |
+| `delimiter` | CSV input or output | `comma`, `semicolon` or `tab`. Automatically detected on input, comma on output. |
+
+Use a header row with unique, nonempty column names. CSV is UTF-8 with
+optional input BOM. Columns of booleans and simple numbers are inferred.
+Leading zeroes, identifiers longer than 15 digits and simple Excel masks
+like `00000` preserve codes as strings. Empty CSV fields become null.
+Formula-like text is escaped on CSV export. XLSX export writes one sheet
+of values. Replace Excel formulas and errors with values before import.
+
+JSON must be a nonempty array of flat objects with unique keys. Missing
+fields become null. Parquet accepts a single file with scalar columns.
+Incompatible types within a column cannot be exported to Parquet.
+Dates use ISO strings in text formats. CSV cannot store type metadata.
+
+Limits per input are 16 MiB, 100,000 data rows, 256 columns, one million
+data cells and 32,767 characters per text value. Output limit is 32 MiB.
+Core checks the file signature and options before upload. The isolated
+worker validates the full table, including compressed contents.
+
+## Searchable PDF
+
+Enable `ocr-searchable`. Check `operations.searchable.ocr.pairs`. This
+operation shares the OCR quota. Send one PDF, JPEG, PNG, TIFF or WebP and
+choose `target=pdf`. Use `opts.language` for `eng`, `rus`, `eng+rus` (default)
+or `rus+eng`. The existing text extraction targets remain available through
+`convert` with the `ocr` profile.
+
+```sh
+curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
+  -F operation=searchable -F target=pdf -F file=@scan.pdf \
+  -F 'opts={"language":"rus+eng"}' "$OCTOCONV_URL/v1/jobs"
+```
+
+The worker keeps PDF page artwork and overlays invisible recognized text
+on pages without extractable text. A page with even a short digital label
+is skipped. PDFs with text on every page pass through unchanged. Image
+inputs are embedded in a PDF. Accuracy depends on the original scan.
+Blank pages may have no text. Keep originals of signed documents.
+
+For both operations, follow the job ID with `GET /v1/jobs/{id}?include=operation`
+and download the primary result from `download_url`. Supply one file directly.
+Archive extraction and automatic conversion previews are unsupported.
+
 ## Create a drawing sheet
 
 Enable the optional `cad-drawing` profile. Check `operations.drawing.cad.pairs`

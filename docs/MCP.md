@@ -55,6 +55,17 @@ Also reads `OCTOCONV_OUTPUT_DIR`, `OCTOCONV_CONVERT_TIMEOUT`, `OCTOCONV_POLL_INT
 
 [mcp]: https://modelcontextprotocol.io
 
+## Tables and searchable scans
+
+Call `convert_file` with `operation=tabular`, `path` set to a CSV, XLSX, JSON
+or Parquet file and `target_format` set to one of the other formats.
+For XLSX, `opts.sheet` selects a worksheet. For CSV, `opts.delimiter` sets
+the separator. See [table conversion](API.md#table-conversion).
+
+To [produce a searchable PDF](API.md#searchable-pdf), set `operation=searchable`
+and `target_format=pdf`. Use a PDF or supported scan in `path`. Set
+`opts.language` to `eng`, `rus`, `eng+rus` or `rus+eng`.
+
 ## Create a drawing sheet
 
 Use `convert_file` with `operation=drawing`, a single STEP, IGES or STL

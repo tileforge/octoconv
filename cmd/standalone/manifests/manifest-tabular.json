@@ -1,0 +1,96 @@
+{
+  "capabilities": [
+    {
+      "id": "octoconv.tabular.document",
+      "version": 1,
+      "legacy": {
+        "engine": "document",
+        "operation": "tabular"
+      },
+      "client_operation": "tabular",
+      "inputs": [
+        {
+          "role": "source",
+          "min": 1,
+          "max": 1
+        }
+      ],
+      "outputs": [
+        {
+          "role": "primary",
+          "min": 1,
+          "max": 1
+        }
+      ],
+      "parameter_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "sheet": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 31
+          },
+          "delimiter": {
+            "type": "string",
+            "enum": [
+              "comma",
+              "semicolon",
+              "tab"
+            ]
+          }
+        }
+      },
+      "formats": [
+        {
+          "from": "csv",
+          "to": "xlsx"
+        },
+        {
+          "from": "csv",
+          "to": "json"
+        },
+        {
+          "from": "csv",
+          "to": "parquet"
+        },
+        {
+          "from": "xlsx",
+          "to": "csv"
+        },
+        {
+          "from": "xlsx",
+          "to": "json"
+        },
+        {
+          "from": "xlsx",
+          "to": "parquet"
+        },
+        {
+          "from": "json",
+          "to": "csv"
+        },
+        {
+          "from": "json",
+          "to": "xlsx"
+        },
+        {
+          "from": "json",
+          "to": "parquet"
+        },
+        {
+          "from": "parquet",
+          "to": "csv"
+        },
+        {
+          "from": "parquet",
+          "to": "xlsx"
+        },
+        {
+          "from": "parquet",
+          "to": "json"
+        }
+      ]
+    }
+  ]
+}

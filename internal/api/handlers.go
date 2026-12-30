@@ -407,6 +407,10 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 	// read ONCE below and used twice: for the content check that sets
 	// detected == "latex", and for the tex-package admission gate after the
 	// engine is known (TEX-03). nil for every other upload.
+	if operation == workerproto.TabularOperation && header.Size > workerproto.MaxTableBytes {
+		writeError(w, 413, errcode.PayloadTooLarge, "table input exceeds 16 MiB")
+		return
+	}
 	var latexPrefix []byte
 
 	detected, rest, err := convert.Sniff(file)
@@ -538,6 +542,23 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 		// just because the extension claims md/rst/org.
 		detected = source
 	}
+	if detected == "" && operation == workerproto.TabularOperation {
+		switch source {
+		case "parquet":
+			if parquetFile(file, header.Size) {
+				detected = source
+			}
+		case "csv", "json":
+			window, readErr := readSniffWindow(file, header.Size)
+			if readErr != nil {
+				writeError(w, 400, errcode.InvalidRequest, "unreadable table")
+				return
+			}
+			if prefix, text := convert.ValidateSniffPrefix(window, header.Size); text && tableText(source, prefix) {
+				detected = source
+			}
+		}
+	}
 	if detected == "" && convert.IsCADDeclared(source) {
 		if head, tail, cerr := convert.ReadCADWindows(file, header.Size); cerr == nil {
 			res := convert.SniffCADWindows(head, tail, header.Size, source)
@@ -650,7 +671,7 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 	// points at GET /v1/formats for the current list -- it does not itself
 	// enumerate operations, which stays the responsibility of that
 	// authenticated endpoint (T-57-16).
-	if operation != workerproto.DrawingOperation && operation != workerproto.RepairOperation && operation != workerproto.CompareOperation && operation != workerproto.TemplateOperation && operation != convert.OperationPDF && operation != convert.OperationStoryboard && !convert.Default.IsKnownOperation(operation) {
+	if workerproto.DataEngine(operation) == "" && operation != workerproto.DrawingOperation && operation != workerproto.RepairOperation && operation != workerproto.CompareOperation && operation != workerproto.TemplateOperation && operation != convert.OperationPDF && operation != convert.OperationStoryboard && !convert.Default.IsKnownOperation(operation) {
 		writeError(w, http.StatusUnprocessableEntity, errcode.UnsupportedOperation,
 			"unsupported operation: "+operation+" -- see GET /v1/formats for supported operations")
 		return
@@ -742,6 +763,10 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 	// ONLY ENGINES THAT CAN USE ATTACHMENTS ACCEPT THEM. Silently ignoring the
 	// extra parts would upload bytes the client is charged for, into a job that
 	// cannot read them, and return 202 -- a success for work not done.
+	if workerproto.DataEngine(operation) != "" && len(attachments) > 0 {
+		writeError(w, 422, errcode.InvalidRequest, "expected one source file")
+		return
+	}
 	policy, ordered := match.OrderedInputs()
 	if match.CapabilityID == workerproto.DrawingCompareCapability {
 		policy.Format = detected
@@ -997,6 +1022,12 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 		}
 		var normalizedRaw []byte
 		switch {
+		case workerproto.DataEngine(operation) != "":
+			if !workerproto.ValidDataOptions(operation, detected, target, []byte(rawOpts)) {
+				writeError(w, 422, errcode.InvalidOptions, "invalid parameters for "+operation)
+				return
+			}
+			normalizedRaw = []byte(rawOpts)
 		case operation == workerproto.DrawingOperation:
 			if !workerproto.ValidDrawingOptions(detected, []byte(rawOpts)) {
 				writeError(w, 422, errcode.InvalidOptions, "expected drawing sheet, projection, hidden_lines or STL assume_unit")
@@ -1232,7 +1263,7 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 	var attemptBudget time.Duration
 	imageProtocol := engine == convert.EngineImage
 	cadProtocol := cadProtocolJob(engine, operation, pinID, pinVersion, normalizedOpts) && !progressWebhook
-	documentProtocol := engine == convert.EngineDocument && (len(normalizedOpts) == 0 || ordered) && !progressWebhook
+	documentProtocol := engine == convert.EngineDocument && (len(normalizedOpts) == 0 || ordered || operation == workerproto.TabularOperation) && !progressWebhook
 	htmlProtocol := engine == convert.EngineHTML
 	audioProtocol := engine == convert.EngineAudio
 	avProtocol := engine == convert.EngineAV
@@ -1851,6 +1882,10 @@ func normalizePairOpts(engine, operation, source, target, rawOpts string) (map[s
 }
 
 func (s *Server) createExtractionJob(w http.ResponseWriter, r *http.Request, accepted *admittedJob, operation, correlationID string) {
+	if workerproto.DataEngine(operation) != "" {
+		writeError(w, 422, errcode.UnsupportedConversion, "upload the source directly for "+operation)
+		return
+	}
 	// Drawings and repairs require a direct input and a separate report. An
 	// extraction continuation cannot provide this contract.
 	if operation == workerproto.DrawingOperation {
@@ -2155,7 +2190,7 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 	_, extracting := job.Opts["archive_extraction"]
 	isPreview := job.Engine != "" && workerproto.PreviewEngine(job.Operation, job.SourceFormat, job.TargetFormat) == job.Engine
 	// Older clients validate the optional operation against a render-only enum.
-	includeOperation := (job.Operation == workerproto.DrawingOperation || job.Operation == workerproto.RepairOperation || job.Operation == workerproto.CompareOperation || job.Operation == workerproto.TemplateOperation || job.Operation == convert.OperationPDF || job.Operation == convert.OperationStoryboard) && r.URL.Query().Get("include") == "operation"
+	includeOperation := (workerproto.DataEngine(job.Operation) != "" || job.Operation == workerproto.DrawingOperation || job.Operation == workerproto.RepairOperation || job.Operation == workerproto.CompareOperation || job.Operation == workerproto.TemplateOperation || job.Operation == convert.OperationPDF || job.Operation == convert.OperationStoryboard) && r.URL.Query().Get("include") == "operation"
 	if !extracting && (isPreview || includeOperation) {
 		resp["operation"] = job.Operation
 	}

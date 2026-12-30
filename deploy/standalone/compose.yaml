@@ -53,6 +53,8 @@ services:
       - tls-document-template:/provision/document-template
       - tls-imagepdf:/provision/imagepdf
       - tls-docparse:/provision/docparse
+      - tls-tabular:/provision/tabular
+      - tls-ocr-searchable:/provision/ocr-searchable
       - tls-antivirus:/provision/antivirus
       - tls-cad-convert:/provision/cad-convert
       - tls-cad-diff:/provision/cad-diff
@@ -102,6 +104,8 @@ services:
       - tls-document-template:/provision/document-template
       - tls-imagepdf:/provision/imagepdf
       - tls-docparse:/provision/docparse
+      - tls-tabular:/provision/tabular
+      - tls-ocr-searchable:/provision/ocr-searchable
       - tls-antivirus:/provision/antivirus
       - tls-cad-convert:/provision/cad-convert
       - tls-cad-diff:/provision/cad-diff
@@ -352,6 +356,23 @@ services:
       timeout: 3s
       retries: 30
 
+  tabular:
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-10d3884ddba1"
+    profiles: [tabular]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-tabular.git#10d3884ddba1f248b3b3fe8681184b2adfc11556
+    entrypoint: ["/bin/sh", "/launcher", "worker", "TABULAR", "python", "-m", "octoconv_worker_tabular"]
+    read_only: true
+    mem_limit: 2g
+    pids_limit: 128
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=256m
+    volumes:
+      - tls-tabular:/identity:ro
+
   docparse:
     <<: *worker
     environment:
@@ -571,13 +592,19 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-c22fc2164629"
+      OCTOCONV_WORKER_VERSION: "git-e85c6e7100a8"
     profiles: [ocr]
     build:
-      context: https://github.com/tileforge/octoconv-worker-ocr.git#c22fc2164629e170fbd2088d63d750d146548151
+      context: https://github.com/tileforge/octoconv-worker-ocr.git#e85c6e7100a8473b24f92e3eace494401962b3ee
     entrypoint: ["/bin/sh", "/launcher", "worker", "OCR", "/usr/local/bin/ocr-worker"]
     volumes:
       - tls-ocr:/identity:ro
+
+  ocr-searchable:
+    <<: *ocr-worker
+    profiles: [ocr-searchable]
+    volumes:
+      - tls-ocr-searchable:/identity:ro
 
   ocr-render:
     <<: *ocr-worker
@@ -742,6 +769,8 @@ volumes:
   antivirus-socket:
   antivirus-db:
   tls-docparse:
+  tls-tabular:
+  tls-ocr-searchable:
   tls-cad-convert:
   tls-cad-diff:
   tls-cad-repair:

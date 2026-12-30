@@ -27,13 +27,14 @@ TOOLS = {
     "worker-imagepdf": ["python"],
     "worker-antivirus": ["antivirus-worker", "clamd", "freshclam"],
     "worker-docparse": ["python", "tesseract"],
+    "worker-tabular": ["python"],
     "worker-archive": ["archive-worker"],
     "worker-audio": ["audio-worker", "whisper-cli", "ffmpeg"],
     "worker-av": ["av-worker", "ffmpeg", "ffprobe"],
     "worker-document": ["document-worker", "soffice", "pdfinfo", "pdftoppm", "qpdf"],
     "worker-html": ["html-worker", "chromium-headless-shell", "pdftoppm"],
     "worker-image": ["image-worker", "vips"],
-    "worker-ocr": ["ocr-worker", "tesseract", "pdftoppm"],
+    "worker-ocr": ["ocr-worker", "tesseract", "pdftoppm", "python3"],
     "worker-pandoc": ["pandoc-worker", "pandoc", "weasyprint", "pdftoppm"],
     "worker-probe": ["probe-worker", "tini", "gs", "pdfinfo"],
     "worker-tectonic": ["tectonic-worker", "tectonic", "pdfinfo", "pdftoppm"],
@@ -68,6 +69,8 @@ def recipes(services):
         raise ValueError("missing document template build")
     if not services.get("document-pdf", {}).get("build"):
         raise ValueError("missing PDF tools build")
+    if not services.get("ocr-searchable", {}).get("build"):
+        raise ValueError("missing searchable PDF build")
     if not services.get("av-storyboard", {}).get("build"):
         raise ValueError("missing AV storyboard build")
     for family in RENDERERS:
@@ -85,6 +88,8 @@ def recipes(services):
             family, name = "antivirus", "worker-antivirus"
         if role in ("document-pdf","document-template"):
             family, name = "document", "worker-document"
+        if role == "ocr-searchable":
+            family, name = "ocr", "worker-ocr"
         if role == "av-storyboard":
             family, name = "av", "worker-av"
         build = service["build"]
@@ -175,6 +180,10 @@ def build(name, arch, version, revision):
         "check", *TOOLS.get(name, [name]))
     if name == "core":
         run(*smoke, "octoconv worker --help")
+    if name == "worker-tabular":
+        run(*smoke, "python -c 'import octoconv_worker_tabular, pyarrow.parquet, openpyxl, defusedxml'")
+    if name == "worker-ocr":
+        run(*smoke, "python3 -I -B -c 'import pikepdf'")
     if name == "worker-docparse":
         run(*smoke, "python fetch_models.py && python -c 'import octoconv_worker_docparse, docling'")
     if name == "worker-imagepdf":

@@ -14,7 +14,7 @@ import time
 
 # Map UI selections to bundled services, never to caller-supplied commands.
 SINGLE = """archive image image-render imagepdf antivirus docparse document document-render document-pdf document-template cad-diff cad-drawing cad-repair caddraw-diff audio av av-render av-storyboard
-html html-render ocr ocr-render pandoc pandoc-render probe tectonic tectonic-render""".split()
+html html-render ocr ocr-render ocr-searchable tabular pandoc pandoc-render probe tectonic tectonic-render""".split()
 ROLES = {name: [name] for name in SINGLE}
 ROLES["cad"] = ["cad-convert", "cad-render", "caddraw-convert", "caddraw-render"]
 PROFILE_LINE = re.compile(rb"(?m)^(COMPOSE_PROFILES=)([a-z0-9,-]+)([ \t]*(?:#[^\r\n]*)?\r?)$")
@@ -65,7 +65,7 @@ def target_version(services, profile):
         if (entry[:len(command)] != command or service.get("profiles", []) != expected
                 or service.get("image")):
             raise ValueError("Unrecognized Standalone service")
-        family = {"cad-diff":"cad", "cad-repair":"cad", "cad-drawing":"cad", "caddraw-diff":"cad", "av-storyboard":"av", "document-pdf":"document", "document-template":"document"}.get(profile, profile.removesuffix("-render"))
+        family = {"ocr-searchable":"ocr", "cad-diff":"cad", "cad-repair":"cad", "cad-drawing":"cad", "caddraw-diff":"cad", "av-storyboard":"av", "document-pdf":"document", "document-template":"document"}.get(profile, profile.removesuffix("-render"))
         prefix = "https://github.com/tileforge/octoconv-worker-" + family + ".git#"
         context = build["context"]
         if not context.startswith(prefix) or not re.fullmatch("[0-9a-f]{40}", context[len(prefix):]):
