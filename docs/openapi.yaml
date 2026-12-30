@@ -2160,7 +2160,9 @@ paths:
                     preserved unless opts.align is true, which applies a rigid
                     transform to the entire revision. Overlapping material counts
                     once. The JSON report can include hole, profile, chamfer,
-                    pocket, slot and fillet changes in features.
+                    pocket, slot and fillet changes in features. The optional bom
+                    object compares the original and revised parts lists
+                    independently of geometry changes.
                     See docs/API.md#compare-step-revisions.
 
                     "template" fills a DOCX using the second file (JSON).
@@ -2216,7 +2218,9 @@ paths:
                     step->stl, iges->stl, step->glb, iges->glb, stl->glb, dxf->svg, dxf->pdf, dwg->svg,
                     dwg->pdf and dwg->png. STEP to GLB can include optional
                     hole profiles, chamfers, pockets, slots and fillets in
-                    asset.extras.features. See
+                    asset.extras.features. The optional asset.extras.bom contains
+                    the assembly tree, quantities and available material data.
+                    See docs/API.md#step-bill-of-materials and
                     docs/API.md#step-hole-recognition. The options
                     are CADOpts; the options each format accepts, the size
                     ceilings and the error codes are in docs/CAD.md.
