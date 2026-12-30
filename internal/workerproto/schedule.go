@@ -700,10 +700,7 @@ func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemp
 				return err
 			}
 		}
-		maxOut := protocolOutputLimit(limitEngine, wantFormat)
-		if operation == DrawingOperation {
-			maxOut = min(maxOut, 16<<20)
-		}
+		maxOut := jobOutputLimit(operation, limitEngine, wantFormat)
 		pieces, matched := matchCompleteArtifacts(role, arts, wantFormat, maxOut)
 		if (operation == DrawingOperation || operation == RepairOperation) && matched {
 			size, _ := integerToken(pieces[1].ByteSize)
@@ -1073,6 +1070,15 @@ func (h *Handler) removeUnnamedCopy(ctx context.Context, tx pgx.Tx, dst string) 
 }
 
 const protocolDefaultOutputBytes int64 = 100 << 20
+
+// Use the same per-operation ceiling for the worker assignment and completion.
+func jobOutputLimit(operation, engine, target string) int64 {
+	limit := protocolOutputLimit(engine, target)
+	if operation == DrawingOperation {
+		return min(limit, 16<<20)
+	}
+	return limit
+}
 
 func protocolOutputLimit(engine, target string) int64 {
 	switch engine {
@@ -2211,8 +2217,8 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 		return claimDecision{wire: emptyPull(cancelIDs)}, nil
 	}
 	var earlyOpts, previewRaw []byte
-	var earlyEngine string
-	if err := tx.QueryRow(ctx, `SELECT options, engine, preview FROM jobs WHERE id = $1`, jobID).Scan(&earlyOpts, &earlyEngine, &previewRaw); err != nil {
+	var earlyEngine, jobOperation string
+	if err := tx.QueryRow(ctx, `SELECT options, engine, preview, operation FROM jobs WHERE id = $1`, jobID).Scan(&earlyOpts, &earlyEngine, &previewRaw, &jobOperation); err != nil {
 		return claimDecision{}, fmt.Errorf("read job options: %w", err)
 	}
 	// The catalog may have been narrowed since admission, including on a
@@ -2235,6 +2241,9 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 		if !isolated || earlyExtracting || !validScanOptions(parameterSchema, earlyOpts) {
 			return claimDecision{skipID: jobID}, nil
 		}
+	}
+	if (capabilityID == DrawingCapability) != (jobOperation == DrawingOperation) {
+		return claimDecision{skipID: jobID}, nil
 	}
 	if capabilityID == DrawingCapability {
 		params, err := assignmentParameters(earlyOpts)
@@ -2508,7 +2517,7 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 				CapabilityVersion: capabilityVersion,
 				AttemptDeadline:   attemptDeadline.UTC().Format(time.RFC3339Nano),
 				LeaseExpiresAt:    leaseExpires.UTC().Format(time.RFC3339Nano),
-				Limits:            assignmentLimits{MaxOutputBytes: int(protocolOutputLimit(engine, outputFormat))},
+				Limits:            assignmentLimits{MaxOutputBytes: int(jobOutputLimit(jobOperation, engine, outputFormat))},
 				Parameters:        parameters,
 				Extensions:        extensions,
 				Inputs:            inputLinks,

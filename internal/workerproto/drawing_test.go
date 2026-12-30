@@ -48,3 +48,17 @@ func TestDrawingArtifacts(t *testing.T) {
 		t.Fatal("valid output")
 	}
 }
+
+func TestDrawingOutputLimit(t *testing.T) {
+	t.Parallel()
+	for _, target := range []string{"pdf", "svg"} {
+		t.Run(target, func(t *testing.T) {
+			if limit := jobOutputLimit(DrawingOperation, convert.EngineCAD, target); limit != 16<<20 {
+				t.Fatalf("drawing limit %d", limit)
+			}
+			if limit := jobOutputLimit(convert.OperationConvert, convert.EngineCAD, target); limit != protocolOutputLimit(convert.EngineCAD, target) {
+				t.Fatalf("ordinary conversion limit changed to %d", limit)
+			}
+		})
+	}
+}

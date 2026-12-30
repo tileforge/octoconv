@@ -59,7 +59,7 @@ Also reads `OCTOCONV_OUTPUT_DIR`, `OCTOCONV_CONVERT_TIMEOUT`, `OCTOCONV_POLL_INT
 
 Use `convert_file` with `operation=drawing`, a single STEP, IGES or STL
 in `path` and `target_format=pdf` or `svg`. Optional parameters are
-`sheet`, `projection`, `hidden_lines` and, for STL, `assume_unit`.
+`opts.sheet`, `opts.projection`, `opts.hidden_lines` and, for STL, `opts.assume_unit`.
 Use `get_job_status` to find the sheet and its [JSON report](API.md#create-a-drawing-sheet).
 
 ## Repair an STL mesh

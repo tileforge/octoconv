@@ -1356,7 +1356,7 @@ chunk at `asset.extras.features`. CAD Diff includes this inventory in its
 GLB and in the `features` field of the JSON report. Both paths use the
 existing STEP import. No extra job or request parameter is required.
 
-Use the CAD worker pinned by this checkout (`git-7248a6604216`) or a later
+Use the CAD worker pinned by this checkout (`git-212deeab78f3`) or a later
 build with feature support. On Standalone, check the [worker packages](#local-worker-packages)
 for `cad` (one model) and `cad-diff` (two revisions). Older workers, older
 files and outputs near the size limit may omit the inventory.
@@ -1559,7 +1559,10 @@ curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
 
 The `primary` output shows front (XZ), right (YZ), top (XY) and isometric
 views at the same scale. Overall dimensions are in millimetres. OCCT
-normalizes STEP and IGES coordinates. Assumed source units are marked.
+normalizes STEP and IGES coordinates. Declared units are preserved in
+the report. Unrecognized declarations use `source_unit=unspecified` and
+`unit_source=none`. Assumed and unknown units are marked on the sheet.
+The primary output is limited to 16 MiB and the JSON report to 1 MiB.
 The `report` output is JSON with `sheet`, `paper_mm`, `scale`, `projection`,
 `dimensions_mm` in X, Y, Z order, `source_unit`, `unit_source`, `hidden_lines`
 and each view's center in paper millimetres and visible and hidden segment counts.
