@@ -1355,7 +1355,7 @@ chunk at `asset.extras.features`. CAD Diff includes this inventory in its
 GLB and in the `features` field of the JSON report. Both paths use the
 existing STEP import. No extra job or request parameter is required.
 
-Use the CAD worker pinned by this checkout (`git-8e09716082d6`) or a later
+Use the CAD worker pinned by this checkout (`git-42586b0c4492`) or a later
 build with feature support. On Standalone, check the [worker packages](#local-worker-packages)
 for `cad` (one model) and `cad-diff` (two revisions). Older workers, older
 files and outputs near the size limit may omit the inventory.
@@ -1596,8 +1596,10 @@ excluded from the calculation. These fields are absent from older reports.
 
 The three layers compare occupied space. Splitting a body, changing the
 order of components or adding a coincident duplicate can leave `changed`
-false even when the solid counts differ. The comparison does not track
-part numbers, names, assembly hierarchy or the bill of materials.
+false even when the solid counts differ. The three geometric layers and
+`changed` flag ignore product metadata. Read the optional
+[bill of materials](#step-bill-of-materials) for part numbers, names,
+assembly trees and the independent `bom.changes` list.
 
 `after_to_before` is a row-major 3 × 4 matrix applied to
 the revision in millimetres. `aligned_after_bounds_mm` describes the result.
