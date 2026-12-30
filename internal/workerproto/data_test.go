@@ -12,6 +12,7 @@ func TestDataManifests(t *testing.T) {
 		name, op, id string
 		pairs        int
 	}{
+		{"diagram", DiagramOperation, DiagramCapability, 6},
 		{"tabular", TabularOperation, TabularCapability, 12},
 		{"ocr-searchable", SearchableOperation, SearchableCapability, 5},
 	} {
@@ -34,6 +35,9 @@ func TestDataManifests(t *testing.T) {
 			}
 		})
 	}
+	if jobOutputLimit(DiagramOperation, "document", "svg") != 8<<20 || jobOutputLimit(DiagramOperation, "document", "png") != 16<<20 {
+		t.Fatal("incorrect diagram limits")
+	}
 	if jobOutputLimit(TabularOperation, "document", "xlsx") != 32<<20 {
 		t.Fatal("incorrect table limit")
 	}
@@ -45,6 +49,14 @@ func TestDataOptions(t *testing.T) {
 		name, op, in, out, opts string
 		valid                   bool
 	}{
+		{"transparent SVG", "diagram", "mmd", "svg", `{"background":"transparent"}`, true},
+		{"scaled PNG", "diagram", "dot", "png", `{"scale":2}`, true},
+		{"invalid source", "diagram", "txt", "png", `{}`, false},
+		{"invalid target", "diagram", "puml", "pdf", `{}`, false},
+		{"vector scale", "diagram", "puml", "svg", `{"scale":2}`, false},
+		{"scale limit", "diagram", "puml", "png", `{"scale":4}`, false},
+		{"duplicate", "diagram", "puml", "png", `{"scale":1,"scale":2}`, false},
+		{"unknown parameter", "diagram", "mmd", "png", `{"theme":"dark"}`, false},
 		{"sheet", "tabular", "xlsx", "json", `{"sheet":"Детали"}`, true},
 		{"empty name", "tabular", "xlsx", "json", `{"sheet":""}`, false},
 		{"null sheet", "tabular", "xlsx", "csv", `{"sheet":null}`, false},

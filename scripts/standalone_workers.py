@@ -14,7 +14,7 @@ import time
 
 # Map UI selections to bundled services, never to caller-supplied commands.
 SINGLE = """archive image image-render imagepdf antivirus docparse document document-render document-pdf document-template cad-diff cad-drawing cad-repair caddraw-diff audio av av-render av-storyboard
-html html-render ocr ocr-render ocr-searchable tabular pandoc pandoc-render probe tectonic tectonic-render""".split()
+html html-render ocr ocr-render ocr-searchable diagram tabular pandoc pandoc-render probe tectonic tectonic-render""".split()
 ROLES = {name: [name] for name in SINGLE}
 ROLES["cad"] = ["cad-convert", "cad-render", "caddraw-convert", "caddraw-render"]
 PROFILE_LINE = re.compile(rb"(?m)^(COMPOSE_PROFILES=)([a-z0-9,-]+)([ \t]*(?:#[^\r\n]*)?\r?)$")

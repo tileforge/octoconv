@@ -27,6 +27,7 @@ TOOLS = {
     "worker-imagepdf": ["python"],
     "worker-antivirus": ["antivirus-worker", "clamd", "freshclam"],
     "worker-docparse": ["python", "tesseract"],
+    "worker-diagram": ["python", "dot", "java", "rsvg-convert", "tini"],
     "worker-tabular": ["python"],
     "worker-archive": ["archive-worker"],
     "worker-audio": ["audio-worker", "whisper-cli", "ffmpeg"],
@@ -180,6 +181,8 @@ def build(name, arch, version, revision):
         "check", *TOOLS.get(name, [name]))
     if name == "core":
         run(*smoke, "octoconv worker --help")
+    if name == "worker-diagram":
+        run(*smoke, "test -r /opt/diagram/plantuml.jar && python -c 'import octoconv_worker_diagram, mmdr, defusedxml'")
     if name == "worker-tabular":
         run(*smoke, "python -c 'import octoconv_worker_tabular, pyarrow.parquet, openpyxl, defusedxml'")
     if name == "worker-ocr":

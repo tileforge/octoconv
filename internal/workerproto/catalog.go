@@ -443,7 +443,9 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 			return parsedManifest{}, errors.New("approve manifest: invalid data operation")
 		}
 		examples := []map[string]any{{"language": "rus+eng"}, {"language": "eng+rus"}, {"language": "rus"}, {"language": "eng"}}
-		if parsed.clientOperation == TabularOperation {
+		if parsed.clientOperation == DiagramOperation {
+			examples = []map[string]any{{"background": "white"}, {"background": "transparent"}, {"scale": 1.0}, {"scale": 2.0}, {"scale": 3.0}}
+		} else if parsed.clientOperation == TabularOperation {
 			examples = []map[string]any{{"sheet": "Data", "delimiter": "comma"}, {"delimiter": "semicolon"}, {"delimiter": "tab"}}
 		}
 		for _, example := range examples {
@@ -567,7 +569,7 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 		}
 		if data {
 			if !DataPair(parsed.clientOperation, source, target) {
-				return parsedManifest{}, errors.New("approve manifest: invalid table or searchable PDF pair")
+				return parsedManifest{}, errors.New("approve manifest: invalid data operation pair")
 			}
 		} else if drawing {
 			if !DrawingPair(source, target) {

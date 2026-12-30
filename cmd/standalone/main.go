@@ -41,6 +41,7 @@ var catalog = []worker{
 	{"document", "document", "manifest-document-convert.json"},
 	{"imagepdf", "imagepdf", "manifest-imagepdf.json"},
 	{"antivirus", "antivirus", "manifest-antivirus.json"},
+	{"diagram", "diagram", "manifest-diagram.json"},
 	{"tabular", "tabular", "manifest-tabular.json"},
 	{"ocr-searchable", "ocr", "manifest-ocr-searchable.json"},
 	{"docparse", "docparse", "manifest-docparse.json"},

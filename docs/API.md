@@ -1537,6 +1537,40 @@ parts list stays unchanged. Changing a material can affect only the BOM.
 The body numbers in these two inventories belong to their source revisions.
 They cannot select individual solids on the fused comparison layers.
 
+## Diagram rendering
+
+Enable the optional [`diagram` profile](https://github.com/tileforge/octoconv-worker-diagram).
+It shares the document quota. Check `operations.diagram.document.pairs`
+in `GET /v1/formats`. Submit one UTF-8 source file of up to 256 KiB.
+
+| Source | File extension | Canonical format |
+|---|---|---|
+| Mermaid | `.mmd` or `.mermaid` | `mmd` |
+| PlantUML | `.puml` or `.plantuml` | `puml` |
+| Graphviz DOT | `.dot` or `.gv` | `dot` |
+
+```sh
+printf 'flowchart LR\n A[Order] --> B[Review] --> C[Ship]\n' > order.mmd
+curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
+  -F operation=diagram -F target=png -F file=@order.mmd \
+  -F 'opts={"background":"transparent","scale":2}' "$OCTOCONV_URL/v1/jobs"
+```
+
+The output is a single `svg` or `png`. For either format, `opts.background`
+accepts `white` (default) or `transparent`. Only PNG supports `opts.scale`,
+an integer multiplier of 1 (default), 2 or 3. The output limit is 4096 pixels
+per side, 8 MiB for SVG and 16 MiB for PNG. Choose a smaller scale or split
+large diagrams. Use `GET /v1/jobs/{id}?include=operation` to see the operation
+name and fetch the result from `download_url`.
+
+Use a single diagram with a recognized header, such as `flowchart`,
+`sequenceDiagram`, `@startuml`, `graph` or `digraph`. PlantUML also needs
+`@enduml`. The native Mermaid parser can differ from Mermaid.js. Keep inputs
+self-contained. The profile does not support linked assets, external resources,
+interactive scripts, PlantUML preprocessing or multiple pages. Validation of
+the diagram syntax happens in the worker. This operation accepts direct
+uploads and repeated jobs. It is unavailable for ZIP extraction and workflows.
+
 ## Table conversion
 
 Enable the optional `tabular` profile. Check `operations.tabular.document.pairs`

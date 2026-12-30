@@ -55,6 +55,13 @@ Also reads `OCTOCONV_OUTPUT_DIR`, `OCTOCONV_CONVERT_TIMEOUT`, `OCTOCONV_POLL_INT
 
 [mcp]: https://modelcontextprotocol.io
 
+## Diagram rendering
+
+Use `convert_file` with `operation=diagram`, `target_format=svg` or
+`target_format=png` and one local Mermaid, PlantUML or DOT file in `path`.
+Optionally set `opts.background` to `transparent`. For PNG, `opts.scale`
+can be 1, 2 or 3. Use `get_job_status` to find the [output](API.md#diagram-rendering).
+
 ## Tables and searchable scans
 
 Call `convert_file` with `operation=tabular`, `path` set to a CSV, XLSX, JSON
