@@ -362,10 +362,10 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-e4482ddbd8ab"
+      OCTOCONV_WORKER_VERSION: "git-9dd845868156"
     profiles: [diagram]
     build:
-      context: https://github.com/tileforge/octoconv-worker-diagram.git#e4482ddbd8abe5ad6afa273722e3b0d1a7c5b91b
+      context: https://github.com/tileforge/octoconv-worker-diagram.git#9dd845868156619b8367059d3071759459b149ac
     entrypoint: ["/bin/sh", "/launcher", "worker", "DIAGRAM", "python", "-m", "octoconv_worker_diagram"]
     read_only: true
     mem_limit: 2g
