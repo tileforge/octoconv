@@ -21,6 +21,7 @@ func TestCutoutAdmission(t *testing.T) {
 		{"invalid color", "png", `{"background":"blue"}`, 422},
 		{"unsupported option", "webp", `{"quality":10}`, 422},
 		{"unsupported format", "jpg", "", 422},
+		{"at limit", "png", "", 202},
 		{"too large", "png", "", 413},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -32,8 +33,14 @@ func TestCutoutAdmission(t *testing.T) {
 			}
 			srv.SetCapabilityCatalog(&fakeCatalog{match: match, found: tc.name != "inactive"})
 			data := pngBytesFixture()
-			if tc.name == "too large" {
-				data = make([]byte, workerproto.MaxCutoutBytes+1)
+			// Keep the whole multipart request below the server ceiling so
+			// these cases exercise the operation's per-file limit.
+			srv.maxUploadByte = workerproto.MaxCutoutBytes + (1 << 20)
+			switch tc.name {
+			case "at limit":
+				data = paddedPNGFixture(workerproto.MaxCutoutBytes)
+			case "too large":
+				data = paddedPNGFixture(workerproto.MaxCutoutBytes + 1)
 			}
 			body, ct := multipartFields(t, "product.png", data, map[string]string{"operation": "cutout", "target": tc.target, "opts": tc.opts})
 			req := authed(httptest.NewRequest("POST", "/v1/jobs", body))
