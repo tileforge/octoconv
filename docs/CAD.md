@@ -173,11 +173,15 @@ The annotation font is the embedded Go Regular font. DXF drawings retain their o
 | `render` | `dxf` | `size`, `background`, `assume_unit`, `layout` |
 | `render` | `dwg` | `size`, `background`, `assume_unit`, `layout` |
 
-Submitting options requires an approved version 2 or 3 model render worker whose manifest lists those
-options. The API rejects `render_mode` before storing the upload if the manifest lacks support for it.
-The version 1 model render worker, drawing workers and conversion workers accept only omitted or empty `opts`.
+For 3D model renders with options, use an approved version 2 or 3 model render worker whose
+manifest lists those options. The API rejects `render_mode` before storing the upload if the
+manifest lacks support for it. The version 1 model renderer, `caddraw-render` and
+`caddraw-convert` for DXF/DWG, and `cad-convert` accept only omitted or empty `opts`.
+The `cad-drawing` profile has its own version 1 contract. Pass `sheet`, `projection`,
+`hidden_lines` and, for STL only, `assume_unit` inside `opts`. Invalid drawing options
+return `422 invalid_options`.
 
-A well-formed option outside this table for its operation and format is refused at create with 422
+For `render` and `convert`, a well-formed option outside this table for its operation and format is refused at create with 422
 `opts_not_applicable`, before the upload is stored. A DXF or DWG is drawn top-down, so `view` does not apply to it.
 `layout` names one paper layout. It is 1 to 255 characters and is not a closed set. Omitted, the drawing stays in
 model space, except when model space has nothing drawable and exactly one paper layout has a top view: that sheet
