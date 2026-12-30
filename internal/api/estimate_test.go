@@ -794,8 +794,11 @@ func TestAvailableOperationsImagePDF(t *testing.T) {
 			if found != tc.want || repo.calls[convert.EngineImage] != 1 {
 				t.Fatalf("offered %v, quota calls %v", found, repo.calls)
 			}
-			// JPEG may be a searchable PDF source, but ImagePDF remains PNG-only.
+			// JPEG supports cutouts and searchable PDFs. ImagePDF stays PNG-only.
 			cat.allow = func(op, from, to string) (workerproto.Match, bool) {
+				if op == workerproto.CutoutOperation && from == "jpg" && (to == "png" || to == "webp") {
+					return workerproto.Match{CapabilityID: workerproto.CutoutCapability, CapabilityVersion: 1, LegacyEngine: convert.EngineImage, ClientOperation: op, LegacyOperation: op}, true
+				}
 				if op == workerproto.SearchableOperation && from == "jpg" && to == "pdf" {
 					return workerproto.Match{CapabilityID: workerproto.SearchableCapability, CapabilityVersion: 1, LegacyEngine: convert.EngineOCR, ClientOperation: op, LegacyOperation: op}, true
 				}
@@ -803,13 +806,23 @@ func TestAvailableOperationsImagePDF(t *testing.T) {
 				return workerproto.Match{}, false
 			}
 			sawSearchable := false
+			cutouts := map[string]bool{}
 			for _, offer := range srv.availableOperations(t.Context(), uuid.New(), "jpg", tc.size) {
+				if offer.Operation == workerproto.CutoutOperation {
+					if offer.Engine != convert.EngineImage || offer.MaxBytes != 100 || offer.Available != (tc.size <= 100) || cutouts[offer.Target] {
+						t.Fatalf("wrong cutout offer: %+v", offer)
+					}
+					cutouts[offer.Target] = true
+				}
 				if offer.Target == "pdf" {
 					if offer.Operation != workerproto.SearchableOperation || offer.Engine != convert.EngineOCR {
 						t.Fatalf("wrong PDF owner: %+v", offer)
 					}
 					sawSearchable = true
 				}
+			}
+			if !cutouts["png"] || !cutouts["webp"] {
+				t.Errorf("missing cutout pairs: %v", cutouts)
 			}
 			if !sawSearchable {
 				t.Error("missing searchable PDF offer")
