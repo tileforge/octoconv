@@ -838,8 +838,8 @@ components:
           $ref: '#/components/schemas/ConversionPreview'
         operation:
           type: string
-          enum: [render, storyboard, pdf, template, compare]
-          description: Identifies non-CAD PNG previews (render). CAD comparisons, video storyboards, templates and PDF tools report their operation only with the include=operation query parameter.
+          enum: [render, storyboard, pdf, template, compare, repair]
+          description: Identifies non-CAD PNG previews (render). CAD repairs and comparisons, video storyboards, templates and PDF tools report their operation only with the include=operation query parameter.
         correlation_id:
           type: string
           maxLength: 128
@@ -2156,6 +2156,13 @@ paths:
                     case-folding. The currently available set is discoverable
                     via the operations key of GET /v1/formats.
 
+                    "repair" takes one STL file with target stl. It returns a
+                    separate binary STL and a required JSON report with before
+                    and after counts. Holes stay open by default. Set the boolean
+                    opts.fill_holes to true to close isolated triangular openings.
+                    Up to 1,000,000 triangles in each mesh. Review remaining
+                    defects in the report. See docs/API.md#repair-an-stl-mesh.
+
                     "compare" with target png accepts two revisions of the same
                     format, original first. PDF compares one sheet per file at
                     a common DPI. opts.page and opts.revision_page are integers
@@ -2964,7 +2971,7 @@ paths:
       summary: Read an owned job's retained primary image, PDF, text, spreadsheet or EPUB
       description: >-
         Available for client API keys and non-viewer sessions. Returns only input zero,
-        as an untrusted attachment. Images and PDFs are limited to 64 MiB.
+        as an untrusted attachment. Images, PDFs and STL originals of repair jobs are limited to 64 MiB.
         With X-Octoconv-Text-Source v1, TXT, JSON, SRT, VTT, Markdown,
         reStructuredText, Org and LaTeX are limited to 4 MiB.
         With X-Octoconv-Sheet-Source v1, XLSX and CSV are limited to 16 MiB.

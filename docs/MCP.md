@@ -55,6 +55,13 @@ Also reads `OCTOCONV_OUTPUT_DIR`, `OCTOCONV_CONVERT_TIMEOUT`, `OCTOCONV_POLL_INT
 
 [mcp]: https://modelcontextprotocol.io
 
+## Repair an STL mesh
+
+Call `convert_file` with `operation=repair`, `target_format=stl` and one STL
+in `path`. The default leaves all openings intact. Only set `opts.fill_holes`
+when isolated three-edge holes should be closed. Read the `report` output
+before using the repaired mesh. See [STL repair](API.md#repair-an-stl-mesh).
+
 ## Compare drawings
 
 Use `convert_file` with `operation=compare` and `target_format=png`.

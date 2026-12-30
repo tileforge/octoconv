@@ -314,7 +314,8 @@ their existing result access. Other clients and unavailable or expired
 inputs return the same 404. A storage outage returns 503.
 
 The response is an untrusted, uncached binary attachment. JPEG, PNG,
-WebP, BMP, GIF, AVIF and PDF inputs up to 64 MiB are eligible.
+WebP, BMP, GIF, AVIF and PDF inputs up to 64 MiB are eligible. The same
+limit applies to retained STL originals of `repair` jobs.
 When `X-Octoconv-Text-Source: v1` is also present, the same endpoint can
 return retained TXT, JSON, SRT, VTT, Markdown, reStructuredText, Org and LaTeX
 inputs up to 4 MiB. Treat Markdown and other text as untrusted data.
@@ -1355,7 +1356,7 @@ chunk at `asset.extras.features`. CAD Diff includes this inventory in its
 GLB and in the `features` field of the JSON report. Both paths use the
 existing STEP import. No extra job or request parameter is required.
 
-Use the CAD worker pinned by this checkout (`git-52bba3fc4471`) or a later
+Use the CAD worker pinned by this checkout (`git-fb7c0b66c0b9`) or a later
 build with feature support. On Standalone, check the [worker packages](#local-worker-packages)
 for `cad` (one model) and `cad-diff` (two revisions). Older workers, older
 files and outputs near the size limit may omit the inventory.
@@ -1535,6 +1536,48 @@ Moving an unchanged component can change the geometric layers while the
 parts list stays unchanged. Changing a material can affect only the BOM.
 The body numbers in these two inventories belong to their source revisions.
 They cannot select individual solids on the fused comparison layers.
+
+## Repair an STL mesh
+
+Enable the optional `cad-repair` profile. Check for `["stl","stl"]` under
+`operations.repair.cad.pairs` in `GET /v1/formats`. Send one binary or ASCII STL.
+
+```sh
+curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
+  -F operation=repair -F target=stl -F file=@part.stl \
+  "$OCTOCONV_URL/v1/jobs"
+```
+
+The worker removes exact duplicate and zero-area triangles, propagates
+consistent winding across paired edges, orients a single closed shell
+outward and recalculates normals. Where the winding is ambiguous, the
+worker leaves the affected component for review. It preserves the source
+file under the usual retention policy. Repeat jobs read the original.
+
+Holes stay open by default. Set `opts={"fill_holes":true}` to cap isolated
+three-edge boundary loops. Use it only when a missing triangle is a defect.
+This may close a designed opening. Larger loops and branched boundaries
+stay open. No caps are added to a mesh with edges shared by more than two faces.
+
+Read `outputs` by role on the completed job. Request `?include=operation`
+to include the operation name.
+
+| Role | Contents |
+|---|---|
+| `primary` | New binary STL with float32 coordinates and recomputed normals. Custom attributes and labels are omitted. |
+| `report` | JSON schema version 1. `before` and `after` include `triangles`, `degenerate_faces`, `duplicate_faces`, `open_edges`, `non_manifold_edges`, `inconsistent_edges`, `bbox`, `volume`, `area` and `null_reason`. |
+
+`removed_degenerate`, `removed_duplicates`, `flipped_faces` and `filled_holes`
+count edits. `fill_holes` records the request, and `rounded_to_float32`
+indicates coordinate rounding. A successful job can have `review_required=true`.
+Inspect the remaining defects. Volumes and areas use the source coordinate
+system, with no assumed physical unit. No self-intersection or printability
+test is performed.
+
+The STL size ceiling applies. Input and output are limited to 1,000,000
+triangles each. A mesh without surviving faces fails with `cad_empty_result`.
+The worker rejects coordinates that would merge distinct vertices or
+collapse a face at binary STL precision.
 
 ## Compare drawings
 

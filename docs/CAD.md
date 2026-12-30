@@ -1,6 +1,6 @@
 # CAD class
 
-The `cad` engine converts and previews 3D models and 2D drawings. It also compares STEP, PDF and DXF revisions.
+The `cad` engine converts and previews 3D models and 2D drawings. It also compares STEP, PDF and DXF revisions and repairs STL meshes.
 Upload files to `POST /v1/jobs` with a `target` and optional `opts`. The default operation is `convert`.
 Use `render` for a preview or `compare` with two files for a comparison. Read the result from
 `GET /v1/jobs/{id}`. The operations available on a particular installation depend on its workers.
@@ -11,7 +11,7 @@ Use `render` for a preview or `compare` with two files for a comparison. Read th
 |---|---|---|
 | `step` | `stp` | `convert`, `render`, `compare` |
 | `iges` | `igs` | `convert`, `render` |
-| `stl` | — | `convert`, `render` |
+| `stl` | — | `convert`, `render`, `repair` |
 | `dxf` | — | `convert`, `render`, `compare` |
 | `pdf` | — | `compare` |
 | `dwg` | — | `convert`, `render` |
@@ -27,6 +27,7 @@ A DWG whose header is `AC10` plus two digits is format `dwg`. A pre-R2.5 signatu
 | `convert` | `step` | `stl` |
 | `convert` | `iges` | `stl` |
 | `convert` | `step` | `glb` |
+| `repair` | `stl` | `stl` |
 | `compare` | `step` | `glb` |
 | `compare` | `dxf` | `png` |
 | `compare` | `pdf` | `png` |
@@ -42,6 +43,8 @@ A DWG whose header is `AC10` plus two digits is format `dwg`. A pre-R2.5 signatu
 | `render` | `stl` | `png` |
 | `render` | `dxf` | `png` |
 | `render` | `dwg` | `png` |
+
+For `repair`, enable [`cad-repair` for STL](API.md#repair-an-stl-mesh). The output is a new binary STL and a required JSON report. `fill_holes` defaults to false.
 
 For `compare`, enable `cad-diff` for STEP or [`caddraw-diff` for PDF and DXF](API.md#compare-drawings). For `convert`, the `glb` target appears in `GET /v1/formats` when the v2 CAD conversion manifest is approved.
 It produces a self-contained glTF 2.0 binary with world-space solids, STEP face colors when
@@ -143,6 +146,7 @@ The annotation font is the embedded Go Regular font. DXF drawings retain their o
 | operation | format | accepted options |
 |---|---|---|
 | `convert` | `step` | `quality` |
+| `repair` | `stl` | `fill_holes` |
 | `compare` | `step` | `align` |
 | `compare` | `dxf` | `align` |
 | `compare` | `pdf` | `align`, `page`, `revision_page` |
