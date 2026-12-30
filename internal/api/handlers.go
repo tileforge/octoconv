@@ -554,7 +554,7 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 				writeError(w, 400, errcode.InvalidRequest, "unreadable table")
 				return
 			}
-			if prefix, text := convert.ValidateSniffPrefix(window, header.Size); text && tableText(source, prefix) {
+			if prefix, text := convert.ValidateSniffPrefix(window, header.Size); text && tableText(source, prefix, int64(len(window)) < header.Size) {
 				detected = source
 			}
 		}

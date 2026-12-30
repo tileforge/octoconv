@@ -738,7 +738,7 @@ func detectInspectFormat(file multipart.File, size int64, declaredFormat string,
 			// upload", never "the read failed" -- it does no I/O at all.
 			if prefix, textShaped := convert.ValidateSniffPrefix(window, size); textShaped {
 				switch {
-				case tableText(declaredFormat, prefix):
+				case tableText(declaredFormat, prefix, int64(len(window)) < size):
 					detected = declaredFormat
 				case declaredFormat == "html" && convert.LooksLikeHTMLFromPrefix(prefix):
 					detected = "html"
@@ -753,8 +753,7 @@ func detectInspectFormat(file multipart.File, size int64, declaredFormat string,
 					if parquetFile(bytes.NewReader(window), size) {
 						detected = declaredFormat
 					}
-				} else if tr.Remaining() >= 8 {
-					tr.Consume(8)
+				} else if tr.Consume(8) {
 					if valid, err := parquetFooter(file, size); err != nil {
 						sniffReadFailed = true
 					} else if valid {

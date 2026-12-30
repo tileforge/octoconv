@@ -63,3 +63,17 @@ func TestDataOptions(t *testing.T) {
 		})
 	}
 }
+
+func TestDataAssignmentHonorsReapproval(t *testing.T) {
+	t.Parallel()
+	schema := []byte(`{"type":"object","properties":{"sheet":{"enum":["Data"]}}}`)
+	if dataAssignmentOK("tabular", "xlsx", "json", []byte(`{"sheet":"Finance"}`), schema) {
+		t.Fatal("rejected sheet accepted")
+	}
+	if !dataAssignmentOK("tabular", "xlsx", "json", []byte(`{"sheet":"Data"}`), schema) {
+		t.Fatal("approved sheet rejected")
+	}
+	if !dataAssignmentOK("tabular", "xlsx", "json", nil, schema) {
+		t.Fatal("default options rejected")
+	}
+}

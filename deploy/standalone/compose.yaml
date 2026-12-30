@@ -360,10 +360,10 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-10d3884ddba1"
+      OCTOCONV_WORKER_VERSION: "git-688a8d0a36ca"
     profiles: [tabular]
     build:
-      context: https://github.com/tileforge/octoconv-worker-tabular.git#10d3884ddba1f248b3b3fe8681184b2adfc11556
+      context: https://github.com/tileforge/octoconv-worker-tabular.git#688a8d0a36caaebf28f5361a07ac6b22a1b38191
     entrypoint: ["/bin/sh", "/launcher", "worker", "TABULAR", "python", "-m", "octoconv_worker_tabular"]
     read_only: true
     mem_limit: 2g
@@ -592,10 +592,10 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-e85c6e7100a8"
+      OCTOCONV_WORKER_VERSION: "git-58a10e5c823a"
     profiles: [ocr]
     build:
-      context: https://github.com/tileforge/octoconv-worker-ocr.git#e85c6e7100a8473b24f92e3eace494401962b3ee
+      context: https://github.com/tileforge/octoconv-worker-ocr.git#58a10e5c823a89bd247b5d608ba0b97d09d6e139
     entrypoint: ["/bin/sh", "/launcher", "worker", "OCR", "/usr/local/bin/ocr-worker"]
     volumes:
       - tls-ocr:/identity:ro

@@ -1,8 +1,12 @@
 package api
 
 import (
+	"bytes"
+	"github.com/tileforge/octoconv/internal/convert"
+	"github.com/tileforge/octoconv/internal/inspect"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/tileforge/octoconv/internal/workerproto"
 )
@@ -64,5 +68,32 @@ func TestDataOperationAdmission(t *testing.T) {
 				t.Fatalf("unexpected job: %+v", j)
 			}
 		})
+	}
+}
+
+func TestTabularInspectionWindows(t *testing.T) {
+	t.Parallel()
+	raw := make([]byte, convert.SniffWindowBytes+256)
+	copy(raw, "PAR1")
+	copy(raw[len(raw)-8:], "\x01\x00\x00\x00PAR1")
+	for _, tc := range []struct {
+		name      string
+		extra     int64
+		want      string
+		exhausted bool
+	}{
+		{"one byte short", 7, "", true}, {"exact", 8, "parquet", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := inspect.NewTracker(inspect.Budget{MaxBytes: convert.SniffWindowBytes + tc.extra, MaxDuration: time.Minute})
+			got, _, _ := detectInspectFormat(memMultipartFile{bytes.NewReader(raw)}, int64(len(raw)), "parquet", tr)
+			if got != tc.want || tr.Exhausted() != tc.exhausted {
+				t.Fatalf("got %q, reason=%v", got, tr.ExhaustedReason())
+			}
+		})
+	}
+	header := bytes.Repeat([]byte("a,b,"), convert.SniffWindowBytes/4)
+	if !tableText("csv", header, true) || tableText("csv", header, false) {
+		t.Fatal("a truncated header is not the entire CSV")
 	}
 }

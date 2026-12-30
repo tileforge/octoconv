@@ -2251,8 +2251,7 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 	if dataCapability(capabilityID) || DataEngine(jobOperation) != "" {
 		match := Match{CapabilityID: capabilityID, CapabilityVersion: capabilityVersion, ClientOperation: jobOperation, LegacyOperation: jobOperation, LegacyEngine: engine}
 		params, err := assignmentParameters(earlyOpts)
-		if err != nil || snapshotID != nil || earlyExtracting || earlyEngine != engine || !match.MatchesData(jobOperation) || !DataPair(jobOperation, inputFormat, outputFormat) ||
-			len(params) > 0 && !ValidDataOptions(jobOperation, inputFormat, outputFormat, params) {
+		if err != nil || snapshotID != nil || earlyExtracting || earlyEngine != engine || !match.MatchesData(jobOperation) || !dataAssignmentOK(jobOperation, inputFormat, outputFormat, params, parameterSchema) {
 			return claimDecision{skipID: jobID}, nil
 		}
 	}

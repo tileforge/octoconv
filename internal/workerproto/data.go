@@ -90,3 +90,15 @@ func ValidDataOptions(op, source, target string, raw []byte) bool {
 	}
 	return true
 }
+
+// Reapproval may narrow the approved schema while a job is queued.
+func dataAssignmentOK(op, source, target string, raw, schema []byte) bool {
+	if len(raw) == 0 {
+		raw = []byte("{}")
+	}
+	if !ValidDataOptions(op, source, target, raw) {
+		return false
+	}
+	var params map[string]any
+	return jsonv2.Unmarshal(raw, &params) == nil && ValidateParameters(schema, params) == nil
+}

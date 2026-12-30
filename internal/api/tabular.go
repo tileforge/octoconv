@@ -10,7 +10,7 @@ import (
 
 // The admission check only reads bounded windows. The isolated parser
 // validates records, column types and compressed file metadata.
-func tableText(format string, prefix []byte) bool {
+func tableText(format string, prefix []byte, truncated bool) bool {
 	prefix = bytes.TrimSpace(bytes.TrimPrefix(prefix, []byte{0xef, 0xbb, 0xbf}))
 	if len(prefix) == 0 || !convert.LooksLikeTextFromPrefix(prefix) {
 		return false
@@ -23,7 +23,7 @@ func tableText(format string, prefix []byte) bool {
 		rest := bytes.TrimSpace(prefix[1:])
 		return len(rest) > 0 && rest[0] == '{'
 	case "csv":
-		return bytes.ContainsAny(prefix, "\r\n")
+		return truncated || bytes.ContainsAny(prefix, "\r\n")
 	}
 	return false
 }
