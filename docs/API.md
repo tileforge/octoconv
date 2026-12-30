@@ -1355,7 +1355,7 @@ chunk at `asset.extras.features`. CAD Diff includes this inventory in its
 GLB and in the `features` field of the JSON report. Both paths use the
 existing STEP import. No extra job or request parameter is required.
 
-Use the CAD worker pinned by this checkout (`git-42586b0c4492`) or a later
+Use the CAD worker pinned by this checkout (`git-52bba3fc4471`) or a later
 build with feature support. On Standalone, check the [worker packages](#local-worker-packages)
 for `cad` (one model) and `cad-diff` (two revisions). Older workers, older
 files and outputs near the size limit may omit the inventory.
@@ -1535,6 +1535,45 @@ Moving an unchanged component can change the geometric layers while the
 parts list stays unchanged. Changing a material can affect only the BOM.
 The body numbers in these two inventories belong to their source revisions.
 They cannot select individual solids on the fused comparison layers.
+
+## Compare drawings
+
+Enable the optional `caddraw-diff` profile. Check `operations.compare.cad.pairs`
+in `GET /v1/formats`. Send exactly two `file` parts of the same format, original
+first. Their combined size may be up to 50 MiB, subject to deployment limits.
+
+```sh
+curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
+  -F operation=compare -F target=png \
+  -F file=@original.pdf -F file=@revision.pdf \
+  -F 'opts={"page":2,"revision_page":3,"align":true}' \
+  "$OCTOCONV_URL/v1/jobs"
+```
+
+PDF compares one visible sheet from each file at a shared DPI, anchored
+at the upper left. `page` defaults to 1. `revision_page` defaults to `page`.
+Both accept integers from 1 to 1000. Encrypted files are unsupported.
+DXF uses model space and one frame covering both drawings. Supply matching
+drawing units and omit the page options.
+
+By default, moving a feature shows both its old and new position. Optional
+`align=true` estimates a whole-pixel translation by correlating the ink
+along each axis. It only applies a shift if overlap improves and all ink
+fits. It tolerates a one-pixel edge difference. Inspect the recorded shift
+when a pattern repeats. There is no rotation or scaling during alignment.
+
+Read `outputs` by role from `GET /v1/jobs/{id}`.
+
+| Role | Content |
+|---|---|
+| `primary` | PNG overlay. Green marks added ink, red marks removed ink and gray marks common ink. |
+| `preview` | Gray PNG with two equal halves. The original is on the left and the positioned revision on the right. |
+| `report` | JSON with `format`, `width`, `height`, `changed`, `added_pixels`, `removed_pixels`, `common_pixels`, `align` and applied `dx` and `dy` in pixels, positive right and down. PDF includes both page numbers and `dpi`. DXF includes `frame` as min X, min Y, max X, max Y and `unit` when known. |
+
+The longest side is at most 1920 pixels per drawing. The comparison counts
+ink below grayscale level 235. Color-only edits, small features and fine
+changes in line weight can go undetected. Scans can introduce noise.
+Use the overlays for visual review. Pixel counts do not measure physical area.
 
 ## Compare STEP revisions
 

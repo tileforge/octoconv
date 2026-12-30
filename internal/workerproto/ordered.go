@@ -24,6 +24,7 @@ func (m Match) MatchesPDF() bool {
 // OrderedInputs describes one repeated source port. Jobs own the order.
 // A legacy engine or an unrecognised manifest cannot independently opt in.
 type OrderedInputs struct {
+	drawing  bool
 	template bool
 	Format   string
 	Min, Max int
@@ -34,6 +35,9 @@ func (m Match) OrderedInputs() (OrderedInputs, bool) {
 	return orderedPort(m.CapabilityID, m.CapabilityVersion, m.LegacyEngine)
 }
 func orderedPort(id string, version int, engine string) (OrderedInputs, bool) {
+	if id == DrawingCompareCapability && version == 1 && engine == convert.EngineCAD {
+		return OrderedInputs{drawing: true, Min: 2, Max: 2, MaxBytes: 50 << 20}, true
+	}
 	if id == CompareCapability && version == 1 && engine == convert.EngineCAD {
 		return OrderedInputs{Format: "step", Min: 2, Max: 2, MaxBytes: convert.CADMaxSTEPBytes}, true
 	}
@@ -49,6 +53,12 @@ func orderedPort(id string, version int, engine string) (OrderedInputs, bool) {
 func (p OrderedInputs) accepts(rows []storedJobInput) bool {
 	if len(rows) < p.Min || len(rows) > p.Max {
 		return false
+	}
+	if p.drawing {
+		if rows[0].Format != "pdf" && rows[0].Format != "dxf" {
+			return false
+		}
+		p.Format = rows[0].Format
 	}
 	seen := map[string]bool{}
 	for i, row := range rows {

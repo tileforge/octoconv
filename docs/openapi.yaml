@@ -2065,7 +2065,8 @@ paths:
                     generated single-file signature for a server that still
                     accepts exactly what it always did. Both branches are true
                     of this endpoint. The FIRST part is the document and decides
-                    the conversion. For compare, send exactly two STEP files
+                    the conversion. For compare, send two PDFs or two DXFs
+                    (50 MiB combined) with target png, or two STEP files
                     containing parts or self-contained assemblies, original first.
                     Up to 512 closed solids per file and 63 MiB combined. For template, send one DOCX, one JSON
                     object file and up to 12 uniquely named PNG or JPEG files,
@@ -2155,7 +2156,16 @@ paths:
                     case-folding. The currently available set is discoverable
                     via the operations key of GET /v1/formats.
 
-                    "compare" returns a GLB model, a JSON report and a PNG preview
+                    "compare" with target png accepts two revisions of the same
+                    format, original first. PDF compares one sheet per file at
+                    a common DPI. opts.page and opts.revision_page are integers
+                    from 1 through 1000, defaulting to 1 and opts.page respectively.
+                    DXF uses a common model-space frame with matching units.
+                    opts.align optionally translates the revision. Outputs are
+                    primary (PNG overlay), preview (side-by-side grayscale PNG)
+                    and report (JSON). See docs/API.md#compare-drawings.
+
+                    "compare" with target glb returns a GLB model, a JSON report and a PNG preview
                     for two STEP revisions. Target glb. Original coordinates are
                     preserved unless opts.align is true, which applies a rigid
                     transform to the entire revision. Overlapping material counts

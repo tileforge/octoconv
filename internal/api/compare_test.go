@@ -5,6 +5,7 @@ import (
 	"github.com/tileforge/octoconv/internal/workerproto"
 	"mime/multipart"
 	"net/http/httptest"
+	"os"
 	"testing"
 )
 
@@ -14,12 +15,25 @@ func TestCompareAdmission(t *testing.T) {
 		data []byte
 	}
 	plate := part{name: "plate.STP", data: readCADFixture(t, "public/2020_corner_bracket-Corner.step")}
+	pdfBytes, err := os.ReadFile("../convert/testdata/ocr/born_digital.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pdf := part{name: "sheet.pdf", data: pdfBytes}
+	dxf := part{name: "drawing.dxf", data: readCADFixture(t, "dxf/wide.dxf")}
 	other := part{name: "b.step", data: plate.data}
 	for _, tc := range []struct {
 		name, target, opts string
 		parts              []part
 		status             int
 	}{
+		{name: "pdf", target: "png", parts: []part{pdf, pdf}, opts: `{"page":1,"revision_page":2,"align":true}`, status: 202},
+		{name: "dxf", target: "png", parts: []part{dxf, dxf}, opts: `{"align":true}`, status: 202},
+		{name: "bad page", target: "png", parts: []part{pdf, pdf}, opts: `{"revision_page":0}`, status: 422},
+		{name: "dxf page", target: "png", parts: []part{dxf, dxf}, opts: `{"page":2}`, status: 422},
+		{name: "mixed", target: "png", parts: []part{dxf, pdf}, status: 422},
+		{name: "fake pdf", target: "png", parts: []part{pdf, {"rev.pdf", dxf.data}}, status: 422},
+		{name: "wrong stack", target: "png", parts: []part{pdf, pdf}, status: 422},
 		{name: "original", target: "glb", parts: []part{plate, other}, status: 202},
 		{name: "same names", target: "glb", opts: `{"align":true}`, parts: []part{plate, plate}, status: 202},
 		{name: "missing", target: "glb", parts: []part{plate}, status: 422},
@@ -36,6 +50,16 @@ func TestCompareAdmission(t *testing.T) {
 			srv, _ := newTestServer(repo, store, q)
 			m := workerproto.Match{CapabilityID: workerproto.CompareCapability, CapabilityVersion: 1,
 				ClientOperation: "compare", LegacyOperation: "compare", LegacyEngine: "cad", ParameterSchema: []byte("{}")}
+			expected := "step"
+			if tc.parts[0].name == pdf.name || tc.parts[0].name == dxf.name {
+				if tc.name != "wrong stack" {
+					m.CapabilityID = workerproto.DrawingCompareCapability
+				}
+				expected = "pdf"
+				if tc.parts[0].name == dxf.name {
+					expected = "dxf"
+				}
+			}
 			if tc.name == "ordinary role" {
 				m.CapabilityID = "octoconv.convert.cad"
 			}
@@ -75,7 +99,7 @@ func TestCompareAdmission(t *testing.T) {
 				t.Fatalf("job %+v", job)
 			}
 			for i, input := range job.Inputs {
-				if input.Filename != tc.parts[i].name || input.Ordinal != i || input.Format != "step" {
+				if input.Filename != tc.parts[i].name || input.Ordinal != i || input.Format != expected {
 					t.Fatalf("bad input %+v", input)
 				}
 			}

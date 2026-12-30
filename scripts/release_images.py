@@ -23,7 +23,7 @@ RENDERERS = {"image", "document", "av", "html", "ocr", "pandoc", "tectonic"}
 TOOLS = {
     "core": ["octoconv", "standalone", "api", "manage-clients", "curl"],
     "worker-cad": ["cad-worker", "cad-guard", "cad-mesh", "cad-diff", "cad-render", "cad-stl"],
-    "worker-caddraw": ["cad-worker", "cad-guard", "cad-dxf", "cad-dwg", "rsvg-convert"],
+    "worker-caddraw": ["cad-worker", "cad-guard", "cad-dxf", "cad-dwg", "rsvg-convert", "pdfinfo", "pdftoppm"],
     "worker-imagepdf": ["python"],
     "worker-antivirus": ["antivirus-worker", "clamd", "freshclam"],
     "worker-docparse": ["python", "tesseract"],
@@ -58,7 +58,7 @@ def recipes(services):
         if (set(build) != {"context", "dockerfile"} or Path(build["context"]).resolve() != ROOT
                 or build["dockerfile"] != CORE["core"]):
             raise ValueError(f"{service}: Standalone Core build changed")
-    for role in ("cad-diff", "cad-convert", "cad-render", "caddraw-convert", "caddraw-render"):
+    for role in ("caddraw-diff", "cad-diff", "cad-convert", "cad-render", "caddraw-convert", "caddraw-render"):
         if not services.get(role, {}).get("build"):
             raise ValueError(f"{role}: missing CAD build")
     for role in ("antivirus", "antivirus-daemon", "antivirus-updates"):

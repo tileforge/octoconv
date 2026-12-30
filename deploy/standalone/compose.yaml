@@ -56,6 +56,7 @@ services:
       - tls-antivirus:/provision/antivirus
       - tls-cad-convert:/provision/cad-convert
       - tls-cad-diff:/provision/cad-diff
+      - tls-caddraw-diff:/provision/caddraw-diff
       - tls-cad-render:/provision/cad-render
       - tls-caddraw-convert:/provision/caddraw-convert
       - tls-caddraw-render:/provision/caddraw-render
@@ -102,6 +103,7 @@ services:
       - tls-antivirus:/provision/antivirus
       - tls-cad-convert:/provision/cad-convert
       - tls-cad-diff:/provision/cad-diff
+      - tls-caddraw-diff:/provision/caddraw-diff
       - tls-cad-render:/provision/cad-render
       - tls-caddraw-convert:/provision/caddraw-convert
       - tls-caddraw-render:/provision/caddraw-render
@@ -400,10 +402,10 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-42586b0c4492"
+      OCTOCONV_WORKER_VERSION: "git-52bba3fc4471"
     profiles: [cad]
     build:
-      context: https://github.com/tileforge/octoconv-worker-cad.git#42586b0c4492f4d16e98b2e86a81a8a17d7b1b6b
+      context: https://github.com/tileforge/octoconv-worker-cad.git#52bba3fc4471931920f09aab58de0e28305df62a
     entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
     volumes:
       - tls-cad-convert:/identity:ro
@@ -412,10 +414,10 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-42586b0c4492"
+      OCTOCONV_WORKER_VERSION: "git-52bba3fc4471"
     profiles: [cad-diff]
     build:
-      context: https://github.com/tileforge/octoconv-worker-cad.git#42586b0c4492f4d16e98b2e86a81a8a17d7b1b6b
+      context: https://github.com/tileforge/octoconv-worker-cad.git#52bba3fc4471931920f09aab58de0e28305df62a
     entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
     volumes:
       - tls-cad-diff:/identity:ro
@@ -424,10 +426,10 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-42586b0c4492"
+      OCTOCONV_WORKER_VERSION: "git-52bba3fc4471"
     profiles: [cad]
     build:
-      context: https://github.com/tileforge/octoconv-worker-cad.git#42586b0c4492f4d16e98b2e86a81a8a17d7b1b6b
+      context: https://github.com/tileforge/octoconv-worker-cad.git#52bba3fc4471931920f09aab58de0e28305df62a
     entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
     volumes:
       - tls-cad-render:/identity:ro
@@ -436,10 +438,10 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-42586b0c4492"
+      OCTOCONV_WORKER_VERSION: "git-52bba3fc4471"
     profiles: [cad]
     build:
-      context: https://github.com/tileforge/octoconv-worker-cad.git#42586b0c4492f4d16e98b2e86a81a8a17d7b1b6b
+      context: https://github.com/tileforge/octoconv-worker-cad.git#52bba3fc4471931920f09aab58de0e28305df62a
       dockerfile: Dockerfile.drawing
     entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
     volumes:
@@ -449,14 +451,27 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-42586b0c4492"
+      OCTOCONV_WORKER_VERSION: "git-52bba3fc4471"
     profiles: [cad]
     build:
-      context: https://github.com/tileforge/octoconv-worker-cad.git#42586b0c4492f4d16e98b2e86a81a8a17d7b1b6b
+      context: https://github.com/tileforge/octoconv-worker-cad.git#52bba3fc4471931920f09aab58de0e28305df62a
       dockerfile: Dockerfile.drawing
     entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
     volumes:
       - tls-caddraw-render:/identity:ro
+
+  caddraw-diff:
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-52bba3fc4471"
+    profiles: [caddraw-diff]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-cad.git#52bba3fc4471931920f09aab58de0e28305df62a
+      dockerfile: Dockerfile.drawing
+    entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
+    volumes:
+      - tls-caddraw-diff:/identity:ro
 
   audio:
     <<: *worker
@@ -701,6 +716,7 @@ volumes:
   tls-docparse:
   tls-cad-convert:
   tls-cad-diff:
+  tls-caddraw-diff:
   tls-cad-render:
   tls-caddraw-convert:
   tls-caddraw-render:

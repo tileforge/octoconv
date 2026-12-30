@@ -276,7 +276,7 @@ func (c *Client) CreateJob(ctx context.Context, req CreateRequest) (string, erro
 	mw := multipart.NewWriter(&body)
 	if operation == "compare" {
 		if req.RevisionPath == "" {
-			return "", errors.New("missing STEP revision")
+			return "", errors.New("missing comparison revision")
 		}
 		left, err := writeOrderedFile(mw, f, 63<<20)
 		if err != nil {

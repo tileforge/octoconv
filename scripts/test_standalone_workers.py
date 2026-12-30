@@ -56,7 +56,7 @@ class WorkerManagement(unittest.TestCase):
     def test_disabled_storyboard_uses_av_build_in_catalog(self):
         services = {"core": {"environment": {"WORKER_PROFILES": "ui,document"}}}
         for name, roles in host.ROLES.items():
-            family = name.split("-")[0]
+            family = "cad" if name == "caddraw-diff" else name.split("-")[0]
             for role in roles:
                 services[role] = {
                     "profiles": [] if name == "archive" else [name],

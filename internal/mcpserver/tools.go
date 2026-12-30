@@ -64,7 +64,7 @@ func classifyAPIError(err error) error {
 
 // ConvertFileInput is the input to the convert_file tool.
 type ConvertFileInput struct {
-	RevisionPath string         `json:"revision_path,omitempty" jsonschema:"For compare only. Set path to the original STEP and revision_path to the new STEP, target_format to glb, and optionally opts.align to true for rigid alignment. get_job_status returns the report and preview."`
+	RevisionPath string         `json:"revision_path,omitempty" jsonschema:"For compare only. Use path and revision_path for two revisions of the same format. Set target_format to glb for STEP or png for PDF and DXF. Set opts.align for rigid STEP alignment or drawing translation. PDF accepts one-based opts.page and opts.revision_page. get_job_status returns the report and preview."`
 	DataPath     string         `json:"data_path,omitempty" jsonschema:"For operation template, path to a JSON object file. Pass the DOCX template in path and set target_format to docx or pdf."`
 	ImagePaths   []string       `json:"image_paths,omitempty" jsonschema:"Optional local PNG or JPEG files for operation template. Match each basename to its value in the JSON data."`
 	Preview      map[string]any `json:"preview,omitempty" jsonschema:"optional conversion previews. Set enabled to true, sizes to up to three edges from 64 to 1280, format to webp or png, and animated to true only for video. Retrieve extra files with get_job_status."`

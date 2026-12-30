@@ -693,7 +693,7 @@ func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemp
 		maxOut := protocolOutputLimit(limitEngine, wantFormat)
 		pieces, matched := matchCompleteArtifacts(role, arts, wantFormat, maxOut)
 		if operation == CompareOperation {
-			pieces, matched = matchCompareArtifacts(arts, maxOut)
+			pieces, matched = matchComparison(arts, maxOut, target)
 			dropExtra = 3
 		}
 		if !matched {
@@ -1968,7 +1968,7 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 	}
 	preview := previewCapability(capabilityID)
 	cadDigest := capabilityID == "octoconv.render.cad" && (sess.ManifestSHA != "" || capabilityVersion >= 3)
-	if (preview || cadDigest || capabilityID == CompareCapability || capabilityID == TemplateCapability || capabilityID == PDFCapability || capabilityID == StoryboardCapability) && sess.ManifestSHA != digest {
+	if (preview || cadDigest || IsCompareCapability(capabilityID) || capabilityID == TemplateCapability || capabilityID == PDFCapability || capabilityID == StoryboardCapability) && sess.ManifestSHA != digest {
 		wire := emptyPull(cancelIDs)
 		wire.Control.Drain = true
 		return claimDecision{wire: wire, emptyNow: true}, nil
@@ -2091,7 +2091,7 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 	if capabilityID == AntivirusCapability && (snapshotID != nil || clientID != nil || outputFormat != "json") {
 		return claimDecision{skipID: jobID}, nil
 	}
-	if (capabilityID == PDFCapability || capabilityID == TemplateCapability || capabilityID == CompareCapability) && (!usesOrdered || snapshotID != nil) {
+	if (capabilityID == PDFCapability || capabilityID == TemplateCapability || IsCompareCapability(capabilityID)) && (!usesOrdered || snapshotID != nil) {
 		return deferOrderedClaim(ctx, tx, jobID, capabilityID)
 	}
 	archiveInputs := engine == convert.EngineArchive
@@ -2219,9 +2219,9 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 			return claimDecision{skipID: jobID}, nil
 		}
 	}
-	if capabilityID == CompareCapability {
+	if IsCompareCapability(capabilityID) {
 		params, err := assignmentParameters(earlyOpts)
-		if err != nil || earlyExtracting || earlyEngine != engine || !ComparePair(inputFormat, outputFormat) || len(params) > 0 && !ValidCompareOptions(params) {
+		if err != nil || earlyExtracting || earlyEngine != engine || !compareRoute(capabilityID, inputFormat, outputFormat) || len(params) > 0 && !ValidCompareOptionsFor(inputFormat, params) {
 			return deferOrderedClaim(ctx, tx, jobID, capabilityID)
 		}
 	}
@@ -2387,7 +2387,7 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 			Role: role, Ordinal: 1, Format: "json", Href: url,
 		})
 	}
-	if capabilityID == CompareCapability {
+	if IsCompareCapability(capabilityID) {
 		url, err := h.store.PresignPut(ctx, storage.AttemptOutputKey(attemptID, 2), putTTL)
 		if err != nil {
 			return claimDecision{}, fmt.Errorf("presign comparison preview: %w", err)
@@ -2489,7 +2489,7 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 }
 
 func claimSecondaryOutputRole(ctx context.Context, tx pgx.Tx, engine, capability string, version int) (string, error) {
-	if engine == convert.EngineProbe || (engine == convert.EngineCAD && capability == CompareCapability && version == 1) {
+	if engine == convert.EngineProbe || (engine == convert.EngineCAD && IsCompareCapability(capability) && version == 1) {
 		return jobs.OutputRoleReport, nil
 	}
 	if engine != convert.EngineCAD || capability != "octoconv.render.cad" || (version != 2 && version != 3) {

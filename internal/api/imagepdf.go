@@ -27,7 +27,7 @@ func (s *Server) resolveJobPair(ctx context.Context, op, source, target string) 
 			return "", workerproto.Match{}, false, nil
 		}
 		m, ok, err := s.catalog.Lookup(ctx, op, source, target)
-		return convert.EngineCAD, m, ok && m.MatchesCompare(), err
+		return convert.EngineCAD, m, ok && m.MatchesComparePair(source, target), err
 	}
 	if op == workerproto.TemplateOperation {
 		match, ok, err := s.templateWorker(ctx, source, target)

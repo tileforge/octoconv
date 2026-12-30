@@ -150,7 +150,7 @@ func cadProtocolJob(engine, operation, capabilityID string, capabilityVersion in
 		return false
 	}
 	if operation == workerproto.CompareOperation {
-		return capabilityID == workerproto.CompareCapability && capabilityVersion == 1
+		return workerproto.IsCompareCapability(capabilityID) && capabilityVersion == 1
 	}
 	if len(opts) == 0 {
 		return operation == convert.OperationConvert || operation == convert.OperationRender
@@ -737,6 +737,9 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 	// extra parts would upload bytes the client is charged for, into a job that
 	// cannot read them, and return 202 -- a success for work not done.
 	policy, ordered := match.OrderedInputs()
+	if match.CapabilityID == workerproto.DrawingCompareCapability {
+		policy.Format = detected
+	}
 	if ordered && (len(attachments)+1 > policy.Max || len(attachments)+1 < policy.Min) {
 		writeError(w, 422, errcode.InvalidRequest, "invalid number of input files")
 		return
@@ -989,8 +992,8 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 		var normalizedRaw []byte
 		switch {
 		case operation == workerproto.CompareOperation:
-			if !workerproto.ValidCompareOptions([]byte(rawOpts)) {
-				writeError(w, 422, errcode.InvalidOptions, "expected optional boolean align")
+			if !workerproto.ValidCompareOptionsFor(detected, []byte(rawOpts)) {
+				writeError(w, 422, errcode.InvalidOptions, "expected boolean align or PDF page and revision_page in 1..1000")
 				return
 			}
 			normalizedRaw = []byte(rawOpts)
