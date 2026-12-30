@@ -9,9 +9,9 @@ Use `render` for a preview or `compare` with two files for a comparison. Read th
 
 | format | aliases | operations |
 |---|---|---|
-| `step` | `stp` | `convert`, `render`, `compare` |
-| `iges` | `igs` | `convert`, `render` |
-| `stl` | — | `convert`, `render`, `repair` |
+| `step` | `stp` | `convert`, `render`, `compare`, `drawing` |
+| `iges` | `igs` | `convert`, `render`, `drawing` |
+| `stl` | — | `convert`, `render`, `repair`, `drawing` |
 | `dxf` | — | `convert`, `render`, `compare` |
 | `pdf` | — | `compare` |
 | `dwg` | — | `convert`, `render` |
@@ -27,6 +27,12 @@ A DWG whose header is `AC10` plus two digits is format `dwg`. A pre-R2.5 signatu
 | `convert` | `step` | `stl` |
 | `convert` | `iges` | `stl` |
 | `convert` | `step` | `glb` |
+| `drawing` | `step` | `pdf` |
+| `drawing` | `step` | `svg` |
+| `drawing` | `iges` | `pdf` |
+| `drawing` | `iges` | `svg` |
+| `drawing` | `stl` | `pdf` |
+| `drawing` | `stl` | `svg` |
 | `repair` | `stl` | `stl` |
 | `compare` | `step` | `glb` |
 | `compare` | `dxf` | `png` |
@@ -43,6 +49,10 @@ A DWG whose header is `AC10` plus two digits is format `dwg`. A pre-R2.5 signatu
 | `render` | `stl` | `png` |
 | `render` | `dxf` | `png` |
 | `render` | `dwg` | `png` |
+
+For `drawing`, enable [`cad-drawing`](API.md#create-a-drawing-sheet). The output
+is a vector PDF or SVG with overall dimensions and a JSON report. Views are
+derived from the display mesh. Use the sheet for reference.
 
 For `repair`, enable [`cad-repair` for STL](API.md#repair-an-stl-mesh). The output is a new binary STL and a required JSON report. `fill_holes` defaults to false.
 
@@ -146,6 +156,9 @@ The annotation font is the embedded Go Regular font. DXF drawings retain their o
 | operation | format | accepted options |
 |---|---|---|
 | `convert` | `step` | `quality` |
+| `drawing` | `step` | `sheet`, `projection`, `hidden_lines` |
+| `drawing` | `iges` | `sheet`, `projection`, `hidden_lines` |
+| `drawing` | `stl` | `sheet`, `projection`, `hidden_lines`, `assume_unit` |
 | `repair` | `stl` | `fill_holes` |
 | `compare` | `step` | `align` |
 | `compare` | `dxf` | `align` |
@@ -160,11 +173,15 @@ The annotation font is the embedded Go Regular font. DXF drawings retain their o
 | `render` | `dxf` | `size`, `background`, `assume_unit`, `layout` |
 | `render` | `dwg` | `size`, `background`, `assume_unit`, `layout` |
 
-Submitting options requires an approved version 2 or 3 model render worker whose manifest lists those
-options. The API rejects `render_mode` before storing the upload if the manifest lacks support for it.
-The version 1 model render worker, drawing workers and conversion workers accept only omitted or empty `opts`.
+For 3D model renders with options, use an approved version 2 or 3 model render worker whose
+manifest lists those options. The API rejects `render_mode` before storing the upload if the
+manifest lacks support for it. The version 1 model renderer, `caddraw-render` and
+`caddraw-convert` for DXF/DWG, and `cad-convert` accept only omitted or empty `opts`.
+The `cad-drawing` profile has its own version 1 contract. Pass `sheet`, `projection`,
+`hidden_lines` and, for STL only, `assume_unit` inside `opts`. Invalid drawing options
+return `422 invalid_options`.
 
-A well-formed option outside this table for its operation and format is refused at create with 422
+For `render` and `convert`, a well-formed option outside this table for its operation and format is refused at create with 422
 `opts_not_applicable`, before the upload is stored. A DXF or DWG is drawn top-down, so `view` does not apply to it.
 `layout` names one paper layout. It is 1 to 255 characters and is not a closed set. Omitted, the drawing stays in
 model space, except when model space has nothing drawable and exactly one paper layout has a top view: that sheet

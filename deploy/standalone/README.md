@@ -564,6 +564,7 @@ included. The optional profiles use these capabilities.
 | `tectonic-render` | LaTeX preview, including supporting files |
 | `document` | LibreOffice conversions between Office and OpenDocument formats and PDF export |
 | `caddraw-diff` | [Compare two PDF sheets or DXF drawings](../../docs/API.md#compare-drawings) |
+| `cad-drawing` | [Generate dimensioned PDF or SVG sheets from STEP, IGES or STL](../../docs/API.md#create-a-drawing-sheet) |
 | `cad-repair` | [Repair STL meshes and report remaining defects](../../docs/API.md#repair-an-stl-mesh) |
 | `cad-diff` | [Compare two STEP revisions and inspect changed volumes](../../docs/API.md#compare-step-revisions) |
 | `cad` | Four independent workers for 3D conversion, 3D previews, drawing conversion and drawing previews |

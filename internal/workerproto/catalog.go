@@ -434,6 +434,18 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 		parsed.legacyOp = cap.Legacy.Operation
 		parsed.legacyEngine = cap.Legacy.Engine
 	}
+	drawing := parsed.id == DrawingCapability
+	if drawing || parsed.clientOperation == DrawingOperation || parsed.legacyOp == DrawingOperation {
+		match := Match{CapabilityID: parsed.id, CapabilityVersion: parsed.version, ClientOperation: parsed.clientOperation, LegacyOperation: parsed.legacyOp, LegacyEngine: parsed.legacyEngine}
+		if !match.MatchesDrawing() || len(inputs) != 1 || inputs[0].role != "source" || inputs[0].min != 1 || inputs[0].max != 1 ||
+			len(outputs) != 2 || outputs[0].role != "primary" || outputs[1].role != "report" ||
+			outputs[0].min != 1 || outputs[0].max != 1 || outputs[1].min != 1 || outputs[1].max != 1 ||
+			len(cap.Formats) != 6 || schema.Validate(map[string]any{}) != nil ||
+			schema.Validate(map[string]any{"sheet": "a3", "projection": "first_angle", "hidden_lines": false}) != nil ||
+			schema.Validate(map[string]any{"sheet": "a4", "projection": "third_angle", "hidden_lines": true, "assume_unit": "inch"}) != nil {
+			return parsedManifest{}, errors.New("approve manifest: invalid CAD drawing capability")
+		}
+	}
 	repair := parsed.id == RepairCapability
 	if repair || parsed.clientOperation == RepairOperation || parsed.legacyOp == RepairOperation {
 		match := Match{CapabilityID: parsed.id, CapabilityVersion: parsed.version, ClientOperation: parsed.clientOperation, LegacyOperation: parsed.legacyOp, LegacyEngine: parsed.legacyEngine}
@@ -535,7 +547,11 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 		if !compare && target == "glb" && (parsed.id != "octoconv.convert.cad" || parsed.version != 2 || parsed.legacyOp != convert.OperationConvert || parsed.clientOperation != convert.OperationConvert || parsed.legacyEngine != convert.EngineCAD) {
 			return parsedManifest{}, errors.New("approve manifest: invalid CAD model capability")
 		}
-		if repair {
+		if drawing {
+			if !DrawingPair(source, target) {
+				return parsedManifest{}, errors.New("approve manifest: invalid CAD drawing pair")
+			}
+		} else if repair {
 			if !RepairPair(source, target) {
 				return parsedManifest{}, errors.New("approve manifest: invalid CAD repair pair")
 			}

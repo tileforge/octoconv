@@ -58,7 +58,7 @@ def recipes(services):
         if (set(build) != {"context", "dockerfile"} or Path(build["context"]).resolve() != ROOT
                 or build["dockerfile"] != CORE["core"]):
             raise ValueError(f"{service}: Standalone Core build changed")
-    for role in ("cad-repair", "caddraw-diff", "cad-diff", "cad-convert", "cad-render", "caddraw-convert", "caddraw-render"):
+    for role in ("cad-drawing", "cad-repair", "caddraw-diff", "cad-diff", "cad-convert", "cad-render", "caddraw-convert", "caddraw-render"):
         if not services.get(role, {}).get("build"):
             raise ValueError(f"{role}: missing CAD build")
     for role in ("antivirus", "antivirus-daemon", "antivirus-updates"):

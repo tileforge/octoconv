@@ -57,6 +57,7 @@ services:
       - tls-cad-convert:/provision/cad-convert
       - tls-cad-diff:/provision/cad-diff
       - tls-cad-repair:/provision/cad-repair
+      - tls-cad-drawing:/provision/cad-drawing
       - tls-caddraw-diff:/provision/caddraw-diff
       - tls-cad-render:/provision/cad-render
       - tls-caddraw-convert:/provision/caddraw-convert
@@ -105,6 +106,7 @@ services:
       - tls-cad-convert:/provision/cad-convert
       - tls-cad-diff:/provision/cad-diff
       - tls-cad-repair:/provision/cad-repair
+      - tls-cad-drawing:/provision/cad-drawing
       - tls-caddraw-diff:/provision/caddraw-diff
       - tls-cad-render:/provision/cad-render
       - tls-caddraw-convert:/provision/caddraw-convert
@@ -404,10 +406,10 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-fb7c0b66c0b9"
+      OCTOCONV_WORKER_VERSION: "git-212deeab78f3"
     profiles: [cad]
     build:
-      context: https://github.com/tileforge/octoconv-worker-cad.git#fb7c0b66c0b9bf4aa47ea9ab3e1c58b0e8647d66
+      context: https://github.com/tileforge/octoconv-worker-cad.git#212deeab78f35ad6d314621965a52cf1366a9aae
     entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
     volumes:
       - tls-cad-convert:/identity:ro
@@ -416,10 +418,10 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-fb7c0b66c0b9"
+      OCTOCONV_WORKER_VERSION: "git-212deeab78f3"
     profiles: [cad-diff]
     build:
-      context: https://github.com/tileforge/octoconv-worker-cad.git#fb7c0b66c0b9bf4aa47ea9ab3e1c58b0e8647d66
+      context: https://github.com/tileforge/octoconv-worker-cad.git#212deeab78f35ad6d314621965a52cf1366a9aae
     entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
     volumes:
       - tls-cad-diff:/identity:ro
@@ -428,22 +430,34 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-fb7c0b66c0b9"
+      OCTOCONV_WORKER_VERSION: "git-212deeab78f3"
     profiles: [cad-repair]
     build:
-      context: https://github.com/tileforge/octoconv-worker-cad.git#fb7c0b66c0b9bf4aa47ea9ab3e1c58b0e8647d66
+      context: https://github.com/tileforge/octoconv-worker-cad.git#212deeab78f35ad6d314621965a52cf1366a9aae
     entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
     volumes:
       - tls-cad-repair:/identity:ro
+
+  cad-drawing:
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-212deeab78f3"
+    profiles: [cad-drawing]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-cad.git#212deeab78f35ad6d314621965a52cf1366a9aae
+    entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
+    volumes:
+      - tls-cad-drawing:/identity:ro
 
   cad-render:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-fb7c0b66c0b9"
+      OCTOCONV_WORKER_VERSION: "git-212deeab78f3"
     profiles: [cad]
     build:
-      context: https://github.com/tileforge/octoconv-worker-cad.git#fb7c0b66c0b9bf4aa47ea9ab3e1c58b0e8647d66
+      context: https://github.com/tileforge/octoconv-worker-cad.git#212deeab78f35ad6d314621965a52cf1366a9aae
     entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
     volumes:
       - tls-cad-render:/identity:ro
@@ -452,10 +466,10 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-fb7c0b66c0b9"
+      OCTOCONV_WORKER_VERSION: "git-212deeab78f3"
     profiles: [cad]
     build:
-      context: https://github.com/tileforge/octoconv-worker-cad.git#fb7c0b66c0b9bf4aa47ea9ab3e1c58b0e8647d66
+      context: https://github.com/tileforge/octoconv-worker-cad.git#212deeab78f35ad6d314621965a52cf1366a9aae
       dockerfile: Dockerfile.drawing
     entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
     volumes:
@@ -465,10 +479,10 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-fb7c0b66c0b9"
+      OCTOCONV_WORKER_VERSION: "git-212deeab78f3"
     profiles: [cad]
     build:
-      context: https://github.com/tileforge/octoconv-worker-cad.git#fb7c0b66c0b9bf4aa47ea9ab3e1c58b0e8647d66
+      context: https://github.com/tileforge/octoconv-worker-cad.git#212deeab78f35ad6d314621965a52cf1366a9aae
       dockerfile: Dockerfile.drawing
     entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
     volumes:
@@ -478,10 +492,10 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-fb7c0b66c0b9"
+      OCTOCONV_WORKER_VERSION: "git-212deeab78f3"
     profiles: [caddraw-diff]
     build:
-      context: https://github.com/tileforge/octoconv-worker-cad.git#fb7c0b66c0b9bf4aa47ea9ab3e1c58b0e8647d66
+      context: https://github.com/tileforge/octoconv-worker-cad.git#212deeab78f35ad6d314621965a52cf1366a9aae
       dockerfile: Dockerfile.drawing
     entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
     volumes:
@@ -731,6 +745,7 @@ volumes:
   tls-cad-convert:
   tls-cad-diff:
   tls-cad-repair:
+  tls-cad-drawing:
   tls-caddraw-diff:
   tls-cad-render:
   tls-caddraw-convert:
