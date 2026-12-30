@@ -13,11 +13,27 @@ before editing files. Only bypass it when the user explicitly asks.
    Verify `git check-ignore .planning/STATE.md` succeeds in Core. Preserve
    local edits and verify the active planning branch against recent planning
    PRs. The default branch can lag behind the active milestone.
-2. Give each new Core worktree its own planning worktree. When `.planning/`
-   is absent, use the existing planning repository and its verified base.
+2. Give each new Core worktree its own planning worktree. If `.planning/` is
+   absent, set `PLANNING_REPO` to the absolute root of an existing planning
+   checkout. Set `PLANNING_BASE` to the fetched integration ref verified in
+   step 1 and `TASK_BRANCH` to an unused planning branch name for this task.
+   Run this block from the new Core worktree.
+
    ```sh
-   git -C "$PLANNING_REPO" worktree add --no-track -b "$TASK_BRANCH" "$CORE_ROOT/.planning" "$PLANNING_BASE"
+   (
+     set -eu
+     CORE_ROOT=$(git rev-parse --show-toplevel)
+     : "${PLANNING_REPO:?Set the existing planning checkout path}"
+     : "${PLANNING_BASE:?Set the verified planning base ref}"
+     : "${TASK_BRANCH:?Choose a new planning branch}"
+     test "$(git -C "$PLANNING_REPO" rev-parse --show-toplevel)" = "$PLANNING_REPO"
+     test ! -e "$CORE_ROOT/.planning"
+     test ! -L "$CORE_ROOT/.planning"
+     git -C "$CORE_ROOT" check-ignore -q .planning/STATE.md
+     git -C "$PLANNING_REPO" worktree add --no-track -b "$TASK_BRANCH" "$CORE_ROOT/.planning" "$PLANNING_BASE"
+   )
    ```
+
    Never share a writable planning directory via a symlink, register it as
    a submodule or initialize a second project. Resolve a missing or stale
    checkout before editing. If access is unavailable, report the blocker.
