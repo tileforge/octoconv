@@ -12,6 +12,7 @@ case "$1" in
     worker-docparse) source_file=internal/convert/testdata/ocr/born_digital.pdf; target=md; render="" ;;
     worker-document) source_file=internal/e2e/testdata/sample.docx; target=pdf ;;
     worker-html) source_file=internal/e2e/testdata/sample.html; target=pdf ;;
+    worker-diagram) source_file=""; target=svg; render="" ;;
     worker-tabular) source_file=""; target=json; render="" ;;
     worker-ocr) source_file=internal/convert/testdata/ocr/born_digital.pdf; target=txt ;;
     worker-pandoc) source_file=internal/e2e/testdata/sample.md; target=html ;;
@@ -103,6 +104,27 @@ wait_pair() {
     done
     return 1
 }
+
+if [[ "$family" == diagram ]]; then
+    wait_pair diagram document mmd svg
+    printf 'flowchart LR\n A[Start] --> B[Finish]\n' > "$tmp/chart.mmd"
+    printf '@startuml\nAlice -> Bob : Hello\n@enduml\n' > "$tmp/chart.puml"
+    printf 'digraph G { a -> b }\n' > "$tmp/chart.dot"
+    for fmt in mmd puml dot; do
+        for dest in svg png; do
+            job=$(api -F operation=diagram -F "target=$dest" -F "file=@$tmp/chart.$fmt" "$base/jobs" | jq -er .job_id)
+            wait_job "$job"
+            download_result "$(jq -er .download_url "$tmp/result")" "$tmp/output.$dest"
+            if [[ "$dest" == svg ]]; then
+                grep -Fq '<svg' "$tmp/output.svg"
+            else
+                test "$(od -An -tx1 -N8 "$tmp/output.png" | tr -d ' \n')" = 89504e470d0a1a0a
+            fi
+        done
+    done
+    echo "Verified all diagram pairs"
+    exit 0
+fi
 
 if [[ "$family" == tabular ]]; then
     wait_pair tabular document csv parquet

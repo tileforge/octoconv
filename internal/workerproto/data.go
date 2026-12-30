@@ -10,6 +10,9 @@ import (
 )
 
 const (
+	DiagramOperation     = "diagram"
+	DiagramCapability    = "octoconv.diagram.document"
+	MaxDiagramBytes      = 256 << 10
 	TabularOperation     = "tabular"
 	TabularCapability    = "octoconv.tabular.document"
 	SearchableOperation  = "searchable"
@@ -20,22 +23,30 @@ const (
 
 func DataEngine(op string) string {
 	switch op {
-	case TabularOperation:
+	case TabularOperation, DiagramOperation:
 		return convert.EngineDocument
 	case SearchableOperation:
 		return convert.EngineOCR
 	}
 	return ""
 }
-func dataCapability(id string) bool { return id == TabularCapability || id == SearchableCapability }
+func dataCapability(id string) bool {
+	return id == DiagramCapability || id == TabularCapability || id == SearchableCapability
+}
 func (m Match) MatchesData(op string) bool {
 	return m.CapabilityVersion == 1 && m.ClientOperation == op && m.LegacyOperation == op && m.LegacyEngine == DataEngine(op) &&
-		((op == TabularOperation && m.CapabilityID == TabularCapability) || (op == SearchableOperation && m.CapabilityID == SearchableCapability))
+		((op == DiagramOperation && m.CapabilityID == DiagramCapability) || (op == TabularOperation && m.CapabilityID == TabularCapability) || (op == SearchableOperation && m.CapabilityID == SearchableCapability))
 }
 
 func DataPairs(op string) [][2]string {
 	var out [][2]string
 	switch op {
+	case DiagramOperation:
+		for _, from := range []string{"mmd", "puml", "dot"} {
+			for _, target := range []string{"svg", "png"} {
+				out = append(out, [2]string{from, target})
+			}
+		}
 	case SearchableOperation:
 		for _, from := range []string{"pdf", "jpg", "png", "tiff", "webp"} {
 			out = append(out, [2]string{from, "pdf"})
@@ -67,11 +78,22 @@ func ValidDataOptions(op, source, target string, raw []byte) bool {
 		return false
 	}
 	for k, value := range opts {
+		if op == DiagramOperation && k == "scale" && target == "png" {
+			scale, ok := value.(float64)
+			if !ok || (scale != 1 && scale != 2 && scale != 3) {
+				return false
+			}
+			continue
+		}
 		v, ok := value.(string)
 		if !ok {
 			return false
 		}
 		switch {
+		case op == DiagramOperation && k == "background":
+			if v != "white" && v != "transparent" {
+				return false
+			}
 		case op == SearchableOperation && k == "language":
 			if v != "eng" && v != "rus" && v != "eng+rus" && v != "rus+eng" {
 				return false

@@ -241,6 +241,8 @@ func MIMEType(format string) string {
 		return "application/x-subrip"
 	case "vtt":
 		return "text/vtt"
+	case "mmd", "puml", "dot":
+		return "text/plain"
 	case "csv":
 		return "text/csv"
 	case "parquet":

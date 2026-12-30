@@ -54,6 +54,7 @@ services:
       - tls-imagepdf:/provision/imagepdf
       - tls-docparse:/provision/docparse
       - tls-tabular:/provision/tabular
+      - tls-diagram:/provision/diagram
       - tls-ocr-searchable:/provision/ocr-searchable
       - tls-antivirus:/provision/antivirus
       - tls-cad-convert:/provision/cad-convert
@@ -105,6 +106,7 @@ services:
       - tls-imagepdf:/provision/imagepdf
       - tls-docparse:/provision/docparse
       - tls-tabular:/provision/tabular
+      - tls-diagram:/provision/diagram
       - tls-ocr-searchable:/provision/ocr-searchable
       - tls-antivirus:/provision/antivirus
       - tls-cad-convert:/provision/cad-convert
@@ -355,6 +357,23 @@ services:
       interval: 10s
       timeout: 3s
       retries: 30
+
+  diagram:
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-e4482ddbd8ab"
+    profiles: [diagram]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-diagram.git#e4482ddbd8abe5ad6afa273722e3b0d1a7c5b91b
+    entrypoint: ["/bin/sh", "/launcher", "worker", "DIAGRAM", "python", "-m", "octoconv_worker_diagram"]
+    read_only: true
+    mem_limit: 2g
+    pids_limit: 128
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=256m
+    volumes:
+      - tls-diagram:/identity:ro
 
   tabular:
     <<: *worker
@@ -770,6 +789,7 @@ volumes:
   antivirus-db:
   tls-docparse:
   tls-tabular:
+  tls-diagram:
   tls-ocr-searchable:
   tls-cad-convert:
   tls-cad-diff:

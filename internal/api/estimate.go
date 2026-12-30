@@ -369,13 +369,16 @@ func (s *Server) availableOperations(ctx context.Context, clientID uuid.UUID, de
 			engines[convert.EngineCAD] = true
 		}
 	}
-	for _, op := range []string{workerproto.TabularOperation, workerproto.SearchableOperation} {
+	for _, op := range []string{workerproto.TabularOperation, workerproto.SearchableOperation, workerproto.DiagramOperation} {
 		for _, p := range workerproto.DataPairs(op) {
 			if p[0] != detected {
 				continue
 			}
 			if engine, _, ready, err := s.resolveJobPair(ctx, op, detected, p[1]); err == nil && ready {
 				offer := pendingOffer{operation: op, target: p[1], engine: engine}
+				if op == workerproto.DiagramOperation {
+					offer.orderedLimit = workerproto.MaxDiagramBytes
+				}
 				if op == workerproto.TabularOperation {
 					offer.orderedLimit = workerproto.MaxTableBytes
 				}

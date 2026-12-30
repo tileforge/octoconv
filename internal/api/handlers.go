@@ -407,6 +407,10 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 	// read ONCE below and used twice: for the content check that sets
 	// detected == "latex", and for the tex-package admission gate after the
 	// engine is known (TEX-03). nil for every other upload.
+	if operation == workerproto.DiagramOperation && header.Size > workerproto.MaxDiagramBytes {
+		writeError(w, 413, errcode.PayloadTooLarge, "diagram input exceeds 256 KiB")
+		return
+	}
 	if operation == workerproto.TabularOperation && header.Size > workerproto.MaxTableBytes {
 		writeError(w, 413, errcode.PayloadTooLarge, "table input exceeds 16 MiB")
 		return
@@ -541,6 +545,16 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 		// generic unrecognized-content 422 below -- never silently accepted
 		// just because the extension claims md/rst/org.
 		detected = source
+	}
+	if detected == "" && operation == workerproto.DiagramOperation {
+		window, readErr := readSniffWindow(file, header.Size)
+		if readErr != nil {
+			writeError(w, 400, errcode.InvalidRequest, "unreadable diagram")
+			return
+		}
+		if prefix, text := convert.ValidateSniffPrefix(window, header.Size); text && diagramText(source, prefix) {
+			detected = source
+		}
 	}
 	if detected == "" && operation == workerproto.TabularOperation {
 		switch source {
@@ -1268,7 +1282,7 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 	var attemptBudget time.Duration
 	imageProtocol := engine == convert.EngineImage
 	cadProtocol := cadProtocolJob(engine, operation, pinID, pinVersion, normalizedOpts) && !progressWebhook
-	documentProtocol := engine == convert.EngineDocument && (len(normalizedOpts) == 0 || ordered || operation == workerproto.TabularOperation) && !progressWebhook
+	documentProtocol := engine == convert.EngineDocument && (len(normalizedOpts) == 0 || ordered || operation == workerproto.TabularOperation || operation == workerproto.DiagramOperation) && !progressWebhook
 	htmlProtocol := engine == convert.EngineHTML
 	audioProtocol := engine == convert.EngineAudio
 	avProtocol := engine == convert.EngineAV
