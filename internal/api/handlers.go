@@ -149,6 +149,9 @@ func cadProtocolJob(engine, operation, capabilityID string, capabilityVersion in
 	if engine != convert.EngineCAD {
 		return false
 	}
+	if operation == workerproto.RepairOperation {
+		return capabilityID == workerproto.RepairCapability && capabilityVersion == 1
+	}
 	if operation == workerproto.CompareOperation {
 		return workerproto.IsCompareCapability(capabilityID) && capabilityVersion == 1
 	}
@@ -644,7 +647,7 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 	// points at GET /v1/formats for the current list -- it does not itself
 	// enumerate operations, which stays the responsibility of that
 	// authenticated endpoint (T-57-16).
-	if operation != workerproto.CompareOperation && operation != workerproto.TemplateOperation && operation != convert.OperationPDF && operation != convert.OperationStoryboard && !convert.Default.IsKnownOperation(operation) {
+	if operation != workerproto.RepairOperation && operation != workerproto.CompareOperation && operation != workerproto.TemplateOperation && operation != convert.OperationPDF && operation != convert.OperationStoryboard && !convert.Default.IsKnownOperation(operation) {
 		writeError(w, http.StatusUnprocessableEntity, errcode.UnsupportedOperation,
 			"unsupported operation: "+operation+" -- see GET /v1/formats for supported operations")
 		return
@@ -991,6 +994,12 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 		}
 		var normalizedRaw []byte
 		switch {
+		case operation == workerproto.RepairOperation:
+			if !workerproto.ValidRepairOptions([]byte(rawOpts)) {
+				writeError(w, 422, errcode.InvalidOptions, "expected optional boolean fill_holes")
+				return
+			}
+			normalizedRaw = []byte(rawOpts)
 		case operation == workerproto.CompareOperation:
 			if !workerproto.ValidCompareOptionsFor(detected, []byte(rawOpts)) {
 				writeError(w, 422, errcode.InvalidOptions, "expected boolean align or PDF page and revision_page in 1..1000")
@@ -2127,7 +2136,7 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 	_, extracting := job.Opts["archive_extraction"]
 	isPreview := job.Engine != "" && workerproto.PreviewEngine(job.Operation, job.SourceFormat, job.TargetFormat) == job.Engine
 	// Older clients validate the optional operation against a render-only enum.
-	includeOperation := (job.Operation == workerproto.CompareOperation || job.Operation == workerproto.TemplateOperation || job.Operation == convert.OperationPDF || job.Operation == convert.OperationStoryboard) && r.URL.Query().Get("include") == "operation"
+	includeOperation := (job.Operation == workerproto.RepairOperation || job.Operation == workerproto.CompareOperation || job.Operation == workerproto.TemplateOperation || job.Operation == convert.OperationPDF || job.Operation == convert.OperationStoryboard) && r.URL.Query().Get("include") == "operation"
 	if !extracting && (isPreview || includeOperation) {
 		resp["operation"] = job.Operation
 	}

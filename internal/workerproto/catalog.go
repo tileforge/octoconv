@@ -434,6 +434,17 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 		parsed.legacyOp = cap.Legacy.Operation
 		parsed.legacyEngine = cap.Legacy.Engine
 	}
+	repair := parsed.id == RepairCapability
+	if repair || parsed.clientOperation == RepairOperation || parsed.legacyOp == RepairOperation {
+		match := Match{CapabilityID: parsed.id, CapabilityVersion: parsed.version, ClientOperation: parsed.clientOperation, LegacyOperation: parsed.legacyOp, LegacyEngine: parsed.legacyEngine}
+		if !match.MatchesRepair() || len(inputs) != 1 || inputs[0].role != "source" || inputs[0].min != 1 || inputs[0].max != 1 ||
+			len(outputs) != 2 || outputs[0].role != "primary" || outputs[1].role != "report" ||
+			outputs[0].min != 1 || outputs[0].max != 1 || outputs[1].min != 1 || outputs[1].max != 1 ||
+			len(cap.Formats) != 1 || schema.Validate(map[string]any{}) != nil ||
+			schema.Validate(map[string]any{"fill_holes": true}) != nil || schema.Validate(map[string]any{"fill_holes": false}) != nil {
+			return parsedManifest{}, errors.New("approve manifest: invalid CAD repair capability")
+		}
+	}
 	compare := IsCompareCapability(parsed.id)
 	if compare || parsed.clientOperation == CompareOperation || parsed.legacyOp == CompareOperation {
 		match := Match{CapabilityID: parsed.id, CapabilityVersion: parsed.version, ClientOperation: parsed.clientOperation, LegacyEngine: parsed.legacyEngine, LegacyOperation: parsed.legacyOp}
@@ -524,7 +535,11 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 		if !compare && target == "glb" && (parsed.id != "octoconv.convert.cad" || parsed.version != 2 || parsed.legacyOp != convert.OperationConvert || parsed.clientOperation != convert.OperationConvert || parsed.legacyEngine != convert.EngineCAD) {
 			return parsedManifest{}, errors.New("approve manifest: invalid CAD model capability")
 		}
-		if compare {
+		if repair {
+			if !RepairPair(source, target) {
+				return parsedManifest{}, errors.New("approve manifest: invalid CAD repair pair")
+			}
+		} else if compare {
 			if !compareRoute(parsed.id, source, target) {
 				return parsedManifest{}, errors.New("approve manifest: invalid CAD comparison pair")
 			}

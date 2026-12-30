@@ -154,6 +154,9 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 			convert.EngineDocument: {Pairs: [][2]string{{"docx", "docx"}, {"docx", "pdf"}}},
 		}
 	}
+	if _, _, ready, err := s.resolveJobPair(r.Context(), workerproto.RepairOperation, "stl", "stl"); err == nil && ready {
+		operations[workerproto.RepairOperation] = map[string]engineFormats{convert.EngineCAD: {Pairs: [][2]string{{"stl", "stl"}}}}
+	}
 	var comparisons [][2]string
 	for _, from := range []string{"step", "pdf", "dxf"} {
 		to := workerproto.CompareTarget(from)

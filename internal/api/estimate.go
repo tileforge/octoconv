@@ -357,6 +357,12 @@ func (s *Server) availableOperations(ctx context.Context, clientID uuid.UUID, de
 			}
 		}
 	}
+	if detected == "stl" {
+		if _, _, ready, err := s.resolveJobPair(ctx, workerproto.RepairOperation, detected, "stl"); err == nil && ready {
+			pending = append(pending, pendingOffer{operation: workerproto.RepairOperation, target: "stl", engine: convert.EngineCAD})
+			engines[convert.EngineCAD] = true
+		}
+	}
 	if to := workerproto.CompareTarget(detected); to != "" {
 		if _, match, ready, err := s.resolveJobPair(ctx, workerproto.CompareOperation, detected, to); err == nil && ready {
 			policy, _ := match.OrderedInputs()
@@ -434,7 +440,7 @@ func (s *Server) availableOperations(ctx context.Context, clientID uuid.UUID, de
 			maxBytes = limit
 		}
 		estimateSource := estimateSourceFor(p.engine, secs)
-		if p.operation == workerproto.CompareOperation || p.operation == workerproto.TemplateOperation || p.operation == convert.OperationPDF || p.operation == convert.OperationStoryboard || (p.operation == convert.OperationRender && p.engine != convert.EngineCAD) {
+		if p.operation == workerproto.RepairOperation || p.operation == workerproto.CompareOperation || p.operation == workerproto.TemplateOperation || p.operation == convert.OperationPDF || p.operation == convert.OperationStoryboard || (p.operation == convert.OperationRender && p.engine != convert.EngineCAD) {
 			// Timing measurements for conversions do not cover the preview path.
 			estimateSource = EstimateSourceUnmeasured
 		}
