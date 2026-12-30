@@ -27,7 +27,7 @@ TOOLS = {
     "worker-imagepdf": ["python"],
     "worker-antivirus": ["antivirus-worker", "clamd", "freshclam"],
     "worker-docparse": ["python", "tesseract"],
-    "worker-diagram": ["python", "dot", "java", "rsvg-convert"],
+    "worker-diagram": ["python", "dot", "java", "rsvg-convert", "tini"],
     "worker-tabular": ["python"],
     "worker-archive": ["archive-worker"],
     "worker-audio": ["audio-worker", "whisper-cli", "ffmpeg"],
