@@ -188,6 +188,12 @@ slots and constant-radius blends. CAD Diff compares these features across
 revisions. See [STEP hole recognition](API.md#step-hole-recognition)
 for units, matching rules, worker versions and limitations.
 
+## STEP bill of materials
+
+STEP to GLB can include a grouped parts list and a tree of placed instances.
+CAD Diff can also report changes to the parts list. See [STEP bill of materials](API.md#step-bill-of-materials)
+for indexing, material and mass conventions, and the limits of anonymous part matching.
+
 ## Compare STEP revisions
 
 The optional `cad-diff` role accepts `operation=compare` and `target=glb`
