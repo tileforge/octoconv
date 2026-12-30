@@ -1,6 +1,6 @@
 # CAD class
 
-The `cad` engine converts and previews 3D models and 2D drawings. It also compares STEP revisions.
+The `cad` engine converts and previews 3D models and 2D drawings. It also compares STEP, PDF and DXF revisions.
 Upload files to `POST /v1/jobs` with a `target` and optional `opts`. The default operation is `convert`.
 Use `render` for a preview or `compare` with two files for a comparison. Read the result from
 `GET /v1/jobs/{id}`. The operations available on a particular installation depend on its workers.
@@ -12,7 +12,8 @@ Use `render` for a preview or `compare` with two files for a comparison. Read th
 | `step` | `stp` | `convert`, `render`, `compare` |
 | `iges` | `igs` | `convert`, `render` |
 | `stl` | — | `convert`, `render` |
-| `dxf` | — | `convert`, `render` |
+| `dxf` | — | `convert`, `render`, `compare` |
+| `pdf` | — | `compare` |
 | `dwg` | — | `convert`, `render` |
 
 An alias is accepted wherever a format is, in the upload's extension and in `target`, and in any letter case.
@@ -27,6 +28,8 @@ A DWG whose header is `AC10` plus two digits is format `dwg`. A pre-R2.5 signatu
 | `convert` | `iges` | `stl` |
 | `convert` | `step` | `glb` |
 | `compare` | `step` | `glb` |
+| `compare` | `dxf` | `png` |
+| `compare` | `pdf` | `png` |
 | `convert` | `iges` | `glb` |
 | `convert` | `stl` | `glb` |
 | `convert` | `dxf` | `svg` |
@@ -40,7 +43,7 @@ A DWG whose header is `AC10` plus two digits is format `dwg`. A pre-R2.5 signatu
 | `render` | `dxf` | `png` |
 | `render` | `dwg` | `png` |
 
-The `compare` pair requires the separate `cad-diff` profile. For `convert`, the `glb` target appears in `GET /v1/formats` when the v2 CAD conversion manifest is approved.
+For `compare`, enable `cad-diff` for STEP or [`caddraw-diff` for PDF and DXF](API.md#compare-drawings). For `convert`, the `glb` target appears in `GET /v1/formats` when the v2 CAD conversion manifest is approved.
 It produces a self-contained glTF 2.0 binary with world-space solids, STEP face colors when
 available and a 64 MiB output limit. Coordinates are in metres with Y up. STL files form a single node, even with disconnected parts. Each coordinate
 is interpreted as one millimetre. Measurements in the viewer are approximate distances
@@ -141,6 +144,8 @@ The annotation font is the embedded Go Regular font. DXF drawings retain their o
 |---|---|---|
 | `convert` | `step` | `quality` |
 | `compare` | `step` | `align` |
+| `compare` | `dxf` | `align` |
+| `compare` | `pdf` | `align`, `page`, `revision_page` |
 | `convert` | `iges` | `quality` |
 | `convert` | `stl` | — |
 | `convert` | `dxf` | `layout` |

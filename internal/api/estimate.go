@@ -357,10 +357,10 @@ func (s *Server) availableOperations(ctx context.Context, clientID uuid.UUID, de
 			}
 		}
 	}
-	if detected == "step" {
-		if _, match, ready, err := s.resolveJobPair(ctx, workerproto.CompareOperation, detected, "glb"); err == nil && ready {
+	if to := workerproto.CompareTarget(detected); to != "" {
+		if _, match, ready, err := s.resolveJobPair(ctx, workerproto.CompareOperation, detected, to); err == nil && ready {
 			policy, _ := match.OrderedInputs()
-			pending = append(pending, pendingOffer{operation: workerproto.CompareOperation, target: "glb", engine: convert.EngineCAD, orderedLimit: policy.MaxBytes})
+			pending = append(pending, pendingOffer{operation: workerproto.CompareOperation, target: to, engine: convert.EngineCAD, orderedLimit: policy.MaxBytes})
 			engines[convert.EngineCAD] = true
 		}
 	}

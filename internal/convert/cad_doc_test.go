@@ -406,7 +406,7 @@ func TestCADDocMatchesTheCode(t *testing.T) {
 	doc := cadDocRead(t, cadDocPath)
 	pairs := cadDocPairs(t)
 	// Protocol-only comparisons are absent from the single-input registry.
-	var manifest struct {
+	type comparisonManifest struct {
 		Capabilities []struct {
 			Operation string `json:"client_operation"`
 			Formats   []Pair `json:"formats"`
@@ -415,14 +415,18 @@ func TestCADDocMatchesTheCode(t *testing.T) {
 			} `json:"parameter_schema"`
 		}
 	}
-	raw, err := os.ReadFile("../../cmd/standalone/manifests/manifest-cad-diff.json")
-	if err != nil {
-		t.Fatal(err)
+	var comparisons []comparisonManifest
+	for _, role := range []string{"cad-diff", "caddraw-diff"} {
+		raw, err := os.ReadFile("../../cmd/standalone/manifests/manifest-" + role + ".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var manifest comparisonManifest
+		if err := json.Unmarshal(raw, &manifest); err != nil || len(manifest.Capabilities) != 1 {
+			t.Fatalf("comparison manifest: %v", err)
+		}
+		comparisons = append(comparisons, manifest)
 	}
-	if err := json.Unmarshal(raw, &manifest); err != nil || len(manifest.Capabilities) != 1 {
-		t.Fatalf("comparison manifest: %v", err)
-	}
-	comparison := manifest.Capabilities[0]
 	t.Run("formats", func(t *testing.T) {
 		wantOps := map[string]map[string]bool{}
 		for op, ps := range pairs {
@@ -433,8 +437,14 @@ func TestCADDocMatchesTheCode(t *testing.T) {
 				wantOps[p.From][op] = true
 			}
 		}
-		for _, p := range comparison.Formats {
-			wantOps[p.From][comparison.Operation] = true
+		for _, manifest := range comparisons {
+			comparison := manifest.Capabilities[0]
+			for _, p := range comparison.Formats {
+				if wantOps[p.From] == nil {
+					wantOps[p.From] = map[string]bool{}
+				}
+				wantOps[p.From][comparison.Operation] = true
+			}
 		}
 		rows := cadDocTable(t, doc, "## Formats", "format", "aliases", "operations")
 		got := map[string]bool{}
@@ -465,8 +475,11 @@ func TestCADDocMatchesTheCode(t *testing.T) {
 			}
 		}
 		got := map[string]bool{}
-		for _, p := range comparison.Formats {
-			want[comparison.Operation+" "+p.From+" "+p.To] = true
+		for _, manifest := range comparisons {
+			comparison := manifest.Capabilities[0]
+			for _, p := range comparison.Formats {
+				want[comparison.Operation+" "+p.From+" "+p.To] = true
+			}
 		}
 		for _, r := range cadDocTable(t, doc, "## Operations and pairs", "operation", "from", "to") {
 			key := cadDocOne(t, r[0], "operation") + " " + cadDocOne(t, r[1], "from") + " " + cadDocOne(t, r[2], "to")
@@ -590,12 +603,19 @@ func TestCADDocMatchesTheCode(t *testing.T) {
 			}
 		}
 		got := map[string]bool{}
-		for _, p := range comparison.Formats {
-			names := map[string]bool{}
-			for name := range comparison.Schema.Properties {
-				names[name] = true
+		for _, manifest := range comparisons {
+			comparison := manifest.Capabilities[0]
+			for _, p := range comparison.Formats {
+				names := map[string]bool{}
+				for name := range comparison.Schema.Properties {
+					names[name] = true
+				}
+				if p.From != "pdf" {
+					delete(names, "page")
+					delete(names, "revision_page")
+				}
+				want[comparison.Operation+" "+p.From] = names
 			}
-			want[comparison.Operation+" "+p.From] = names
 		}
 		for _, r := range cadDocTable(t, doc, "## Option applicability", "operation", "format", "accepted options") {
 			key := cadDocOne(t, r[0], "operation") + " " + cadDocOne(t, r[1], "format")

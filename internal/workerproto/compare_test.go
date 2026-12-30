@@ -1,6 +1,7 @@
 package workerproto
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -58,5 +59,53 @@ func TestCompareArtifacts(t *testing.T) {
 		if _, ok := matchCompareArtifacts(bad, 1024); ok {
 			t.Error("accepted invalid diff")
 		}
+	}
+}
+
+func TestDrawingComparison(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("../../cmd/standalone/manifests/manifest-caddraw-diff.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = parseManifest(raw); err != nil {
+		t.Fatal(err)
+	}
+	for old, next := range map[string]string{DrawingCompareCapability: CompareCapability, `"from":"pdf"`: `"from":"step"`, `"to":"png"`: `"to":"glb"`, `"min":2`: `"min":1`} {
+		if _, err := parseManifest([]byte(strings.ReplaceAll(string(raw), old, next))); err == nil {
+			t.Error(old)
+		}
+	}
+	port, ok := orderedPort(DrawingCompareCapability, 1, convert.EngineCAD)
+	rows := []storedJobInput{{Ordinal: 0, Format: "pdf", Key: "a"}, {Ordinal: 1, Format: "pdf", Key: "b"}}
+	if !ok || !port.accepts(rows) || port.accepts(rows[:1]) {
+		t.Fatal("input count")
+	}
+	rows[1].Format = "dxf"
+	if port.accepts(rows) {
+		t.Error("mixed formats")
+	}
+	rows[0].Format = "dxf"
+	if !port.accepts(rows) {
+		t.Error("dxf")
+	}
+	if !ValidCompareOptionsFor("pdf", []byte(`{"page":2,"revision_page":1000,"align":false}`)) || ValidCompareOptionsFor("dxf", []byte(`{"page":1}`)) {
+		t.Error("pages")
+	}
+	for _, bad := range []string{`{"page":null}`, `{"page":0}`, `{"page":1.5}`, `{"page":1,"page":2}`, `{"revision_page":1001}`, `{"align":null}`} {
+		if ValidCompareOptionsFor("pdf", []byte(bad)) {
+			t.Error(bad)
+		}
+	}
+	var artifacts []completeArtifact
+	for i, role := range []string{"primary", "report", "preview"} {
+		f := []string{"png", "json", "png"}[i]
+		artifacts = append(artifacts, completeArtifact{Ordinal: []json.Number{"0", "1", "2"}[i], Role: role, Format: f, ContentType: convert.MIMEType(f), ByteSize: "300", SHA256: strings.Repeat("d", 64)})
+	}
+	if _, ok := matchComparison(artifacts, 1024, "png"); !ok {
+		t.Error("drawing output rejected")
+	}
+	if _, ok := matchComparison(artifacts, 1024, "glb"); ok {
+		t.Error("accepted drawing for step")
 	}
 }

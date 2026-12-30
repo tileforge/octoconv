@@ -55,6 +55,14 @@ Also reads `OCTOCONV_OUTPUT_DIR`, `OCTOCONV_CONVERT_TIMEOUT`, `OCTOCONV_POLL_INT
 
 [mcp]: https://modelcontextprotocol.io
 
+## Compare drawings
+
+Use `convert_file` with `operation=compare` and `target_format=png`.
+Set `path` to the original and `revision_path` to the revised drawing.
+Use two PDFs or two DXFs. Set `opts.page` and `opts.revision_page` to
+select PDF sheets. Use `opts.align` to request translation.
+See [Drawing Diff](API.md#compare-drawings).
+
 ## Compare STEP revisions
 
 Call `convert_file` with `operation` set to `compare` and `target_format` set

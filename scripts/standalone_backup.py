@@ -303,6 +303,8 @@ def validate_meta(meta):
     # antivirus installation to restore without its provisioned credentials.
     if "antivirus" not in meta["settings"].get("COMPOSE_PROFILES", "").split(","):
         choices += [[key for key in names if key != "tls-antivirus"] for names in choices]
+    if "caddraw-diff" not in meta["settings"].get("COMPOSE_PROFILES", "").split(","):
+        choices += [[key for key in names if key != "tls-caddraw-diff"] for names in choices]
     if "cad-diff" not in meta["settings"].get("COMPOSE_PROFILES", "").split(","):
         choices += [[key for key in names if key != "tls-cad-diff"] for names in choices]
     if meta["volumes"] not in choices:

@@ -434,11 +434,18 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 		parsed.legacyOp = cap.Legacy.Operation
 		parsed.legacyEngine = cap.Legacy.Engine
 	}
-	compare := parsed.id == CompareCapability
+	compare := IsCompareCapability(parsed.id)
 	if compare || parsed.clientOperation == CompareOperation || parsed.legacyOp == CompareOperation {
 		match := Match{CapabilityID: parsed.id, CapabilityVersion: parsed.version, ClientOperation: parsed.clientOperation, LegacyEngine: parsed.legacyEngine, LegacyOperation: parsed.legacyOp}
 		policy, ok := match.OrderedInputs()
-		if !ok || !match.MatchesCompare() || len(inputs) != 1 || inputs[0].min != policy.Min || inputs[0].max != policy.Max || len(outputs) != 3 || len(cap.Formats) != 1 ||
+		formatCount := 1
+		if parsed.id == DrawingCompareCapability {
+			formatCount = 2
+			if schema.Validate(map[string]any{"page": float64(1), "revision_page": float64(2)}) != nil {
+				return parsedManifest{}, errors.New("approve manifest: invalid drawing page options")
+			}
+		}
+		if !ok || !match.MatchesCompare() || len(inputs) != 1 || inputs[0].min != policy.Min || inputs[0].max != policy.Max || len(outputs) != 3 || len(cap.Formats) != formatCount ||
 			schema.Validate(map[string]any{}) != nil || schema.Validate(map[string]any{"align": true}) != nil || schema.Validate(map[string]any{"align": false}) != nil {
 			return parsedManifest{}, errors.New("approve manifest: invalid CAD comparison capability")
 		}
@@ -518,7 +525,7 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 			return parsedManifest{}, errors.New("approve manifest: invalid CAD model capability")
 		}
 		if compare {
-			if !ComparePair(source, target) {
+			if !compareRoute(parsed.id, source, target) {
 				return parsedManifest{}, errors.New("approve manifest: invalid CAD comparison pair")
 			}
 		} else if template {

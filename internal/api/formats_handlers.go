@@ -154,8 +154,15 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 			convert.EngineDocument: {Pairs: [][2]string{{"docx", "docx"}, {"docx", "pdf"}}},
 		}
 	}
-	if _, _, ready, err := s.resolveJobPair(r.Context(), workerproto.CompareOperation, "step", "glb"); err == nil && ready {
-		operations[workerproto.CompareOperation] = map[string]engineFormats{convert.EngineCAD: {Pairs: [][2]string{{"step", "glb"}}}}
+	var comparisons [][2]string
+	for _, from := range []string{"step", "pdf", "dxf"} {
+		to := workerproto.CompareTarget(from)
+		if _, _, ready, err := s.resolveJobPair(r.Context(), workerproto.CompareOperation, from, to); err == nil && ready {
+			comparisons = append(comparisons, [2]string{from, to})
+		}
+	}
+	if len(comparisons) > 0 {
+		operations[workerproto.CompareOperation] = map[string]engineFormats{convert.EngineCAD: {Pairs: comparisons}}
 	}
 	if _, ready, err := s.pdfTools(r.Context(), "pdf", "pdf"); err == nil && ready {
 		operations[convert.OperationPDF] = map[string]engineFormats{

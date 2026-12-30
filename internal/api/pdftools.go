@@ -29,7 +29,7 @@ func validOrderedPart(fh *multipart.FileHeader, format string) bool {
 		return false
 	}
 	defer file.Close()
-	if format == "step" {
+	if format == "step" || format == "dxf" {
 		head, tail, err := convert.ReadCADWindows(file, fh.Size)
 		if err != nil {
 			return false
