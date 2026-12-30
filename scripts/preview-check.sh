@@ -7,6 +7,7 @@ conversion=$family
 profile=$family
 render="$family-render"
 case "$1" in
+    worker-image-cutout) source_file=internal/e2e/testdata/text_sample.png; target=png; render="" ;;
     worker-image) source_file=internal/e2e/testdata/text_sample.png; target=jpg ;;
     worker-imagepdf) source_file=internal/e2e/testdata/text_sample.png; target=pdf; render="" ;;
     worker-docparse) source_file=internal/convert/testdata/ocr/born_digital.pdf; target=md; render="" ;;
@@ -104,6 +105,22 @@ wait_pair() {
     done
     return 1
 }
+
+if [[ "$family" == image-cutout ]]; then
+    wait_pair cutout image png png
+    for dest in png webp; do
+        job=$(api -F operation=cutout -F "target=$dest" -F "file=@$source_file" -F 'opts={"background":"#168a85"}' "$base/jobs" | jq -er .job_id)
+        wait_job "$job"
+        download_result "$(jq -er .download_url "$tmp/result")" "$tmp/output.$dest"
+        if [[ "$dest" == png ]]; then
+            test "$(od -An -tx1 -N8 "$tmp/output.png" | tr -d ' \n')" = 89504e470d0a1a0a
+        else
+            test "$(dd if="$tmp/output.webp" bs=1 skip=8 count=4 2>/dev/null)" = WEBP
+        fi
+    done
+    echo "Verified cutout PNG and WebP"
+    exit 0
+fi
 
 if [[ "$family" == diagram ]]; then
     wait_pair diagram document mmd svg

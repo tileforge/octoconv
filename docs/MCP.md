@@ -55,6 +55,13 @@ Also reads `OCTOCONV_OUTPUT_DIR`, `OCTOCONV_CONVERT_TIMEOUT`, `OCTOCONV_POLL_INT
 
 [mcp]: https://modelcontextprotocol.io
 
+## Background removal
+
+Use `convert_file` with `operation=cutout` and `target_format=png` or `webp`
+on a single JPEG, PNG or WebP. The `image-cutout` profile must be online.
+See [background removal](API.md#background-removal) for input limits and
+the optional `background` setting.
+
 ## Diagram rendering
 
 Use `convert_file` with `operation=diagram`, `target_format=svg` or

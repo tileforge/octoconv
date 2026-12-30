@@ -157,7 +157,7 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 	if _, _, ready, err := s.resolveJobPair(r.Context(), workerproto.RepairOperation, "stl", "stl"); err == nil && ready {
 		operations[workerproto.RepairOperation] = map[string]engineFormats{convert.EngineCAD: {Pairs: [][2]string{{"stl", "stl"}}}}
 	}
-	for _, op := range []string{workerproto.TabularOperation, workerproto.SearchableOperation, workerproto.DiagramOperation} {
+	for _, op := range []string{workerproto.TabularOperation, workerproto.SearchableOperation, workerproto.DiagramOperation, workerproto.CutoutOperation} {
 		var pairs [][2]string
 		for _, p := range workerproto.DataPairs(op) {
 			if _, _, ready, err := s.resolveJobPair(r.Context(), op, p[0], p[1]); err == nil && ready {

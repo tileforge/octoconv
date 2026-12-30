@@ -2,6 +2,7 @@ package workerproto
 
 import (
 	jsonv2 "encoding/json/v2"
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -9,7 +10,13 @@ import (
 	"github.com/tileforge/octoconv/internal/convert"
 )
 
+var cutoutBackground = regexp.MustCompile(`^(?:transparent|white|#[0-9a-fA-F]{6})$`)
+
 const (
+	CutoutOperation      = "cutout"
+	CutoutCapability     = "octoconv.cutout.image"
+	MaxCutoutBytes       = 16 << 20
+	MaxCutoutOutput      = 64 << 20
 	DiagramOperation     = "diagram"
 	DiagramCapability    = "octoconv.diagram.document"
 	MaxDiagramBytes      = 256 << 10
@@ -23,6 +30,8 @@ const (
 
 func DataEngine(op string) string {
 	switch op {
+	case CutoutOperation:
+		return convert.EngineImage
 	case TabularOperation, DiagramOperation:
 		return convert.EngineDocument
 	case SearchableOperation:
@@ -31,16 +40,22 @@ func DataEngine(op string) string {
 	return ""
 }
 func dataCapability(id string) bool {
-	return id == DiagramCapability || id == TabularCapability || id == SearchableCapability
+	return id == CutoutCapability || id == DiagramCapability || id == TabularCapability || id == SearchableCapability
 }
 func (m Match) MatchesData(op string) bool {
 	return m.CapabilityVersion == 1 && m.ClientOperation == op && m.LegacyOperation == op && m.LegacyEngine == DataEngine(op) &&
-		((op == DiagramOperation && m.CapabilityID == DiagramCapability) || (op == TabularOperation && m.CapabilityID == TabularCapability) || (op == SearchableOperation && m.CapabilityID == SearchableCapability))
+		((op == CutoutOperation && m.CapabilityID == CutoutCapability) || (op == DiagramOperation && m.CapabilityID == DiagramCapability) || (op == TabularOperation && m.CapabilityID == TabularCapability) || (op == SearchableOperation && m.CapabilityID == SearchableCapability))
 }
 
 func DataPairs(op string) [][2]string {
 	var out [][2]string
 	switch op {
+	case CutoutOperation:
+		for _, from := range []string{"jpg", "png", "webp"} {
+			for _, target := range []string{"png", "webp"} {
+				out = append(out, [2]string{from, target})
+			}
+		}
 	case DiagramOperation:
 		for _, from := range []string{"mmd", "puml", "dot"} {
 			for _, target := range []string{"svg", "png"} {
@@ -90,6 +105,10 @@ func ValidDataOptions(op, source, target string, raw []byte) bool {
 			return false
 		}
 		switch {
+		case op == CutoutOperation && k == "background":
+			if !cutoutBackground.MatchString(v) {
+				return false
+			}
 		case op == DiagramOperation && k == "background":
 			if v != "white" && v != "transparent" {
 				return false

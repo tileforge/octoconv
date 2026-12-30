@@ -838,8 +838,8 @@ components:
           $ref: '#/components/schemas/ConversionPreview'
         operation:
           type: string
-          enum: [render, storyboard, pdf, template, compare, repair, drawing, tabular, searchable, diagram]
-          description: Identifies non-CAD PNG previews (render). Diagrams, table conversions, searchable PDFs, CAD drawings, repairs and comparisons, video storyboards, templates and PDF tools report their operation only with the include=operation query parameter.
+          enum: [render, storyboard, pdf, template, compare, repair, drawing, tabular, searchable, diagram, cutout]
+          description: Identifies non-CAD PNG previews (render). Image cutouts, diagrams, table conversions, searchable PDFs, CAD drawings, repairs and comparisons, video storyboards, templates and PDF tools report their operation only with the include=operation query parameter.
         correlation_id:
           type: string
           maxLength: 128
@@ -2156,6 +2156,10 @@ paths:
                     case-folding. The currently available set is discoverable
                     via the operations key of GET /v1/formats.
 
+                    "cutout" accepts one still JPEG, PNG or WebP (16 MiB,
+                    12 million pixels, at most 8192 pixels per side).
+                    Target png or webp. opts.background accepts transparent
+                    (default), white or a #RRGGBB color. See docs/API.md#background-removal.
                     "diagram" accepts one UTF-8 source of at most 256 KiB.
                     Use Mermaid (.mmd, .mermaid), PlantUML (.puml, .plantuml)
                     or Graphviz (.dot, .gv), with target svg or png.
