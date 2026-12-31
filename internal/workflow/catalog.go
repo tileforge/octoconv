@@ -48,7 +48,7 @@ func stepBudget(id, engine string, budgets map[string]time.Duration) (time.Durat
 func stepEngine(id string, version int, legacy *string, operation, source, target string, budgets map[string]time.Duration) (string, bool) {
 	// Workflow jobs currently carry operation=convert. Do not offer steps
 	// that the standalone data workers cannot claim.
-	if id == workerproto.CutoutCapability || id == workerproto.DiagramCapability || id == workerproto.TabularCapability || id == workerproto.SearchableCapability || workerproto.DataEngine(operation) != "" {
+	if workerproto.IsDataCapability(id) || workerproto.IsDataOperation(operation) {
 		return "", false
 	}
 	if id == workerproto.DocParseCapability || workerproto.DocParsePair(operation, source, target) {

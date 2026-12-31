@@ -369,13 +369,16 @@ func (s *Server) availableOperations(ctx context.Context, clientID uuid.UUID, de
 			engines[convert.EngineCAD] = true
 		}
 	}
-	for _, op := range []string{workerproto.TabularOperation, workerproto.SearchableOperation, workerproto.DiagramOperation, workerproto.CutoutOperation} {
+	for _, op := range []string{workerproto.TabularOperation, workerproto.SearchableOperation, workerproto.DiagramOperation, workerproto.CutoutOperation, workerproto.OptimizeOperation} {
 		for _, p := range workerproto.DataPairs(op) {
 			if p[0] != detected {
 				continue
 			}
 			if engine, _, ready, err := s.resolveJobPair(ctx, op, detected, p[1]); err == nil && ready {
 				offer := pendingOffer{operation: op, target: p[1], engine: engine}
+				if op == workerproto.OptimizeOperation {
+					offer.orderedLimit = workerproto.MaxOptimizeBytes
+				}
 				if op == workerproto.CutoutOperation {
 					offer.orderedLimit = workerproto.MaxCutoutBytes
 				}
@@ -467,7 +470,7 @@ func (s *Server) availableOperations(ctx context.Context, clientID uuid.UUID, de
 			maxBytes = limit
 		}
 		estimateSource := estimateSourceFor(p.engine, secs)
-		if workerproto.DataEngine(p.operation) != "" || p.operation == workerproto.DrawingOperation || p.operation == workerproto.RepairOperation || p.operation == workerproto.CompareOperation || p.operation == workerproto.TemplateOperation || p.operation == convert.OperationPDF || p.operation == convert.OperationStoryboard || (p.operation == convert.OperationRender && p.engine != convert.EngineCAD) {
+		if workerproto.IsDataOperation(p.operation) || p.operation == workerproto.DrawingOperation || p.operation == workerproto.RepairOperation || p.operation == workerproto.CompareOperation || p.operation == workerproto.TemplateOperation || p.operation == convert.OperationPDF || p.operation == convert.OperationStoryboard || (p.operation == convert.OperationRender && p.engine != convert.EngineCAD) {
 			// Timing measurements for conversions do not cover the preview path.
 			estimateSource = EstimateSourceUnmeasured
 		}

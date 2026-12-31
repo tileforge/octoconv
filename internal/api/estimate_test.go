@@ -799,15 +799,24 @@ func TestAvailableOperationsImagePDF(t *testing.T) {
 				if op == workerproto.CutoutOperation && from == "jpg" && (to == "png" || to == "webp") {
 					return workerproto.Match{CapabilityID: workerproto.CutoutCapability, CapabilityVersion: 1, LegacyEngine: convert.EngineImage, ClientOperation: op, LegacyOperation: op}, true
 				}
+				if op == workerproto.OptimizeOperation && from == "jpg" && to == "jpg" {
+					return workerproto.Match{CapabilityID: workerproto.OptimizeImageCapability, CapabilityVersion: 1, LegacyEngine: convert.EngineImage, ClientOperation: op, LegacyOperation: op}, true
+				}
 				if op == workerproto.SearchableOperation && from == "jpg" && to == "pdf" {
 					return workerproto.Match{CapabilityID: workerproto.SearchableCapability, CapabilityVersion: 1, LegacyEngine: convert.EngineOCR, ClientOperation: op, LegacyOperation: op}, true
 				}
 				t.Errorf("unexpected catalog lookup %s %s -> %s", op, from, to)
 				return workerproto.Match{}, false
 			}
-			sawSearchable := false
+			sawSearchable, sawOptimize := false, false
 			cutouts := map[string]bool{}
 			for _, offer := range srv.availableOperations(t.Context(), uuid.New(), "jpg", tc.size) {
+				if offer.Operation == workerproto.OptimizeOperation {
+					if offer.Target != "jpg" || offer.Engine != convert.EngineImage || offer.MaxBytes != 100 || offer.Available != (tc.size <= 100) || sawOptimize {
+						t.Fatalf("wrong optimization: %+v", offer)
+					}
+					sawOptimize = true
+				}
 				if offer.Operation == workerproto.CutoutOperation {
 					if offer.Engine != convert.EngineImage || offer.MaxBytes != 100 || offer.Available != (tc.size <= 100) || cutouts[offer.Target] {
 						t.Fatalf("wrong cutout offer: %+v", offer)
@@ -820,6 +829,9 @@ func TestAvailableOperationsImagePDF(t *testing.T) {
 					}
 					sawSearchable = true
 				}
+			}
+			if !sawOptimize {
+				t.Error("missing JPEG optimization")
 			}
 			if !cutouts["png"] || !cutouts["webp"] {
 				t.Errorf("missing cutout pairs: %v", cutouts)

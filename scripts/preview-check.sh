@@ -28,6 +28,10 @@ esac
 [[ "$2" == amd64 || "$2" == arm64 ]]
 tag="octoconv-build/$1:$2"
 roles=("$conversion")
+if [[ "$family" == image || "$family" == document ]]; then
+    roles+=("$family-optimize")
+    profile="$profile,$family-optimize"
+fi
 if [[ "$family" == av ]]; then
     roles+=(av-storyboard)
     profile="$profile,av-storyboard"
@@ -105,6 +109,28 @@ wait_pair() {
     done
     return 1
 }
+
+if [[ "$family" == image || "$family" == document ]]; then
+    sample=internal/e2e/testdata/text_sample.png
+    fmt=png
+    if [[ "$family" == document ]]; then
+        sample=internal/convert/testdata/ocr/born_digital.pdf
+        fmt=pdf
+    fi
+    wait_pair optimize "$family" "$fmt" "$fmt"
+    optjob=$(api -F operation=optimize -F "target=$fmt" -F "file=@$sample" "$base/jobs" | jq -er .job_id)
+    wait_job "$optjob"
+    api "$base/jobs/$optjob?include=operation" >"$tmp/opt-result"
+    download_result "$(jq -er .download_url "$tmp/opt-result")" "$tmp/optimized"
+    jq -e --argjson src "$(wc -c <"$sample")" --argjson dst "$(wc -c <"$tmp/optimized")" '
+        .operation=="optimize" and $dst>0 and $dst<=$src and
+        .optimization == {input_bytes:$src,output_bytes:$dst,saved_bytes:($src-$dst),unchanged:($src==$dst)}
+    ' "$tmp/opt-result" >/dev/null
+    if jq -e '.optimization.unchanged' "$tmp/opt-result" >/dev/null; then
+        cmp "$tmp/optimized" "$sample"
+    fi
+    echo "Verified $family optimization"
+fi
 
 if [[ "$family" == image-cutout ]]; then
     wait_pair cutout image png png

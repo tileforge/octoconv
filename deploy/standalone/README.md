@@ -572,6 +572,8 @@ included. The optional profiles use these capabilities.
 | `av` | Audio and video conversion |
 | `ocr` | Text recognition |
 | `ocr-searchable` | [Make scanned PDFs and images searchable](../../docs/API.md#searchable-pdf) |
+| `image-optimize` | [Optimize JPEG, PNG and WebP](../../docs/API.md#file-optimization) in their original format |
+| `document-optimize` | [Optimize PDFs](../../docs/API.md#file-optimization) locally with qpdf |
 | `image-cutout` | [Remove an image background locally](../../docs/API.md#background-removal) with the optional IS-Net image. A separate container uses up to 3 GiB. |
 | `diagram` | [Render Mermaid, PlantUML and Graphviz as SVG or PNG](../../docs/API.md#diagram-rendering) |
 | `tabular` | [Convert CSV, XLSX, JSON and Parquet tables](../../docs/API.md#table-conversion) |

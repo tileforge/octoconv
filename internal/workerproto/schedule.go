@@ -682,7 +682,7 @@ func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemp
 		if operation == CompareOperation && (snapshotID != nil || extracting || limitEngine != convert.EngineCAD || !ComparePair(source, target)) {
 			return &completeFailure{status: http.StatusConflict, code: "artifact_rejected"}
 		}
-		if engine := DataEngine(operation); engine != "" && (snapshotID != nil || extracting || engine != limitEngine || !DataPair(operation, source, target)) {
+		if IsDataOperation(operation) && (snapshotID != nil || extracting || DataRoute(operation, source, target) != limitEngine) {
 			return &completeFailure{status: http.StatusConflict, code: "artifact_rejected"}
 		}
 		if operation == DrawingOperation {
@@ -704,6 +704,16 @@ func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemp
 			}
 		}
 		maxOut := jobOutputLimit(operation, limitEngine, wantFormat)
+		if operation == OptimizeOperation {
+			var sourceBytes int64
+			if err := tx.QueryRow(ctx, `SELECT COALESCE(size_bytes,0) FROM job_inputs WHERE job_id=$1 AND ordinal=0`, jobID).Scan(&sourceBytes); err != nil {
+				return fmt.Errorf("read optimize input size: %w", err)
+			}
+			if sourceBytes < 1 || sourceBytes > MaxOptimizeBytes {
+				return &completeFailure{status: http.StatusConflict, code: "artifact_rejected"}
+			}
+			maxOut = min(maxOut, sourceBytes)
+		}
 		pieces, matched := matchCompleteArtifacts(role, arts, wantFormat, maxOut)
 		if (operation == DrawingOperation || operation == RepairOperation) && matched {
 			size, _ := integerToken(pieces[1].ByteSize)
@@ -1077,6 +1087,9 @@ const protocolDefaultOutputBytes int64 = 100 << 20
 // Use the same per-operation ceiling for the worker assignment and completion.
 func jobOutputLimit(operation, engine, target string) int64 {
 	limit := protocolOutputLimit(engine, target)
+	if operation == OptimizeOperation {
+		return min(limit, MaxOptimizeBytes)
+	}
 	if operation == CutoutOperation {
 		return min(limit, MaxCutoutOutput)
 	}
@@ -2006,7 +2019,7 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 	}
 	preview := previewCapability(capabilityID)
 	cadDigest := capabilityID == "octoconv.render.cad" && (sess.ManifestSHA != "" || capabilityVersion >= 3)
-	if (preview || cadDigest || dataCapability(capabilityID) || capabilityID == DrawingCapability || capabilityID == RepairCapability || IsCompareCapability(capabilityID) || capabilityID == TemplateCapability || capabilityID == PDFCapability || capabilityID == StoryboardCapability) && sess.ManifestSHA != digest {
+	if (preview || cadDigest || IsDataCapability(capabilityID) || capabilityID == DrawingCapability || capabilityID == RepairCapability || IsCompareCapability(capabilityID) || capabilityID == TemplateCapability || capabilityID == PDFCapability || capabilityID == StoryboardCapability) && sess.ManifestSHA != digest {
 		wire := emptyPull(cancelIDs)
 		wire.Control.Drain = true
 		return claimDecision{wire: wire, emptyNow: true}, nil
@@ -2257,10 +2270,10 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 			return claimDecision{skipID: jobID}, nil
 		}
 	}
-	if dataCapability(capabilityID) || DataEngine(jobOperation) != "" {
+	if IsDataCapability(capabilityID) || IsDataOperation(jobOperation) {
 		match := Match{CapabilityID: capabilityID, CapabilityVersion: capabilityVersion, ClientOperation: jobOperation, LegacyOperation: jobOperation, LegacyEngine: engine}
 		params, err := assignmentParameters(earlyOpts)
-		if err != nil || snapshotID != nil || earlyExtracting || earlyEngine != engine || !match.MatchesData(jobOperation) || !dataAssignmentOK(jobOperation, inputFormat, outputFormat, params, parameterSchema) {
+		if err != nil || snapshotID != nil || earlyExtracting || earlyEngine != engine || !match.MatchesDataPair(jobOperation, inputFormat, outputFormat) || !dataAssignmentOK(jobOperation, inputFormat, outputFormat, params, parameterSchema) {
 			return claimDecision{skipID: jobID}, nil
 		}
 	}

@@ -55,6 +55,13 @@ Also reads `OCTOCONV_OUTPUT_DIR`, `OCTOCONV_CONVERT_TIMEOUT`, `OCTOCONV_POLL_INT
 
 [mcp]: https://modelcontextprotocol.io
 
+## File optimization
+
+Call `convert_file` with `operation=optimize` and a `target_format` matching
+the input (`jpg`, `png`, `webp` or `pdf`). The default is lossless. Follow
+the [optimization contract](API.md#file-optimization) for explicit lossy
+mode on JPEG, WebP and PDF and the optional image quality setting.
+
 ## Background removal
 
 Use `convert_file` with `operation=cutout` and `target_format=png` or `webp`
