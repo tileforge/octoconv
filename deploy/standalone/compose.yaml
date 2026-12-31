@@ -275,10 +275,10 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-42cb0b9d876f"
+      OCTOCONV_WORKER_VERSION: "git-352c65e62d7f"
     profiles: [document]
     build:
-      context: https://github.com/tileforge/octoconv-worker-document.git#42cb0b9d876fedfe71aefc686d9170b9fa252aa9
+      context: https://github.com/tileforge/octoconv-worker-document.git#352c65e62d7fe47ef93f17e9eea0d07855a479b9
     entrypoint: ["/bin/sh", "/launcher", "worker", "DOCUMENT", "/usr/local/bin/document-worker"]
     read_only: true
     tmpfs:
