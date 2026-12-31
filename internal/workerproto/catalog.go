@@ -445,6 +445,11 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 		examples := []map[string]any{{"language": "rus+eng"}, {"language": "eng+rus"}, {"language": "rus"}, {"language": "eng"}}
 		if parsed.clientOperation == OptimizeOperation {
 			examples = []map[string]any{{"mode": "lossless"}, {"mode": "lossy"}}
+			if parsed.legacyEngine == convert.EngineAV {
+				for _, level := range []string{"light", "balanced", "strong"} {
+					examples = append(examples, map[string]any{"mode": "lossy", "level": level})
+				}
+			}
 			if parsed.legacyEngine == convert.EngineImage {
 				examples = append(examples, map[string]any{"mode": "lossy", "quality": 1.0}, map[string]any{"mode": "lossy", "quality": 100.0})
 			}

@@ -1,17 +1,26 @@
 package workerproto
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
+	"fmt"
+	"io"
+	"maps"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/tileforge/octoconv/internal/convert"
 )
 
 const (
 	OptimizeOperation          = "optimize"
+	OptimizeAVCapability       = "octoconv.optimize.av"
 	OptimizeImageCapability    = "octoconv.optimize.image"
 	OptimizeDocumentCapability = "octoconv.optimize.document"
 	MaxOptimizeBytes           = 100 << 20
+	MaxOptimizeAVBytes         = 2 << 30
 )
 
 // IsDataOperation also identifies operations with more than one possible engine.
@@ -28,10 +37,14 @@ func DataRoute(op, source, target string) string {
 	if op != OptimizeOperation {
 		return DataEngine(op)
 	}
-	if source == "pdf" {
+	switch source {
+	case "pdf":
 		return convert.EngineDocument
+	case "jpg", "png", "webp":
+		return convert.EngineImage
+	default:
+		return convert.EngineAV
 	}
-	return convert.EngineImage
 }
 
 func (m Match) MatchesDataPair(op, source, target string) bool {
@@ -61,6 +74,11 @@ func validOptimizeOptions(source string, raw []byte) bool {
 			if jsonv2.Unmarshal(v, &mode) != nil || (mode != "lossless" && mode != "lossy") {
 				return false
 			}
+		case "level":
+			var level string
+			if jsonv2.Unmarshal(v, &level) != nil || (level != "light" && level != "balanced" && level != "strong") {
+				return false
+			}
 		case "quality":
 			var q int
 			if jsonv2.Unmarshal(v, &q) != nil || q < 1 || q > 100 {
@@ -71,8 +89,78 @@ func validOptimizeOptions(source string, raw []byte) bool {
 		}
 	}
 	_, quality := opts["quality"]
+	_, level := opts["level"]
 	if mode == "lossless" {
+		return !quality && !level
+	}
+	if DataRoute(OptimizeOperation, source, source) == convert.EngineAV {
 		return !quality
 	}
-	return source == "jpg" || source == "webp" || source == "pdf" && !quality
+	return !level && (source == "jpg" || source == "webp" || source == "pdf" && !quality)
+}
+
+// OptimizeByteLimit is the maximum source and result size before deployment limits.
+func OptimizeByteLimit(format string) int64 {
+	switch DataRoute(OptimizeOperation, format, format) {
+	case convert.EngineAV:
+		return MaxOptimizeAVBytes
+	case convert.EngineImage, convert.EngineDocument:
+		return MaxOptimizeBytes
+	default:
+		return 0
+	}
+}
+
+// SetOptimizeLimits installs the per-format host ceilings before serving pulls.
+func (h *Handler) SetOptimizeLimits(limits map[string]int64) {
+	h.optimizeLimits = maps.Clone(limits)
+}
+
+// Recheck the single source, approval and live upload cap on the transaction
+// already holding the job or attempt. A zero size means the job is ineligible.
+func (h *Handler) optimizeBounds(ctx context.Context, tx pgx.Tx, jobID, sessionID uuid.UUID, format string) (size, limit int64, err error) {
+	var count int
+	var uploadMiB *int64
+	err = tx.QueryRow(ctx, `
+        SELECT count(*), coalesce(max(i.size_bytes) FILTER (
+            WHERE i.ordinal=0 AND i.format=$2 AND i.object_key<>''),0),
+            max(p.upload_mib)
+        FROM job_inputs i
+        JOIN jobs j ON j.id=i.job_id
+        JOIN worker_capabilities c ON c.id=j.capability_id AND c.version=j.capability_version
+        JOIN worker_capability_formats f ON f.capability_id=c.id AND f.capability_version=c.version
+        JOIN worker_identities w ON w.worker_id=c.worker_id AND w.revoked_at IS NULL
+        JOIN worker_sessions s ON s.worker_id=w.worker_id AND s.manifest_sha256=w.manifest_sha256
+        JOIN server_settings p ON p.singleton
+        WHERE j.id=$1 AND j.source_format=$2 AND j.target_format=$2 AND s.id=$3 AND c.version=1
+          AND f.source_format=$2 AND f.target_format=$2 AND f.client_operation='optimize'
+          AND c.client_operation='optimize' AND c.legacy_operation='optimize' AND c.legacy_engine=j.engine`, jobID, format, sessionID).
+		Scan(&count, &size, &uploadMiB)
+	if err != nil {
+		return 0, 0, fmt.Errorf("read optimize input limits: %w", err)
+	}
+	limit = OptimizeByteLimit(format)
+	if host, ok := h.optimizeLimits[format]; ok {
+		limit = min(limit, host)
+	}
+	if uploadMiB != nil {
+		limit = min(limit, *uploadMiB<<20)
+	}
+	if count != 1 || size < 1 || size > limit {
+		return 0, 0, nil
+	}
+	return size, limit, nil
+}
+
+// Sniff the same bounded prefixes used at intake and replay them to the
+// artifact hash. M4A uses an audio-specific brand distinct from MP4.
+func sniffOptimizedMedia(format string, r io.Reader) (string, io.Reader, error) {
+	switch format {
+	case "mp3", "m4a", "ogg":
+		return convert.SniffAudio(r)
+	case "mkv", "webm":
+		return convert.SniffVideo(r)
+	default:
+		return convert.Sniff(r)
+	}
 }

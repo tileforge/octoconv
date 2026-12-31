@@ -20,6 +20,7 @@ import (
 	"github.com/tileforge/octoconv/internal/convert"
 	"github.com/tileforge/octoconv/internal/errcode"
 	"github.com/tileforge/octoconv/internal/jobs"
+	"github.com/tileforge/octoconv/internal/workerproto"
 )
 
 var repeatSlots = make(chan struct{}, 2)
@@ -211,9 +212,13 @@ func (s *Server) submitStored(w http.ResponseWriter, r *http.Request, source rep
 
 func (s *Server) admitStored(w http.ResponseWriter, r *http.Request, accepted *admittedJob, source repeatSource, engine string, uploadLimit int64, operation, target string, opts, preview json.RawMessage) {
 	ctx := r.Context()
+	limit := min(uploadLimit, 100<<20)
+	if operation == workerproto.OptimizeOperation {
+		limit = s.optimizeLimit(source.job.SourceFormat, uploadLimit)
+	}
 	var total int64
 	for index, in := range source.inputs {
-		if in.Ordinal != index || in.SizeBytes < 0 || in.SizeBytes > min(uploadLimit, 100<<20)-total || len(in.Filename) > maxInputFilenameBytes || strings.ContainsAny(in.Filename, "\r\n") {
+		if in.Ordinal != index || in.SizeBytes < 0 || in.SizeBytes > limit-total || len(in.Filename) > maxInputFilenameBytes || strings.ContainsAny(in.Filename, "\r\n") {
 			writeError(w, 413, errcode.PayloadTooLarge, "original inputs exceed repeat limits; upload replacements")
 			return
 		}

@@ -46,6 +46,7 @@ type Handler struct {
 	store                       objectStore
 	imageAttemptBudget          time.Duration
 	engineBudgets               map[string]time.Duration
+	optimizeLimits              map[string]int64
 	progressDeliverer           progressDeliverer
 	progressSecret              []byte
 	progressTimeout             time.Duration

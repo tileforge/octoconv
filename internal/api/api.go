@@ -606,6 +606,28 @@ func (s *Server) sizeLimit(engine, format string) (limit int64, perFormat, gated
 	return l, false, ok
 }
 
+// OptimizeLimits returns host limits for the worker listener. The live installation
+// policy is applied separately at admission, dispatch and completion.
+func (s *Server) OptimizeLimits() map[string]int64 {
+	limits := make(map[string]int64)
+	for _, pair := range workerproto.DataPairs(workerproto.OptimizeOperation) {
+		limits[pair[0]] = s.optimizeLimit(pair[0], s.maxUploadByte)
+	}
+	return limits
+}
+
+func (s *Server) optimizeLimit(format string, uploadLimit int64) int64 {
+	limit := min(uploadLimit, workerproto.OptimizeByteLimit(format))
+	engine := workerproto.DataRoute(workerproto.OptimizeOperation, format, format)
+	if cap, ok := s.maxEngineBytes[engine]; ok {
+		limit = min(limit, cap)
+	}
+	if cap, ok := s.maxFormatBytes[engine][format]; ok {
+		limit = min(limit, cap)
+	}
+	return limit
+}
+
 func formatLimitMessage(format string, limit int64) string {
 	return convert.ByteCeilingMessage(format, limit, true)
 }

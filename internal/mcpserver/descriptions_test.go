@@ -233,3 +233,19 @@ func TestMCPDescriptionsMatchTheRegistry(t *testing.T) {
 		}
 	}
 }
+
+func TestOptimizeMediaDescription(t *testing.T) {
+	t.Parallel()
+	operation := mcpDescTag(t, ConvertFileInput{}, "Operation")
+	options := mcpDescTag(t, ConvertFileInput{}, "Opts")
+	for _, term := range []string{"optimize", "MP4", "MOV", "MKV", "WebM", "MP3", "M4A", "OGG"} {
+		if !strings.Contains(operation, term) {
+			t.Errorf("operation description lacks %s", term)
+		}
+	}
+	for _, term := range []string{"lossless", "lossy", "level", "light", "balanced", "strong"} {
+		if !strings.Contains(options, term) {
+			t.Errorf("options description lacks %s", term)
+		}
+	}
+}
