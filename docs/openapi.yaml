@@ -2178,7 +2178,9 @@ paths:
                     by default, or strong). Lossy mode also supports JPEG,
                     WebP and embedded PDF images. Only lossy JPEG and WebP
                     accept integer opts.quality from 1 to 100 (default 80).
-                    Unsupported track layouts fail the job. A valid result
+                    Use lossless mode for video with transparency. Lossy
+                    mode rejects alpha-bearing video. Unsupported track
+                    layouts fail the job. A valid result
                     with no savings returns the original bytes.
                     See docs/API.md#file-optimization.
 

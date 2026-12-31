@@ -2096,6 +2096,19 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
           -- not let it block lower priority work until the next sweep.
           AND protocol_deadline > now() + interval '5 seconds'
           AND NOT (id = ANY($5))
+          -- Filter before LIMIT. A reduced cap can leave more than one
+          -- pull's skip budget of oversized jobs ahead of eligible work.
+          -- Recheck under the job lock in optimizeBounds.
+          AND (jobs.operation IS DISTINCT FROM 'optimize' OR (
+              SELECT count(*) = 1 AND bool_and(
+                  i.ordinal = 0 AND i.format = jobs.source_format AND i.object_key <> ''
+                  AND i.size_bytes BETWEEN 1 AND LEAST(
+                      COALESCE(($8::jsonb ->> jobs.source_format)::bigint, 0),
+                      (SELECT upload_mib::bigint * 1048576 FROM server_settings WHERE singleton)
+                  )
+              )
+              FROM job_inputs i WHERE i.job_id = jobs.id
+          ))
 		  AND (
 		      step_id IS NULL OR (
 		          SELECT count(*) FROM worker_slot_holds h
@@ -2122,7 +2135,7 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 		  )
 		ORDER BY priority DESC, created_at, id
 		FOR UPDATE SKIP LOCKED
-		LIMIT 1`, capabilityID, capabilityVersion, budgets, fallbackSeconds, skipped, filterCap, engine).Scan(
+		LIMIT 1`, capabilityID, capabilityVersion, budgets, fallbackSeconds, skipped, filterCap, engine, h.optimizeLimits).Scan(
 		&jobID, &storedStep, &clientID, &targetFormat, &snapshotID, &attemptDeadline, &leaseExpires, &leaseOK, &linkExpires, &linkOK)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (!leaseOK || !linkOK)) {
 		return claimDecision{wire: emptyPull(cancelIDs)}, nil

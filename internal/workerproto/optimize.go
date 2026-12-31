@@ -6,7 +6,6 @@ import (
 	jsonv2 "encoding/json/v2"
 	"fmt"
 	"io"
-	"maps"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -113,7 +112,15 @@ func OptimizeByteLimit(format string) int64 {
 
 // SetOptimizeLimits installs the per-format host ceilings before serving pulls.
 func (h *Handler) SetOptimizeLimits(limits map[string]int64) {
-	h.optimizeLimits = maps.Clone(limits)
+	h.optimizeLimits = make(map[string]int64)
+	for _, pair := range DataPairs(OptimizeOperation) {
+		format := pair[0]
+		limit := OptimizeByteLimit(format)
+		if host, ok := limits[format]; ok {
+			limit = min(limit, host)
+		}
+		h.optimizeLimits[format] = limit
+	}
 }
 
 // Recheck the single source, approval and live upload cap on the transaction
@@ -139,10 +146,7 @@ func (h *Handler) optimizeBounds(ctx context.Context, tx pgx.Tx, jobID, sessionI
 	if err != nil {
 		return 0, 0, fmt.Errorf("read optimize input limits: %w", err)
 	}
-	limit = OptimizeByteLimit(format)
-	if host, ok := h.optimizeLimits[format]; ok {
-		limit = min(limit, host)
-	}
+	limit = h.optimizeLimits[format]
 	if uploadMiB != nil {
 		limit = min(limit, *uploadMiB<<20)
 	}

@@ -1597,7 +1597,10 @@ The AV worker checks duration, dimensions, audio tracks, subtitles, chapters,
 cover art and metadata before returning a result. Container-generated tags
 may change. Unsupported layouts, such as multiple playable video tracks or
 OGG with embedded cover art, fail with
-`cannot preserve media tracks, chapters or cover art`.
+`cannot preserve media tracks, chapters or cover art`. For a video stream
+with an alpha channel or an alpha-mode marker, use lossless mode. A lossy
+request fails with `cannot preserve video transparency in lossy mode`.
+This restriction does not apply to attached cover images.
 
 When a valid candidate is the same size or larger, the primary output
 contains the original bytes. Processing failures and cancellations never
