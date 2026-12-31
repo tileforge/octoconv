@@ -81,6 +81,28 @@ class Archive(unittest.TestCase):
         with self.assertRaises(app.Error):
             app.read_snapshot(fixture(meta))
 
+    def test_av_optimize_identity_required_only_when_enabled(self):
+        meta = metadata()
+        meta["settings"]["COMPOSE_PROFILES"] = "ui,av-optimize"
+        app.validate_meta(meta)
+        with self.assertRaises(app.Error):
+            app.read_snapshot(fixture(meta))
+        meta["volumes"].remove("tls-av-optimize")
+        with self.assertRaises(app.Error):
+            app.validate_meta(meta)
+        meta["settings"]["COMPOSE_PROFILES"] = "ui"
+        meta["volumes"].remove("tls-image-optimize")
+        meta["volumes"].remove("tls-document-optimize")
+        self.assertEqual(app.read_snapshot(fixture(meta))[0], meta)
+
+    def test_volume_list_is_sorted_unique_and_complete(self):
+        meta = metadata()
+        keys = meta["volumes"]
+        for volumes in (keys[::-1], sorted(keys + ["tls-av-optimize"]), sorted(keys + ["other"]),
+                        sorted(keys + ["tls-enroll"]), sorted(keys + ["invitations"]), keys + [[]]):
+            with self.subTest(volumes=volumes), self.assertRaises(app.Error):
+                app.validate_meta(dict(meta, volumes=volumes))
+
     def test_before_ui_trust_volume(self):
         meta = metadata()
         meta["volumes"].remove("ui-ca")

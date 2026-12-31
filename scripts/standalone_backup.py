@@ -294,27 +294,21 @@ def validate_meta(meta):
     keys -= install.REGENERATED
     if not set(install.PERSISTENT) <= keys:
         raise Error("Cannot identify the expected Standalone volumes.")
-    choices = [sorted(keys | REMOTE)]
-    if "remote.yaml" not in meta["files"]:
-        choices.append(sorted(keys))
-    # Bootstrap can regenerate the public certificate from a pre-proxy backup.
-    choices += [[key for key in names if key != "ui-ca"] for names in choices]
-    # Older installations had no antivirus identity. Never allow an active
-    # antivirus installation to restore without its provisioned credentials.
-    if "antivirus" not in meta["settings"].get("COMPOSE_PROFILES", "").split(","):
-        choices += [[key for key in names if key != "tls-antivirus"] for names in choices]
-    if "caddraw-diff" not in meta["settings"].get("COMPOSE_PROFILES", "").split(","):
-        choices += [[key for key in names if key != "tls-caddraw-diff"] for names in choices]
-    if "cad-drawing" not in meta["settings"].get("COMPOSE_PROFILES", "").split(","):
-        choices += [[key for key in names if key != "tls-cad-drawing"] for names in choices]
-    if "cad-repair" not in meta["settings"].get("COMPOSE_PROFILES", "").split(","):
-        choices += [[key for key in names if key != "tls-cad-repair"] for names in choices]
-    for role in ("image-optimize", "document-optimize", "image-cutout", "diagram", "tabular", "ocr-searchable"):
-        if role not in meta["settings"].get("COMPOSE_PROFILES", "").split(","):
-            choices += [[key for key in names if key != "tls-" + role] for names in choices]
-    if "cad-diff" not in meta["settings"].get("COMPOSE_PROFILES", "").split(","):
-        choices += [[key for key in names if key != "tls-cad-diff"] for names in choices]
-    if meta["volumes"] not in choices:
+    volumes = meta.get("volumes")
+    if not isinstance(volumes, list) or not all(isinstance(name, str) for name in volumes):
+        raise Error("Invalid backup volume list.")
+    present = set(volumes)
+    # A local installation can retain both remote volumes after disabling enrollment.
+    if "remote.yaml" in meta["files"] or present & REMOTE:
+        keys |= REMOTE
+    # Older backups can omit the public CA copy and identities introduced
+    # later. Every enabled role still needs its provisioned credentials.
+    profiles = set(meta["settings"].get("COMPOSE_PROFILES", "").split(","))
+    newer_roles = {"antivirus", "caddraw-diff", "cad-drawing", "cad-repair", "cad-diff",
+                   "image-optimize", "document-optimize", "av-optimize", "image-cutout",
+                   "diagram", "tabular", "ocr-searchable"}
+    optional = {"ui-ca"} | {"tls-" + role for role in newer_roles - profiles}
+    if volumes != sorted(present) or not keys - optional <= present <= keys:
         raise Error("Backup volume set is incomplete or incompatible with this checkout.")
 
 

@@ -2165,12 +2165,23 @@ paths:
                     case-folding. The currently available set is discoverable
                     via the operations key of GET /v1/formats.
 
-                    "optimize" accepts one still JPEG, PNG, WebP or PDF, up to
-                    100 MiB. The target must match the input. Default mode is
-                    lossless. Explicit opts.mode=lossy is supported for JPEG,
+                    "optimize" accepts one file with a matching target.
+                    Still JPEG, PNG, WebP and PDF have a 100 MiB limit.
+                    MP4, MOV, MKV, WebM, MP3, M4A and OGG have a 2 GiB limit
+                    per input and output and a four-hour duration limit.
+                    Lower deployment limits apply. Default opts.mode=lossless
+                    repackages media without re-encoding. Video requires
+                    one playable video track. Explicit opts.mode=lossy
+                    re-encodes video without resizing (up to 1920 × 1080),
+                    copying audio and subtitles, or re-encodes audio files.
+                    Only lossy media accepts opts.level (light, balanced
+                    by default, or strong). Lossy mode also supports JPEG,
                     WebP and embedded PDF images. Only lossy JPEG and WebP
                     accept integer opts.quality from 1 to 100 (default 80).
+                    Unsupported track layouts fail the job. A valid result
+                    with no savings returns the original bytes.
                     See docs/API.md#file-optimization.
+
                     "cutout" accepts one still JPEG, PNG or WebP (16 MiB,
                     12 million pixels, at most 8192 pixels per side).
                     Target png or webp. opts.background accepts transparent

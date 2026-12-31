@@ -23,7 +23,7 @@ class CatalogTests(unittest.TestCase):
     def test_all_recipes(self):
         plan = images.recipes(self.services)
         self.assertEqual(len(plan), 22)
-        for family in ("image", "document"):
+        for family in ("image", "document", "av"):
             self.assertEqual(plan["worker-" + family], self.services[family + "-optimize"]["build"])
         self.assertEqual(plan["worker-image-cutout"]["dockerfile"], "Dockerfile.cutout")
         self.assertEqual(plan["worker-diagram"], self.services["diagram"]["build"])
@@ -60,7 +60,7 @@ class CatalogTests(unittest.TestCase):
                 self.assertIn(tag, smoke)
 
     def test_incomplete_or_unpinned_catalog(self):
-        for role in ["archive", "image-optimize", "document-optimize", "image-cutout", "diagram", "tabular", "ocr-searchable", "av-storyboard", "document-pdf", "document-template", "caddraw-diff", "cad-drawing", "cad-repair", "cad-diff", "cad-render", "caddraw-convert", "html-render", "ocr", "image-render"]:
+        for role in ["archive", "image-optimize", "document-optimize", "image-cutout", "diagram", "tabular", "ocr-searchable", "av-storyboard", "av-optimize", "document-pdf", "document-template", "caddraw-diff", "cad-drawing", "cad-repair", "cad-diff", "cad-render", "caddraw-convert", "html-render", "ocr", "image-render"]:
             services = deepcopy(self.services)
             del services[role]
             with self.assertRaises(ValueError):

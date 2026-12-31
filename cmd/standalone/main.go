@@ -63,6 +63,7 @@ var catalog = []worker{
 	{"image-cutout", "image", "manifest-image-cutout.json"},
 	{"image-optimize", "image", "manifest-image-optimize.json"},
 	{"image-render", "image", "manifest-image-render.json"},
+	{"av-optimize", "av", "manifest-av-optimize.json"},
 	{"av-render", "av", "manifest-av-render.json"},
 	{"av-storyboard", "av", "manifest-av-storyboard.json"},
 	{"document-optimize", "document", "manifest-document-optimize.json"},
