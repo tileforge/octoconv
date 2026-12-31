@@ -125,6 +125,7 @@ func TestUIProfile(t *testing.T) {
 	for _, tc := range []struct{ profiles, port, image string }{
 		{"", "", ""},
 		{"ui", "", ""},
+		{"ui,av-optimize", "", ""},
 		{"ui,document,imagepdf", "", ""},
 		{"ui,image-render,html-render,ocr,ocr-render", "", ""},
 		{"ui,image,cad,audio", "18080", "octoconv-ui:local"},

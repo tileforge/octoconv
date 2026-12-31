@@ -10,6 +10,7 @@ import (
 func TestDataOperationsNotAdvertisedInWorkflows(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ op, id, source, target string }{
+		{"optimize", workerproto.OptimizeAVCapability, "mp4", "mp4"},
 		{"optimize", workerproto.OptimizeDocumentCapability, "pdf", "pdf"},
 		{"optimize", workerproto.OptimizeImageCapability, "jpg", "jpg"},
 		{"cutout", workerproto.CutoutCapability, "png", "png"},

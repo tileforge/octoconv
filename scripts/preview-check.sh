@@ -28,7 +28,7 @@ esac
 [[ "$2" == amd64 || "$2" == arm64 ]]
 tag="octoconv-build/$1:$2"
 roles=("$conversion")
-if [[ "$family" == image || "$family" == document ]]; then
+if [[ "$family" == image || "$family" == document || "$family" == av ]]; then
     roles+=("$family-optimize")
     profile="$profile,$family-optimize"
 fi
@@ -110,24 +110,34 @@ wait_pair() {
     return 1
 }
 
-if [[ "$family" == image || "$family" == document ]]; then
+if [[ "$family" == image || "$family" == document || "$family" == av ]]; then
     sample=internal/e2e/testdata/text_sample.png
     fmt=png
     if [[ "$family" == document ]]; then
         sample=internal/convert/testdata/ocr/born_digital.pdf
         fmt=pdf
+    elif [[ "$family" == av ]]; then
+        sample=$source_file
+        fmt=mp4
     fi
     wait_pair optimize "$family" "$fmt" "$fmt"
-    optjob=$(api -F operation=optimize -F "target=$fmt" -F "file=@$sample" "$base/jobs" | jq -er .job_id)
-    wait_job "$optjob"
-    api "$base/jobs/$optjob?include=operation" >"$tmp/opt-result"
-    download_result "$(jq -er .download_url "$tmp/opt-result")" "$tmp/optimized"
-    jq -e --argjson src "$(wc -c <"$sample")" --argjson dst "$(wc -c <"$tmp/optimized")" '
-        .operation=="optimize" and $dst>0 and $dst<=$src and
-        .optimization == {input_bytes:$src,output_bytes:$dst,saved_bytes:($src-$dst),unchanged:($src==$dst)}
-    ' "$tmp/opt-result" >/dev/null
-    if jq -e '.optimization.unchanged' "$tmp/opt-result" >/dev/null; then
-        cmp "$tmp/optimized" "$sample"
+    check_optimization() {
+        local optjob
+        optjob=$(api -F operation=optimize "$@" -F "target=$fmt" -F "file=@$sample" "$base/jobs" | jq -er .job_id)
+        wait_job "$optjob"
+        api "$base/jobs/$optjob?include=operation" >"$tmp/opt-result"
+        download_result "$(jq -er .download_url "$tmp/opt-result")" "$tmp/optimized"
+        jq -e --argjson src "$(wc -c <"$sample")" --argjson dst "$(wc -c <"$tmp/optimized")" '
+            .operation=="optimize" and $dst>0 and $dst<=$src and
+            .optimization == {input_bytes:$src,output_bytes:$dst,saved_bytes:($src-$dst),unchanged:($src==$dst)}
+        ' "$tmp/opt-result" >/dev/null
+        if jq -e '.optimization.unchanged' "$tmp/opt-result" >/dev/null; then
+            cmp "$tmp/optimized" "$sample"
+        fi
+    }
+    check_optimization
+    if [[ "$family" == av ]]; then
+        check_optimization -F 'opts={"mode":"lossy","level":"balanced"}'
     fi
     echo "Verified $family optimization"
 fi

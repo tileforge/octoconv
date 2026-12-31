@@ -570,6 +570,7 @@ included. The optional profiles use these capabilities.
 | `cad` | Four independent workers for 3D conversion, 3D previews, drawing conversion and drawing previews |
 | `audio` | Local transcription with the worker's packaged model |
 | `av` | Audio and video conversion |
+| `av-optimize` | [Optimize MP4, MOV, MKV, WebM, MP3, M4A and OGG](../../docs/API.md#file-optimization) in their original format. The default copies streams without re-encoding. |
 | `ocr` | Text recognition |
 | `ocr-searchable` | [Make scanned PDFs and images searchable](../../docs/API.md#searchable-pdf) |
 | `image-optimize` | [Optimize JPEG, PNG and WebP](../../docs/API.md#file-optimization) in their original format |

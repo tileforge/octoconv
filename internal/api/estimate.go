@@ -377,7 +377,11 @@ func (s *Server) availableOperations(ctx context.Context, clientID uuid.UUID, de
 			if engine, _, ready, err := s.resolveJobPair(ctx, op, detected, p[1]); err == nil && ready {
 				offer := pendingOffer{operation: op, target: p[1], engine: engine}
 				if op == workerproto.OptimizeOperation {
-					offer.orderedLimit = workerproto.MaxOptimizeBytes
+					policy, err := s.serverPolicy(ctx)
+					if err != nil {
+						continue
+					}
+					offer.orderedLimit = s.optimizeLimit(detected, s.uploadLimit(policy))
 				}
 				if op == workerproto.CutoutOperation {
 					offer.orderedLimit = workerproto.MaxCutoutBytes

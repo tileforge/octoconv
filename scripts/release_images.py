@@ -75,7 +75,7 @@ def recipes(services):
         raise ValueError("missing searchable PDF build")
     if not services.get("av-storyboard", {}).get("build"):
         raise ValueError("missing AV storyboard build")
-    for role in ("image-optimize", "document-optimize"):
+    for role in ("image-optimize", "document-optimize", "av-optimize"):
         if not services.get(role, {}).get("build"):
             raise ValueError(f"missing {role} build")
     for family in RENDERERS:
@@ -99,7 +99,7 @@ def recipes(services):
             family = "image"
         if role == "ocr-searchable":
             family, name = "ocr", "worker-ocr"
-        if role == "av-storyboard":
+        if role in ("av-storyboard", "av-optimize"):
             family, name = "av", "worker-av"
         build = service["build"]
         expected = f"https://github.com/tileforge/octoconv-worker-{family}.git#"

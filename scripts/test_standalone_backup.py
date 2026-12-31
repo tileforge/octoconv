@@ -23,7 +23,7 @@ def metadata():
                 files=["compose.yaml"], architecture="amd64", revision="b" * 40)
 
 
-def fixture(meta, missing=None):
+def fixture(meta, missing=None, *, workers=()):
     target = io.BytesIO()
     with tarfile.open(fileobj=target, mode="w:gz") as archive:
         def add(name, payload=b"test", kind=tarfile.REGTYPE, link=""):
@@ -42,7 +42,11 @@ def fixture(meta, missing=None):
                      "objects/.minio.sys/format.json", "tls-core/archive.id", "tls-archive/worker.id", "tls-archive/manifest.json"):
             add(path)
         generation = "4bdf67c5-2443-485e-ab6e-e3fa66d31201"
-        for role in ("tls-core", "tls-archive", "tls-storage"):
+        for worker in workers:
+            add(f"tls-core/{worker}.id")
+            add(f"tls-{worker}/worker.id")
+            add(f"tls-{worker}/manifest.json")
+        for role in ("tls-core", "tls-archive", "tls-storage", *("tls-" + w for w in workers)):
             add(role + "/current", kind=tarfile.SYMTYPE, link=generation)
             add(role + "/ca.crt")
             add(role + "/" + generation + "/private.key")
@@ -80,6 +84,31 @@ class Archive(unittest.TestCase):
         meta["settings"]["COMPOSE_PROFILES"] = "ui,antivirus"
         with self.assertRaises(app.Error):
             app.read_snapshot(fixture(meta))
+
+    def test_av_optimize_identity_required_only_when_enabled(self):
+        meta = metadata()
+        meta["settings"]["COMPOSE_PROFILES"] = "ui,av-optimize"
+        workers = ("av-optimize",)
+        self.assertEqual(app.read_snapshot(fixture(meta, workers=workers))[0], meta)
+        with self.assertRaises(app.Error):
+            app.read_snapshot(fixture(meta, "tls-av-optimize/manifest.json", workers=workers))
+        with self.assertRaises(app.Error):
+            app.read_snapshot(fixture(meta))
+        meta["volumes"].remove("tls-av-optimize")
+        with self.assertRaises(app.Error):
+            app.validate_meta(meta)
+        meta["settings"]["COMPOSE_PROFILES"] = "ui"
+        meta["volumes"].remove("tls-image-optimize")
+        meta["volumes"].remove("tls-document-optimize")
+        self.assertEqual(app.read_snapshot(fixture(meta))[0], meta)
+
+    def test_volume_list_is_sorted_unique_and_complete(self):
+        meta = metadata()
+        keys = meta["volumes"]
+        for volumes in (keys[::-1], sorted(keys + ["tls-av-optimize"]), sorted(keys + ["other"]),
+                        sorted(keys + ["tls-enroll"]), sorted(keys + ["invitations"]), keys + [[]]):
+            with self.subTest(volumes=volumes), self.assertRaises(app.Error):
+                app.validate_meta(dict(meta, volumes=volumes))
 
     def test_before_ui_trust_volume(self):
         meta = metadata()

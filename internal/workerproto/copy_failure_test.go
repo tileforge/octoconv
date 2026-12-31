@@ -41,7 +41,7 @@ func TestCopyVerificationFailureCleanup(t *testing.T) {
 			store := brokenVerificationStore{newMemStore(), failure}
 			store.objects["src"] = []byte("test")
 			h := Handler{store: store}
-			_, err = h.copyMatched(ctx, tx, "src", "dst", "step", completeArtifact{Role: "preview", Format: "png"}, 4, 1024)
+			_, err = h.copyMatched(ctx, tx, "src", "dst", "render", "step", completeArtifact{Role: "preview", Format: "png"}, 4, 1024)
 			var failed *completeFailure
 			if !errors.As(err, &failed) || failed.status != 500 || failed.code != "invalid_message" {
 				t.Fatalf("changed response: %v", err)

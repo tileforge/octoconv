@@ -403,13 +403,15 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 		presetVer = p.Version
 	}
 
-	// latexPrefix holds the validated sniff window for a declared-latex upload,
-	// read ONCE below and used twice: for the content check that sets
-	// detected == "latex", and for the tex-package admission gate after the
-	// engine is known (TEX-03). nil for every other upload.
-	if operation == workerproto.OptimizeOperation && header.Size > workerproto.MaxOptimizeBytes {
-		writeError(w, 413, errcode.PayloadTooLarge, "optimization input exceeds 100 MiB")
-		return
+	if operation == workerproto.OptimizeOperation && workerproto.DataPair(operation, source, target) {
+		if limit := s.optimizeLimit(source, uploadLimit); header.Size > limit {
+			message := "optimization input exceeds the size limit"
+			if limit == workerproto.MaxOptimizeBytes {
+				message = "optimization input exceeds 100 MiB"
+			}
+			writeError(w, 413, errcode.PayloadTooLarge, message)
+			return
+		}
 	}
 	if operation == workerproto.CutoutOperation && header.Size > workerproto.MaxCutoutBytes {
 		writeError(w, 413, errcode.PayloadTooLarge, "cutout input exceeds 16 MiB")
@@ -423,6 +425,10 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 		writeError(w, 413, errcode.PayloadTooLarge, "table input exceeds 16 MiB")
 		return
 	}
+	// latexPrefix holds the validated sniff window for a declared-latex upload,
+	// read ONCE below and used twice: for the content check that sets
+	// detected == "latex", and for the tex-package admission gate after the
+	// engine is known (TEX-03). nil for every other upload.
 	var latexPrefix []byte
 
 	detected, rest, err := convert.Sniff(file)
@@ -785,7 +791,7 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 	// ONLY ENGINES THAT CAN USE ATTACHMENTS ACCEPT THEM. Silently ignoring the
 	// extra parts would upload bytes the client is charged for, into a job that
 	// cannot read them, and return 202 -- a success for work not done.
-	if workerproto.IsDataOperation(operation) && len(attachments) > 0 {
+	if workerproto.IsDataOperation(operation) && (len(attachments) > 0 || len(r.MultipartForm.File) > 1) {
 		writeError(w, 422, errcode.InvalidRequest, "expected one source file")
 		return
 	}
@@ -1275,6 +1281,14 @@ func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admi
 		}
 	}
 
+	if operation == workerproto.OptimizeOperation && engine == convert.EngineAV {
+		// Pin the chosen defaults for repeat jobs and the worker.
+		if len(normalizedOpts) == 0 {
+			normalizedOpts = map[string]any{"mode": "lossless"}
+		} else if normalizedOpts["mode"] == "lossy" && normalizedOpts["level"] == nil {
+			normalizedOpts["level"] = "balanced"
+		}
+	}
 	if pinID != "" {
 		instance := map[string]any{}
 		if normalizedOpts != nil {

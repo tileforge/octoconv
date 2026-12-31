@@ -40,12 +40,13 @@ func DataEngine(op string) string {
 	return ""
 }
 func IsDataCapability(id string) bool {
-	return id == OptimizeImageCapability || id == OptimizeDocumentCapability || id == CutoutCapability || id == DiagramCapability || id == TabularCapability || id == SearchableCapability
+	return id == OptimizeAVCapability || id == OptimizeImageCapability || id == OptimizeDocumentCapability || id == CutoutCapability || id == DiagramCapability || id == TabularCapability || id == SearchableCapability
 }
 func (m Match) MatchesData(op string) bool {
 	if op == OptimizeOperation {
 		return m.CapabilityVersion == 1 && m.ClientOperation == op && m.LegacyOperation == op &&
-			((m.CapabilityID == OptimizeImageCapability && m.LegacyEngine == convert.EngineImage) ||
+			((m.CapabilityID == OptimizeAVCapability && m.LegacyEngine == convert.EngineAV) ||
+				(m.CapabilityID == OptimizeImageCapability && m.LegacyEngine == convert.EngineImage) ||
 				(m.CapabilityID == OptimizeDocumentCapability && m.LegacyEngine == convert.EngineDocument))
 	}
 	return m.CapabilityVersion == 1 && m.ClientOperation == op && m.LegacyOperation == op && m.LegacyEngine == DataEngine(op) &&
@@ -56,7 +57,9 @@ func DataPairs(op string) [][2]string {
 	var out [][2]string
 	switch op {
 	case OptimizeOperation:
-		return [][2]string{{"jpg", "jpg"}, {"png", "png"}, {"webp", "webp"}, {"pdf", "pdf"}}
+		for _, format := range []string{"jpg", "png", "webp", "pdf", "mp4", "mov", "mkv", "webm", "mp3", "m4a", "ogg"} {
+			out = append(out, [2]string{format, format})
+		}
 	case CutoutOperation:
 		for _, from := range []string{"jpg", "png", "webp"} {
 			for _, target := range []string{"png", "webp"} {

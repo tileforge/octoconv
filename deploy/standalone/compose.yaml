@@ -71,6 +71,7 @@ services:
       - tls-audio:/provision/audio
       - tls-av:/provision/av
       - tls-av-render:/provision/av-render
+      - tls-av-optimize:/provision/av-optimize
       - tls-av-storyboard:/provision/av-storyboard
       - tls-html:/provision/html
       - tls-html-render:/provision/html-render
@@ -126,6 +127,7 @@ services:
       - tls-audio:/provision/audio
       - tls-av:/provision/av
       - tls-av-render:/provision/av-render
+      - tls-av-optimize:/provision/av-optimize
       - tls-av-storyboard:/provision/av-storyboard
       - tls-html:/provision/html
       - tls-html-render:/provision/html-render
@@ -595,13 +597,19 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-5606e4767225"
+      OCTOCONV_WORKER_VERSION: "git-8e9079723104"
     profiles: [av]
     build:
-      context: https://github.com/tileforge/octoconv-worker-av.git#5606e476722559d60799353cd326dd9696d4a257
+      context: https://github.com/tileforge/octoconv-worker-av.git#8e9079723104aae95e8a3f43cb603031372efde5
     entrypoint: ["/bin/sh", "/launcher", "worker", "AV", "/usr/local/bin/av-worker"]
     volumes:
       - tls-av:/identity:ro
+
+  av-optimize:
+    <<: *av-worker
+    profiles: [av-optimize]
+    volumes:
+      - tls-av-optimize:/identity:ro
 
   av-storyboard:
     <<: *av-worker
@@ -843,6 +851,7 @@ volumes:
   tls-audio:
   tls-av:
   tls-av-render:
+  tls-av-optimize:
   tls-av-storyboard:
   tls-html:
   tls-html-render:

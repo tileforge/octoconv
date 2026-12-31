@@ -58,9 +58,17 @@ Also reads `OCTOCONV_OUTPUT_DIR`, `OCTOCONV_CONVERT_TIMEOUT`, `OCTOCONV_POLL_INT
 ## File optimization
 
 Call `convert_file` with `operation=optimize` and a `target_format` matching
-the input (`jpg`, `png`, `webp` or `pdf`). The default is lossless. Follow
-the [optimization contract](API.md#file-optimization) for explicit lossy
-mode on JPEG, WebP and PDF and the optional image quality setting.
+the input (`jpg`, `png`, `webp`, `pdf`, `mp4`, `mov`, `mkv`, `webm`, `mp3`,
+`m4a` or `ogg`). Omit `opts` for lossless optimization. Audio and video
+require the `av-optimize` profile. The default repackages the streams and
+can yield zero savings.
+
+Set `opts.mode=lossy` to re-encode video at the original resolution or
+re-encode audio in an audio file. Video keeps its audio and subtitle tracks.
+Only lossy media accepts `opts.level` (`light`, `balanced` by default, or
+`strong`). Lossy mode also supports JPEG, WebP and PDF. Only JPEG and WebP
+accept `opts.quality` in this mode. See the [optimization contract](API.md#file-optimization)
+for limits, unsupported tracks and the original-file fallback.
 
 ## Background removal
 

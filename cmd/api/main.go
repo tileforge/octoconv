@@ -513,6 +513,7 @@ func main() {
 		workerHandler.SetDocumentUncompressedCeiling(documentUncompressed)
 		workerHandler.SetImagePixelCeiling(imagePixels)
 		workerHandler.SetEngineBudgets(engineTimeoutsFromEnv())
+		workerHandler.SetOptimizeLimits(srv.OptimizeLimits())
 		if secret := os.Getenv("WEBHOOK_SIGNING_SECRET"); secret != "" {
 			progressWebhookTimeout := envDuration("PROGRESS_WEBHOOK_TIMEOUT", 1500*time.Millisecond)
 			workerHandler.SetProgressWebhook(webhook.NewDeliverer(), []byte(secret), progressWebhookTimeout)

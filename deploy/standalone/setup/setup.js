@@ -27,6 +27,7 @@ const catalog = [
   ['Аудио', 'Звуковые файлы', 'audio', 'Конвертация'],
   ['Антивирус', 'ClamAV и обновление сигнатур', 'antivirus', 'Проверка файлов'],
   ['Сжатие изображений', 'Без потерь по умолчанию', 'image-optimize', 'JPEG, PNG и WebP'],
+  ['Сжатие аудио и видео', 'Без потерь по умолчанию', 'av-optimize', 'MP4, MOV, MKV, WebM, MP3, M4A и OGG'],
   ['Сжатие PDF', 'Дополнительное сжатие картинок по выбору', 'document-optimize', 'PDF'],
   ['Удаление фона', 'Локальная модель IS-Net для фотографий и товаров', 'image-cutout', 'PNG и WebP'],
   ['Диаграммы', 'Схемы Mermaid, PlantUML и Graphviz', 'diagram', 'SVG и PNG'],

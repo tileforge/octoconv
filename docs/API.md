@@ -1539,10 +1539,14 @@ They cannot select individual solids on the fused comparison layers.
 
 ## File optimization
 
-Enable `image-optimize` for still JPEG, PNG and WebP files or
-`document-optimize` for PDFs. These independent Standalone profiles share
-the image and document quotas respectively. Check `GET /v1/formats` under
-`operations.optimize.image.pairs` and `operations.optimize.document.pairs`.
+Check `GET /v1/formats` for available pairs. Each Standalone profile can
+run independently and shares the quota of its engine.
+
+| Profile | Files | Available pairs |
+|---|---|---|
+| `image-optimize` | Still JPEG, PNG and WebP | `operations.optimize.image.pairs` |
+| `document-optimize` | PDF | `operations.optimize.document.pairs` |
+| `av-optimize` | MP4, MOV, MKV, WebM, MP3, M4A and OGG | `operations.optimize.av.pairs` |
 
 Use `POST /v1/jobs` with `operation=optimize`, one `file` and a matching
 `target`. Use `jpg` for both .jpeg and .jpg. Omit `opts` for lossless
@@ -1555,6 +1559,10 @@ curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
 curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
   -F operation=optimize -F target=webp -F file=@photo.webp \
   -F 'opts={"mode":"lossy","quality":80}' "$OCTOCONV_URL/v1/jobs"
+
+curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
+  -F operation=optimize -F target=mp4 -F file=@clip.mp4 \
+  -F 'opts={"mode":"lossy","level":"light"}' "$OCTOCONV_URL/v1/jobs"
 ```
 
 | Input and output | Default (`mode=lossless`) | Explicit `mode=lossy` |
@@ -1563,16 +1571,41 @@ curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
 | PNG | Lossless recompression | Unsupported |
 | WebP | Lossless encoding | Re-encode at the selected quality |
 | PDF | Recompress streams and object structure | Also apply JPEG compression to eligible embedded images |
+| MP4, MOV, MKV, WebM | Repackage streams without re-encoding | Re-encode video at the original resolution and copy audio and subtitles |
+| MP3, M4A, OGG | Repackage streams without re-encoding | Re-encode audio and copy any supported cover art |
 
 Only lossy JPEG and WebP accept `quality`, an integer from 1 through 100
-(default 80). Quality alone never enables lossy compression. Invalid
-options and mismatched formats are rejected before scheduling. The worker
-rejects unsupported animation, encrypted and signed PDFs and malformed
-files. The upload ceiling is 100 MiB or any lower configured limit.
-Existing page, pixel, time and output limits apply.
+(default 80). Only lossy audio and video accept `level`. Choose `light`,
+`balanced` (default) or `strong`. Stronger compression can reduce quality.
+Both options require explicit `mode=lossy`. Core rejects mismatched targets,
+invalid options and custom FFmpeg flags before scheduling.
+
+Images and PDFs have a 100 MiB ceiling. Existing page, pixel, time and
+output limits apply. The worker rejects animated images, encrypted and
+signed PDFs and malformed files.
+
+Audio and video have a 2 GiB ceiling per input and output. Media must have
+a known positive duration of at most four hours. Video files must contain
+exactly one playable video track. Attached covers count separately. The
+maximum source height is 4320 pixels. Lossy video accepts up to 1920 × 1080
+pixels. Audio files must have at least one audio track and no playable
+video. OGG supports Opus and Vorbis. Lower deployment limits apply to all
+formats. The Core upload limit (`MAX_UPLOAD_BYTES`, default 2 GiB) includes
+multipart overhead.
+
+The AV worker checks duration, dimensions, audio tracks, subtitles, chapters,
+cover art and metadata before returning a result. Container-generated tags
+may change. Unsupported layouts, such as multiple playable video tracks or
+OGG with embedded cover art, fail with
+`cannot preserve media tracks, chapters or cover art`. For a video stream
+with an alpha channel or an alpha-mode marker, use lossless mode. A lossy
+request fails with `cannot preserve video transparency in lossy mode`.
+This restriction does not apply to attached cover images.
 
 When a valid candidate is the same size or larger, the primary output
-contains the original bytes. A processing failure still fails the job.
+contains the original bytes. Processing failures and cancellations never
+trigger this fallback.
+
 Read `GET /v1/jobs/{id}?include=operation` for the primary `download_url`
 and the following additional fields on a successful job.
 
