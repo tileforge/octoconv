@@ -22,12 +22,13 @@ func (s *Server) imagePDF(ctx context.Context) (workerproto.Match, bool, error) 
 // A known static pair may be returned without a pin. Each engine's
 // admission policy decides whether it requires a protocol owner.
 func (s *Server) resolveJobPair(ctx context.Context, op, source, target string) (string, workerproto.Match, bool, error) {
-	if engine := workerproto.DataEngine(op); engine != "" {
-		if s.catalog == nil || !workerproto.DataPair(op, source, target) || !s.previewBudgetFits(engine) {
+	if workerproto.IsDataOperation(op) {
+		engine := workerproto.DataRoute(op, source, target)
+		if s.catalog == nil || engine == "" || !s.previewBudgetFits(engine) {
 			return "", workerproto.Match{}, false, nil
 		}
 		m, ok, err := s.catalog.Lookup(ctx, op, source, target)
-		return engine, m, ok && m.MatchesData(op), err
+		return engine, m, ok && m.MatchesDataPair(op, source, target), err
 	}
 	if op == workerproto.DrawingOperation {
 		if s.catalog == nil || !workerproto.DrawingPair(source, target) || !s.previewBudgetFits(convert.EngineCAD) {

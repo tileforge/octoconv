@@ -434,16 +434,21 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 		parsed.legacyOp = cap.Legacy.Operation
 		parsed.legacyEngine = cap.Legacy.Engine
 	}
-	data := dataCapability(parsed.id)
-	if data || DataEngine(parsed.clientOperation) != "" || DataEngine(parsed.legacyOp) != "" {
+	data := IsDataCapability(parsed.id)
+	if data || IsDataOperation(parsed.clientOperation) || IsDataOperation(parsed.legacyOp) {
 		match := Match{CapabilityID: parsed.id, CapabilityVersion: parsed.version, ClientOperation: parsed.clientOperation, LegacyOperation: parsed.legacyOp, LegacyEngine: parsed.legacyEngine}
 		if !match.MatchesData(parsed.clientOperation) || len(inputs) != 1 || inputs[0].role != "source" || inputs[0].min != 1 || inputs[0].max != 1 ||
 			len(outputs) != 1 || outputs[0].role != "primary" || outputs[0].min != 1 || outputs[0].max != 1 ||
-			len(cap.Formats) != len(DataPairs(parsed.clientOperation)) || schema.Validate(map[string]any{}) != nil {
+			len(cap.Formats) != dataFormatCount(parsed.clientOperation, parsed.legacyEngine) || schema.Validate(map[string]any{}) != nil {
 			return parsedManifest{}, errors.New("approve manifest: invalid data operation")
 		}
 		examples := []map[string]any{{"language": "rus+eng"}, {"language": "eng+rus"}, {"language": "rus"}, {"language": "eng"}}
-		if parsed.clientOperation == CutoutOperation {
+		if parsed.clientOperation == OptimizeOperation {
+			examples = []map[string]any{{"mode": "lossless"}, {"mode": "lossy"}}
+			if parsed.legacyEngine == convert.EngineImage {
+				examples = append(examples, map[string]any{"mode": "lossy", "quality": 1.0}, map[string]any{"mode": "lossy", "quality": 100.0})
+			}
+		} else if parsed.clientOperation == CutoutOperation {
 			examples = []map[string]any{{"background": "transparent"}, {"background": "white"}, {"background": "#07Ab69"}}
 		} else if parsed.clientOperation == DiagramOperation {
 			examples = []map[string]any{{"background": "white"}, {"background": "transparent"}, {"scale": 1.0}, {"scale": 2.0}, {"scale": 3.0}}
@@ -570,7 +575,7 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 			return parsedManifest{}, errors.New("approve manifest: invalid CAD model capability")
 		}
 		if data {
-			if !DataPair(parsed.clientOperation, source, target) {
+			if DataRoute(parsed.clientOperation, source, target) != parsed.legacyEngine {
 				return parsedManifest{}, errors.New("approve manifest: invalid data operation pair")
 			}
 		} else if drawing {

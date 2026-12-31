@@ -309,7 +309,7 @@ def validate_meta(meta):
         choices += [[key for key in names if key != "tls-cad-drawing"] for names in choices]
     if "cad-repair" not in meta["settings"].get("COMPOSE_PROFILES", "").split(","):
         choices += [[key for key in names if key != "tls-cad-repair"] for names in choices]
-    for role in ("image-cutout", "diagram", "tabular", "ocr-searchable"):
+    for role in ("image-optimize", "document-optimize", "image-cutout", "diagram", "tabular", "ocr-searchable"):
         if role not in meta["settings"].get("COMPOSE_PROFILES", "").split(","):
             choices += [[key for key in names if key != "tls-" + role] for names in choices]
     if "cad-diff" not in meta["settings"].get("COMPOSE_PROFILES", "").split(","):

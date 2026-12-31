@@ -838,8 +838,17 @@ components:
           $ref: '#/components/schemas/ConversionPreview'
         operation:
           type: string
-          enum: [render, storyboard, pdf, template, compare, repair, drawing, tabular, searchable, diagram, cutout]
-          description: Identifies non-CAD PNG previews (render). Image cutouts, diagrams, table conversions, searchable PDFs, CAD drawings, repairs and comparisons, video storyboards, templates and PDF tools report their operation only with the include=operation query parameter.
+          enum: [render, storyboard, pdf, template, compare, repair, drawing, tabular, searchable, diagram, cutout, optimize]
+          description: Identifies non-CAD PNG previews (render). Optimization, image cutouts, diagrams, table conversions, searchable PDFs, CAD drawings, repairs and comparisons, video storyboards, templates and PDF tools report their operation only with the include=operation query parameter.
+        optimization:
+          type: object
+          description: Completed optimize jobs only, when include=operation is requested. An unchanged result contains the original bytes.
+          required: [input_bytes, output_bytes, saved_bytes, unchanged]
+          properties:
+            input_bytes: {type: integer, format: int64, minimum: 1}
+            output_bytes: {type: integer, format: int64, minimum: 1}
+            saved_bytes: {type: integer, format: int64, minimum: 0}
+            unchanged: {type: boolean}
         correlation_id:
           type: string
           maxLength: 128
@@ -2156,6 +2165,12 @@ paths:
                     case-folding. The currently available set is discoverable
                     via the operations key of GET /v1/formats.
 
+                    "optimize" accepts one still JPEG, PNG, WebP or PDF, up to
+                    100 MiB. The target must match the input. Default mode is
+                    lossless. Explicit opts.mode=lossy is supported for JPEG,
+                    WebP and embedded PDF images. Only lossy JPEG and WebP
+                    accept integer opts.quality from 1 to 100 (default 80).
+                    See docs/API.md#file-optimization.
                     "cutout" accepts one still JPEG, PNG or WebP (16 MiB,
                     12 million pixels, at most 8192 pixels per side).
                     Target png or webp. opts.background accepts transparent

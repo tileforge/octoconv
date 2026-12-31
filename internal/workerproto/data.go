@@ -39,10 +39,15 @@ func DataEngine(op string) string {
 	}
 	return ""
 }
-func dataCapability(id string) bool {
-	return id == CutoutCapability || id == DiagramCapability || id == TabularCapability || id == SearchableCapability
+func IsDataCapability(id string) bool {
+	return id == OptimizeImageCapability || id == OptimizeDocumentCapability || id == CutoutCapability || id == DiagramCapability || id == TabularCapability || id == SearchableCapability
 }
 func (m Match) MatchesData(op string) bool {
+	if op == OptimizeOperation {
+		return m.CapabilityVersion == 1 && m.ClientOperation == op && m.LegacyOperation == op &&
+			((m.CapabilityID == OptimizeImageCapability && m.LegacyEngine == convert.EngineImage) ||
+				(m.CapabilityID == OptimizeDocumentCapability && m.LegacyEngine == convert.EngineDocument))
+	}
 	return m.CapabilityVersion == 1 && m.ClientOperation == op && m.LegacyOperation == op && m.LegacyEngine == DataEngine(op) &&
 		((op == CutoutOperation && m.CapabilityID == CutoutCapability) || (op == DiagramOperation && m.CapabilityID == DiagramCapability) || (op == TabularOperation && m.CapabilityID == TabularCapability) || (op == SearchableOperation && m.CapabilityID == SearchableCapability))
 }
@@ -50,6 +55,8 @@ func (m Match) MatchesData(op string) bool {
 func DataPairs(op string) [][2]string {
 	var out [][2]string
 	switch op {
+	case OptimizeOperation:
+		return [][2]string{{"jpg", "jpg"}, {"png", "png"}, {"webp", "webp"}, {"pdf", "pdf"}}
 	case CutoutOperation:
 		for _, from := range []string{"jpg", "png", "webp"} {
 			for _, target := range []string{"png", "webp"} {
@@ -88,6 +95,9 @@ func DataPair(op, source, target string) bool {
 }
 
 func ValidDataOptions(op, source, target string, raw []byte) bool {
+	if op == OptimizeOperation {
+		return DataPair(op, source, target) && validOptimizeOptions(source, raw)
+	}
 	var opts map[string]any
 	if !DataPair(op, source, target) || jsonv2.Unmarshal(raw, &opts) != nil || opts == nil {
 		return false

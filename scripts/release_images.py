@@ -34,7 +34,7 @@ TOOLS = {
     "worker-av": ["av-worker", "ffmpeg", "ffprobe"],
     "worker-document": ["document-worker", "soffice", "pdfinfo", "pdftoppm", "qpdf"],
     "worker-html": ["html-worker", "chromium-headless-shell", "pdftoppm"],
-    "worker-image": ["image-worker", "vips"],
+    "worker-image": ["image-worker", "vips", "jpegtran", "optipng", "cwebp"],
     "worker-image-cutout": ["image-worker", "vips", "python3"],
     "worker-ocr": ["ocr-worker", "tesseract", "pdftoppm", "python3"],
     "worker-pandoc": ["pandoc-worker", "pandoc", "weasyprint", "pdftoppm"],
@@ -75,6 +75,9 @@ def recipes(services):
         raise ValueError("missing searchable PDF build")
     if not services.get("av-storyboard", {}).get("build"):
         raise ValueError("missing AV storyboard build")
+    for role in ("image-optimize", "document-optimize"):
+        if not services.get(role, {}).get("build"):
+            raise ValueError(f"missing {role} build")
     for family in RENDERERS:
         if not services.get(family, {}).get("build") or not services.get(family + "-render", {}).get("build"):
             raise ValueError(f"{family}: missing conversion or preview build")
@@ -88,7 +91,9 @@ def recipes(services):
             name = "worker-" + family
         if role in ("antivirus-daemon", "antivirus-updates"):
             family, name = "antivirus", "worker-antivirus"
-        if role in ("document-pdf","document-template"):
+        if role == "image-optimize":
+            family, name = "image", "worker-image"
+        if role in ("document-pdf","document-template","document-optimize"):
             family, name = "document", "worker-document"
         if role == "image-cutout":
             family = "image"

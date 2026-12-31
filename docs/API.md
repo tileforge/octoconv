@@ -1537,6 +1537,61 @@ parts list stays unchanged. Changing a material can affect only the BOM.
 The body numbers in these two inventories belong to their source revisions.
 They cannot select individual solids on the fused comparison layers.
 
+## File optimization
+
+Enable `image-optimize` for still JPEG, PNG and WebP files or
+`document-optimize` for PDFs. These independent Standalone profiles share
+the image and document quotas respectively. Check `GET /v1/formats` under
+`operations.optimize.image.pairs` and `operations.optimize.document.pairs`.
+
+Use `POST /v1/jobs` with `operation=optimize`, one `file` and a matching
+`target`. Use `jpg` for both .jpeg and .jpg. Omit `opts` for lossless
+optimization. The operation keeps the format and does not resize images.
+
+```sh
+curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
+  -F operation=optimize -F target=pdf -F file=@manual.pdf "$OCTOCONV_URL/v1/jobs"
+
+curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
+  -F operation=optimize -F target=webp -F file=@photo.webp \
+  -F 'opts={"mode":"lossy","quality":80}' "$OCTOCONV_URL/v1/jobs"
+```
+
+| Input and output | Default (`mode=lossless`) | Explicit `mode=lossy` |
+|---|---|---|
+| JPEG | Optimize entropy coding | Re-encode at the selected quality |
+| PNG | Lossless recompression | Unsupported |
+| WebP | Lossless encoding | Re-encode at the selected quality |
+| PDF | Recompress streams and object structure | Also apply JPEG compression to eligible embedded images |
+
+Only lossy JPEG and WebP accept `quality`, an integer from 1 through 100
+(default 80). Quality alone never enables lossy compression. Invalid
+options and mismatched formats are rejected before scheduling. The worker
+rejects unsupported animation, encrypted and signed PDFs and malformed
+files. The upload ceiling is 100 MiB or any lower configured limit.
+Existing page, pixel, time and output limits apply.
+
+When a valid candidate is the same size or larger, the primary output
+contains the original bytes. A processing failure still fails the job.
+Read `GET /v1/jobs/{id}?include=operation` for the primary `download_url`
+and the following additional fields on a successful job.
+
+```json
+{
+  "operation": "optimize",
+  "optimization": {
+    "input_bytes": 24000,
+    "output_bytes": 18000,
+    "saved_bytes": 6000,
+    "unchanged": false
+  }
+}
+```
+
+`unchanged=true` means zero savings. Use the existing repeat endpoint to
+start a new job with different settings. Workflows, additional uploads,
+extraction and optional conversion previews are outside this operation.
+
 ## Background removal
 
 Enable `image-cutout` in Standalone to run [IS-Net](https://github.com/xuebinqin/DIS)

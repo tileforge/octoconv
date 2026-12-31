@@ -47,9 +47,11 @@ services:
       - tls-archive:/provision/archive
       - tls-image:/provision/image
       - tls-image-render:/provision/image-render
+      - tls-image-optimize:/provision/image-optimize
       - tls-image-cutout:/provision/image-cutout
       - tls-document:/provision/document
       - tls-document-render:/provision/document-render
+      - tls-document-optimize:/provision/document-optimize
       - tls-document-pdf:/provision/document-pdf
       - tls-document-template:/provision/document-template
       - tls-imagepdf:/provision/imagepdf
@@ -100,9 +102,11 @@ services:
       - tls-archive:/provision/archive
       - tls-image:/provision/image
       - tls-image-render:/provision/image-render
+      - tls-image-optimize:/provision/image-optimize
       - tls-image-cutout:/provision/image-cutout
       - tls-document:/provision/document
       - tls-document-render:/provision/document-render
+      - tls-document-optimize:/provision/document-optimize
       - tls-document-pdf:/provision/document-pdf
       - tls-document-template:/provision/document-template
       - tls-imagepdf:/provision/imagepdf
@@ -271,10 +275,10 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-e2beb40318c4"
+      OCTOCONV_WORKER_VERSION: "git-352c65e62d7f"
     profiles: [document]
     build:
-      context: https://github.com/tileforge/octoconv-worker-document.git#e2beb40318c4119cbb58bea03e0148a2373b8c34
+      context: https://github.com/tileforge/octoconv-worker-document.git#352c65e62d7fe47ef93f17e9eea0d07855a479b9
     entrypoint: ["/bin/sh", "/launcher", "worker", "DOCUMENT", "/usr/local/bin/document-worker"]
     read_only: true
     tmpfs:
@@ -282,6 +286,13 @@ services:
       - /var/tmp:rw,noexec,nosuid,nodev,mode=0700,uid=65534,gid=65534
     volumes:
       - tls-document:/identity:ro
+
+  document-optimize:
+    <<: *document-worker
+    profiles: [document-optimize]
+    mem_limit: 2g
+    volumes:
+      - tls-document-optimize:/identity:ro
 
   document-render:
     <<: *document-worker
@@ -430,13 +441,20 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-aa1e95fbf718"
+      OCTOCONV_WORKER_VERSION: "git-191078e4168b"
     profiles: [image]
     build:
-      context: https://github.com/tileforge/octoconv-worker-image.git#aa1e95fbf71811f51f03c56a2c8c0bb48443b71c
+      context: https://github.com/tileforge/octoconv-worker-image.git#191078e4168b200d336d0e4ee833cbfda1798745
     entrypoint: ["/bin/sh", "/launcher", "worker", "IMAGE", "/usr/local/bin/image-worker"]
     volumes:
       - tls-image:/identity:ro
+
+  image-optimize:
+    <<: *image-worker
+    profiles: [image-optimize]
+    mem_limit: 2g
+    volumes:
+      - tls-image-optimize:/identity:ro
 
   image-render:
     <<: *image-worker
@@ -799,9 +817,11 @@ volumes:
   tls-archive:
   tls-image:
   tls-image-render:
+  tls-image-optimize:
   tls-image-cutout:
   tls-document:
   tls-document-render:
+  tls-document-optimize:
   tls-document-template:
   tls-document-pdf:
   tls-imagepdf:
