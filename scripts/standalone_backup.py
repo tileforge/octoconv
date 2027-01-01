@@ -112,7 +112,7 @@ def source(model, previous):
         for mount in item["Mounts"]:
             key = mount.get("Name")
             if (mount["Type"] == "volume" and service != "redis" and key not in volumes.values()
-                    and key not in (project + "_issuer-socket", project + "_renewal-socket")):
+                    and key not in {project + "_" + name for name in install.REGENERATED}):
                 raise Error("Unexpected mounted volume. Check the deployment configuration.")
     expected = set(model["services"]) - {"bootstrap", "configure"}
     if set(services) != expected:
@@ -291,14 +291,24 @@ def validate_meta(meta):
     # Never treat archive-controlled names as arbitrary host paths or mounts.
     base = (DEPLOY / "compose.yaml").read_text().split("\nvolumes:\n")[-1]
     keys = set(re.findall(r"^  ([a-z0-9-]+):", base, re.M))
+    keys -= install.REGENERATED
     if not set(install.PERSISTENT) <= keys:
         raise Error("Cannot identify the expected Standalone volumes.")
-    choices = [sorted(keys | REMOTE)]
-    if "remote.yaml" not in meta["files"]:
-        choices.append(sorted(keys))
-    # Bootstrap can regenerate the public certificate from a pre-proxy backup.
-    choices += [[key for key in names if key != "ui-ca"] for names in choices]
-    if meta["volumes"] not in choices:
+    volumes = meta.get("volumes")
+    if not isinstance(volumes, list) or not all(isinstance(name, str) for name in volumes):
+        raise Error("Invalid backup volume list.")
+    present = set(volumes)
+    # A local installation can retain both remote volumes after disabling enrollment.
+    if "remote.yaml" in meta["files"] or present & REMOTE:
+        keys |= REMOTE
+    # Older backups can omit the public CA copy and identities introduced
+    # later. Every enabled role still needs its provisioned credentials.
+    profiles = set(meta["settings"].get("COMPOSE_PROFILES", "").split(","))
+    newer_roles = {"antivirus", "caddraw-diff", "cad-drawing", "cad-repair", "cad-diff",
+                   "image-optimize", "document-optimize", "av-optimize", "image-cutout",
+                   "diagram", "tabular", "ocr-searchable"}
+    optional = {"ui-ca"} | {"tls-" + role for role in newer_roles - profiles}
+    if volumes != sorted(present) or not keys - optional <= present <= keys:
         raise Error("Backup volume set is incomplete or incompatible with this checkout.")
 
 
@@ -362,7 +372,18 @@ def read_snapshot(stream, writer=None, expected=None):
         required = {"authority/initialized", "authority/authority.pem", "db-secret/password",
                     "object-secret/password", "api-secret/salt", "pgdata/18/docker/PG_VERSION",
                     "objects/.minio.sys/format.json", "tls-core/archive.id", "tls-archive/worker.id"}
-        for key in {"tls-core", "tls-archive", "tls-storage"} | ({"tls-enroll"} & keys) | set(links):
+        # Only configured local roles have client credentials. Disabled
+        # profiles may have empty provisioned directories.
+        profiles = set(meta["settings"].get("COMPOSE_PROFILES", "").split(",")) - {"", "ui"}
+        roles = (profiles - {"cad"}) | {"archive"}
+        if "cad" in profiles:
+            roles.update({"cad-convert", "cad-render", "caddraw-convert", "caddraw-render"})
+        identities = {"tls-core", "tls-storage"} | ({"tls-enroll"} & keys) | set(links)
+        for role in roles:
+            identities.add("tls-" + role)
+            required.update({"tls-core/" + role + ".id", "tls-" + role + "/worker.id",
+                             "tls-" + role + "/manifest.json"})
+        for key in identities:
             if key not in links:
                 raise Error("Missing TLS generation.")
             required.update({key + "/ca.crt", key + "/" + links[key] + "/private.key",

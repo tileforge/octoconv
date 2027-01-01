@@ -43,6 +43,18 @@ func ValidateOptsJSON(options map[string]any) error {
 	if _, err := convert.ParseAudioOpts(raw); err == nil {
 		return nil
 	}
+	if options["action"] != nil {
+		target := "pdf"
+		if options["action"] == "split" {
+			target = "zip"
+		}
+		if ValidatePDFPreset(options, target) == nil {
+			return nil
+		}
+	}
+	if _, err := convert.ParseStoryboardOpts(raw); err == nil {
+		return nil
+	}
 	if _, err := convert.ParseAVOpts(raw); err == nil {
 		return nil
 	}
@@ -57,4 +69,19 @@ func ValidateOptsJSON(options map[string]any) error {
 	}
 
 	return fmt.Errorf("opts match no known engine schema")
+}
+
+// ValidatePDFPreset checks action/target compatibility. The actual number
+// of uploaded files is checked again on submission.
+func ValidatePDFPreset(options map[string]any, target string) error {
+	raw, err := json.Marshal(options)
+	if err != nil {
+		return err
+	}
+	n := 1
+	if options["action"] == "merge" {
+		n = 2
+	}
+	_, err = convert.ParsePDFOptions(raw, target, n)
+	return err
 }

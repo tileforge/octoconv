@@ -146,6 +146,7 @@ type HealthDeps struct {
 
 // Server holds the API dependencies and configuration.
 type Server struct {
+	previews        previewCache
 	automation      *automationRunner
 	accounts        *accounts.Store
 	workspaceOrigin string
@@ -201,6 +202,8 @@ type Server struct {
 	storageAdmin  storageAdmin
 	notifications notificationAdmin
 	settings      settingsStore
+	scanner       fileScanner
+	scanPolicies  scanPolicies
 	clientAdmin   ClientAdmin
 	clientKeySalt []byte
 	// cancelPublisher is the nil-safe CancelPublisher seam (D-09/Plan 03):
@@ -262,6 +265,7 @@ type Server struct {
 	// resources.limits.memory), not a per-environment tuning knob. Never nil
 	// after NewServer.
 	inspectIntakeSem chan struct{}
+	syncSlots        chan struct{}
 	createIntakeSem  chan struct{}
 	intakeWindow     time.Duration
 	intakeMinRate    int64
@@ -602,6 +606,28 @@ func (s *Server) sizeLimit(engine, format string) (limit int64, perFormat, gated
 	return l, false, ok
 }
 
+// OptimizeLimits returns host limits for the worker listener. The live installation
+// policy is applied separately at admission, dispatch and completion.
+func (s *Server) OptimizeLimits() map[string]int64 {
+	limits := make(map[string]int64)
+	for _, pair := range workerproto.DataPairs(workerproto.OptimizeOperation) {
+		limits[pair[0]] = s.optimizeLimit(pair[0], s.maxUploadByte)
+	}
+	return limits
+}
+
+func (s *Server) optimizeLimit(format string, uploadLimit int64) int64 {
+	limit := min(uploadLimit, workerproto.OptimizeByteLimit(format))
+	engine := workerproto.DataRoute(workerproto.OptimizeOperation, format, format)
+	if cap, ok := s.maxEngineBytes[engine]; ok {
+		limit = min(limit, cap)
+	}
+	if cap, ok := s.maxFormatBytes[engine][format]; ok {
+		limit = min(limit, cap)
+	}
+	return limit
+}
+
 func formatLimitMessage(format string, limit int64) string {
 	return convert.ByteCeilingMessage(format, limit, true)
 }
@@ -738,6 +764,7 @@ func NewServer(repo Repo, storage Storage, queue Enqueuer, presets PresetRepo, p
 		inspectMaxWorkDuration:       cfg.InspectMaxWorkDuration,
 		inspectSem:                   newInspectSemaphore(cfg.InspectMaxConcurrent),
 		inspectIntakeSem:             make(chan struct{}, inspectIntakeMaxConcurrent),
+		syncSlots:                    make(chan struct{}, 16),
 		createIntakeSem:              make(chan struct{}, createIntakeMaxConcurrent),
 		intakeWindow:                 intakeReadDeadline,
 		intakeMinRate:                intakeMinBytesPerSecond,

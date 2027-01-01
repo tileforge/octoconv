@@ -22,6 +22,8 @@ on:
       - internal/workerinstall/**
       - cmd/standalone/installer.go
       - scripts/standalone_setup.py
+      - scripts/standalone-release-check.sh
+      - scripts/standalone_ui_image.py
       - internal/accounts/bootstrap.go
       - cmd/manage-clients/main.go
       - scripts/standalone-install-check.sh

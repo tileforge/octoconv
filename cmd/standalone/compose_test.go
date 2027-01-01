@@ -65,8 +65,19 @@ func TestComposeTopology(t *testing.T) {
 		if _, ok := s.Networks["workers"]; !ok || len(s.Networks) != 1 {
 			t.Errorf("%s: network grants %v", w.role, s.Networks)
 		}
-		if len(s.Volumes) != 1 || s.Volumes[0].Source != "tls-"+w.role || s.Volumes[0].Target != "/identity" || !s.Volumes[0].ReadOnly {
-			t.Errorf("%s: unexpected secret grants", w.role)
+		required := map[string]string{"/identity": "tls-" + w.role}
+		if w.role == "antivirus" {
+			required["/scan"] = "antivirus-socket"
+		}
+		for _, mount := range s.Volumes {
+			expected, ok := required[mount.Target]
+			if !ok || mount.Source != expected || !mount.ReadOnly {
+				t.Errorf("%s: unexpected mount %+v", w.role, mount)
+			}
+			delete(required, mount.Target)
+		}
+		if len(required) != 0 {
+			t.Errorf("%s: missing mounts %v", w.role, required)
 		}
 	}
 	for name, s := range cfg.Services {
@@ -114,6 +125,7 @@ func TestUIProfile(t *testing.T) {
 	for _, tc := range []struct{ profiles, port, image string }{
 		{"", "", ""},
 		{"ui", "", ""},
+		{"ui,av-optimize", "", ""},
 		{"ui,document,imagepdf", "", ""},
 		{"ui,image-render,html-render,ocr,ocr-render", "", ""},
 		{"ui,image,cad,audio", "18080", "octoconv-ui:local"},

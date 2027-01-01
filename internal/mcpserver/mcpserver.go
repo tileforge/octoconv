@@ -80,11 +80,11 @@ func convertToolDescription(mode ResultMode, outputDir string) string {
 			"Blocks until the conversion finishes (or times out); reports progress on every poll tick. " +
 			"Returns a short-lived presigned URL for downloading the converted file -- " +
 			"no file is written server-side and no file bytes are inlined; fetch the URL promptly. " +
-			cadRenderSentence
+			"For template, supply path to DOCX, data_path to JSON, optional image_paths and target_format docx or pdf. " + cadRenderSentence
 	}
 	return "Convert a local file to a target format or via a named preset. " +
 		"Provide exactly one of target_format or preset -- never both, never neither. " +
 		"Blocks until the conversion finishes (or times out); reports progress on every poll tick. " +
 		"Returns a presigned URL and a local path under " + outputDir + " -- never inlines file bytes. " +
-		cadRenderSentence
+		"For template, supply path to DOCX, data_path to JSON, optional image_paths and target_format docx or pdf. " + cadRenderSentence
 }

@@ -18,7 +18,7 @@ func TestProtocolBacklogByQueue(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(counts) != len(convert.AllEngines())+1 {
+		if len(counts) != len(convert.AllEngines())+2 {
 			t.Fatalf("unexpected queue labels: %+v", counts)
 		}
 		return counts
@@ -37,6 +37,8 @@ func TestProtocolBacklogByQueue(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	doc := insertPullJob(t, pool, pullJob{capability: DocParseCapability})
+	change(doc, "engine = 'document'")
 	change(queued, "engine = 'archive'")
 	change(active, "engine = 'cad'")
 	change(retry, "not_before = now() + interval '1 minute'")
@@ -48,6 +50,7 @@ func TestProtocolBacklogByQueue(t *testing.T) {
 		"cad":      {Active: 1},
 		"image":    {Retry: 1},
 		"imagepdf": {Pending: 1},
+		"docparse": {Pending: 1},
 	}
 	for name, earlier := range before {
 		now := after[name]

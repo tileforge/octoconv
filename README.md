@@ -1,7 +1,7 @@
 # 🐙 OctoConv
 
-Self-hosted file conversion for your services. Upload through one HTTP API,
-follow the job, and download the result — or receive a signed webhook.
+Convert files on your own server. Upload through the web workspace or HTTP API,
+follow each job and download the result. Services can receive signed webhooks.
 
 <p align="center">
   <picture>
@@ -14,23 +14,64 @@ follow the job, and download the result — or receive a signed webhook.
 [![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go)](go.mod)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-[Quick start](#quick-start) · [Formats](docs/FORMATS.md) ·
-[API reference](docs/openapi.yaml) · [Documentation](docs/README.md)
+[Quick start](#quick-start) · [Web workspace](deploy/standalone/README.md#web-workspace) ·
+[Workers](#workers) · [HTTP API](docs/API.md) · [OpenAPI](docs/openapi.yaml) ·
+[Operations](docs/OPERATIONS.md)
+
+## Quick start
+
+On a Linux host or VM, use Git, Python 3.9+ and Docker with Compose v2.
+Optional engines require Landlock. Start with a fresh, dedicated checkout.
+
+```sh
+git clone https://github.com/tileforge/octoconv.git
+cd octoconv
+```
+
+| Choose one path | Run from the checkout root | First result |
+|---|---|---|
+| [HTTP API](deploy/standalone/README.md#start) | `./octoconv install` | Pack two files into a ZIP with the [archive check](#check-the-installation). |
+| [Image conversion](#convert-a-png-to-jpeg) | `./octoconv install --profiles image` | Convert the bundled sample through the API. |
+| [Web workspace](deploy/standalone/README.md#guided-setup) | `./octoconv setup` | Create an administrator and convert a PNG in your browser. Requires read access to the private UI repository. |
+
+The first run builds pinned workers and provisions local TLS certificates,
+worker identities and approved manifests. The API is available on
+`http://127.0.0.1:8090`. Every installation includes the Archive worker.
 
 ## What it does
 
-| Files | Operations |
-|---|---|
-| Images | Convert PNG, JPEG, WebP, HEIC and TIFF |
-| Documents & markup | Office → PDF, HTML → PDF, LaTeX → PDF, curated Pandoc conversions |
-| Audio & video | Transcribe speech, transcode video, extract audio and thumbnails |
-| Scans | OCR from images and PDFs into text, hOCR or ALTO |
-| CAD | STEP/IGES → STL, DXF → SVG/PDF, PNG previews with measurements |
-| Content inspection | Inspect supported files or rebuild them with the `sanitize` operation |
+Use `GET /v1/formats` to choose supported [operations and format pairs](docs/FORMATS.md).
+[Check availability](docs/API.md#format-availability) through `GET /v1/capabilities`
+or **Capabilities → Formats** in the workspace. For synchronous inspection,
+use [`POST /v1/inspect`](docs/API.md). For a rebuilt file, use [`sanitize`](docs/SANITIZE.md).
+
+### Workers
+
+Each worker guide shows examples and limits. Add the
+[Standalone profiles](deploy/standalone/README.md#choose-more-workers) for the operations
+you need. Profiles in the same row can be enabled separately.
+
+| Worker | Example result | Standalone profiles |
+|---|---|---|
+| [Archive](https://github.com/tileforge/octoconv-worker-archive) | Pack files into a ZIP | Included |
+| [Image](https://github.com/tileforge/octoconv-worker-image) | Convert PNG to WebP, compress photos or remove backgrounds | `image`, `image-render`, `image-optimize`, `image-cutout` |
+| [ImagePDF](https://github.com/tileforge/octoconv-worker-imagepdf) | Turn one PNG into a one-page PDF | `imagepdf` |
+| [Document](https://github.com/tileforge/octoconv-worker-document) | Export DOCX to PDF, fill templates or split PDF pages | `document`, `document-render`, `document-template`, `document-pdf`, `document-optimize` |
+| [OCR](https://github.com/tileforge/octoconv-worker-ocr) | Read scans as text, hOCR or ALTO and create searchable PDFs | `ocr`, `ocr-render`, `ocr-searchable` |
+| [DocParse](https://github.com/tileforge/octoconv-worker-docparse) | Extract Markdown and structured JSON from a PDF | `docparse` |
+| [Tabular](https://github.com/tileforge/octoconv-worker-tabular) | Convert CSV to XLSX | `tabular` |
+| [Diagram](https://github.com/tileforge/octoconv-worker-diagram) | Render Mermaid, PlantUML or Graphviz as SVG or PNG | `diagram` |
+| [HTML](https://github.com/tileforge/octoconv-worker-html) | Print HTML to PDF | `html`, `html-render` |
+| [Pandoc](https://github.com/tileforge/octoconv-worker-pandoc) | Export Markdown to DOCX | `pandoc`, `pandoc-render` |
+| [Tectonic](https://github.com/tileforge/octoconv-worker-tectonic) | Compile LaTeX to PDF | `tectonic`, `tectonic-render` |
+| [AV](https://github.com/tileforge/octoconv-worker-av) | Transcode video, extract audio or make a storyboard | `av`, `av-render`, `av-storyboard`, `av-optimize` |
+| [Audio](https://github.com/tileforge/octoconv-worker-audio) | Transcribe speech into subtitles | `audio` |
+| [CAD](https://github.com/tileforge/octoconv-worker-cad) | Convert STEP to STL, render models or compare drawings | `cad`, `cad-diff`, `cad-repair`, `cad-drawing`, `caddraw-diff` |
+| [Probe](https://github.com/tileforge/octoconv-worker-probe) | Rebuild a document and review the sanitization report | `probe` |
+| [Antivirus](https://github.com/tileforge/octoconv-worker-antivirus) | Scan uploads with ClamAV under a [client policy](docs/API.md#antivirus) | `antivirus` |
 
 3D CAD previews show dimensions by default. See [CAD options](docs/CAD.md) for
 views, transparency, size limits and `dimensions: false`.
-The live `GET /v1/formats` endpoint lists the supported format pairs and operations.
 
 ## Why OctoConv
 
@@ -38,7 +79,7 @@ The live `GET /v1/formats` endpoint lists the supported format pairs and operati
   work across the conversion engines. [MCP clients](docs/MCP.md) use the same API.
 - **Bounded processing.** Upload validation, per-client quotas, engine timeouts and
   filesystem confinement limit what a submitted file can do.
-- **Recoverable jobs.** PostgreSQL records job state; a reconciler recovers stranded
+- **Recoverable jobs.** PostgreSQL records job state. A reconciler recovers stranded
   work. Separate worker queues let each engine pool scale independently.
 
 Built for service-to-service use inside an organization. Public multi-tenancy and
@@ -47,11 +88,12 @@ security boundaries, recovery and deployment requirements.
 
 ## Setup
 
-Use a Linux host or VM with Git, Python 3, Docker and the Compose plugin.
-Optional engines require Landlock. In a fresh checkout, run `mise run setup`
+For a fresh checkout with access to the private UI repository, run `mise run setup`
 or `./octoconv setup` to [set up OctoConv in a browser](deploy/standalone/README.md#guided-setup).
-Choose workers and create a local administrator. The wizard builds the pinned
-workspace and requires read access to the private UI repository.
+Keep the link private and open it on the host within 15 minutes. The wizard
+preselects image conversion and previews. Sign in at [the local workspace](http://127.0.0.1:8080).
+With English selected, open **Jobs**, add a PNG, select **Conversion** and **JPG**, then choose
+**Create job**. Open the completed job to download the JPEG.
 
 For an API-only installation from an empty parent directory, use
 the following command if you trust the installer on [main](octoconv).
@@ -66,50 +108,68 @@ Use `./octoconv status` to check workers and `./octoconv update` to
 fast-forward that checkout and apply updates. See the
 [update procedure](deploy/standalone/README.md#update) before upgrading.
 
-The first run builds pinned workers and provisions local TLS certificates,
-worker identities and approved manifests. The API is available on
-`http://127.0.0.1:8090`. [Standalone](deploy/standalone/README.md) covers
+[Standalone](deploy/standalone/README.md) covers
 optional engines, certificate renewal, ports and persistent volumes.
 Run `mise run up:ui` in a fresh checkout to build the
 [web workspace](deploy/standalone/README.md#web-workspace) at the pinned
 source revision. This requires read access to the private UI repository.
-The plain `ui` profile still uses the released registry image.
+On a fresh install, `mise run up -- --profiles ui` selects the same pin.
+Existing configuration, explicit UI images and direct Compose installations
+keep their selected source or registry mode.
 
 See [Container images](docs/CONTAINER-IMAGES.md) for the release process and image names.
 
-## Quick start
+### Check the installation
 
 From the repository root, run the archive check. It creates a temporary client
 key, uploads two files, verifies the downloaded ZIP and revokes the key.
+Use a disposable installation with Bash, curl and Python 3. The client and job stay in history.
 
 ```bash
-cd deploy/standalone
-bash smoke.sh
+(cd deploy/standalone && bash smoke.sh)
 ```
 
-To convert an image, add the image profile and create your own API client.
+### Convert a PNG to JPEG
+
+Use the `image` profile above or [add it to your installation](deploy/standalone/README.md#choose-more-workers)
+without removing existing profiles. From the checkout root, create an API
+client and export the installation's public CA.
 Save the printed key securely. It is shown once.
 
 ```bash
-export COMPOSE_PROFILES=image
-docker compose up -d
+cd deploy/standalone
 docker compose exec -T core /bin/sh /launcher clients create demo
 ca_file="$(mktemp)"
 docker compose exec -T core cat /identity/ca.crt > "$ca_file"
 ```
 
-Submit the checked-in sample and poll the returned job ID until `status` is
-`done`. Download the signed result using the installation's public CA.
+Submit the [sample PNG](internal/e2e/testdata/sample.png) from the same Bash session.
 
 ```bash
-read -rs -p 'API key: ' OCTOCONV_API_KEY
-curl -fsS http://127.0.0.1:8090/v1/jobs \
-  -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
-  -F file=@../../internal/e2e/testdata/sample.png -F target=jpg
-curl -fsS "http://127.0.0.1:8090/v1/jobs/<job_id>" \
-  -H "Authorization: ApiKey $OCTOCONV_API_KEY"
-curl --cacert "$ca_file" --noproxy '*' --resolve files.localhost:19100:127.0.0.1 \
-  '<download_url>' -o result.jpg
+# Use curl 7.76 or later for --fail-with-body.
+# Use a trusted host. Before entering a key, check that Core owns the
+# loopback port with docker compose ps core in deploy/standalone.
+# Set API_PORT to the published port if it differs from 8090.
+API="http://127.0.0.1:${API_PORT:-8090}"
+read -rs -p 'OctoConv API key ' OCTOCONV_API_KEY
+printf 'Authorization: ApiKey %s\n' "$OCTOCONV_API_KEY" |
+  curl -q --noproxy 127.0.0.1 -sS --fail-with-body "$API/v1/jobs" -H @- \
+    -F file=@../../internal/e2e/testdata/sample.png -F target=jpg
+```
+
+Replace `<job_id>` with the ID from the response. Repeat the GET until
+`status` is `done`, `failed` or `canceled`.
+
+```bash
+printf 'Authorization: ApiKey %s\n' "$OCTOCONV_API_KEY" |
+  curl -q --noproxy 127.0.0.1 -sS --fail-with-body "$API/v1/jobs/<job_id>" -H @-
+```
+
+On success, replace `<download_url>` with the signed URL. Keep its host, port and query intact.
+
+```bash
+curl -q --cacert "$ca_file" --noproxy '*' --resolve files.localhost:19100:127.0.0.1 \
+  -fsS '<download_url>' -o result.jpg
 ```
 
 Follow live progress on `GET /v1/jobs/{id}/events`. See the
@@ -126,11 +186,8 @@ Follow live progress on `GET /v1/jobs/{id}/events`. See the
 | [Operating OctoConv](docs/OPERATIONS.md) | Architecture, quotas, recovery, sandboxing and configuration |
 | [CAD](docs/CAD.md) · [Measurements](docs/MEASUREMENTS.md) | Preview options and geometry output |
 | [MCP integration](docs/MCP.md) | Local stdio and in-cluster HTTP servers |
-| [Worker Protocol](docs/WORKER-PROTOCOL.md) | External workers dial out; not the client API |
+| [Worker Protocol](docs/WORKER-PROTOCOL.md) | Worker connections, manifests and job leases |
 | [All documentation](docs/README.md) | Inspection, sanitization, typesetting and error codes |
-
-The optional [web workspace](https://github.com/tileforge/octoconv-ui) is a
-separate private repository. The API and workers run independently of it.
 
 ## Development
 
@@ -162,6 +219,7 @@ mise from a dedicated checkout. They use the same Docker volumes and
 | `mise run smoke:ui` | Check the UI and a ZIP conversion on a disposable installation |
 | [`mise run test:load`](docs/STANDALONE-READINESS.md) | Measure conversions and verify results on a disposable local installation |
 | [`mise run test:k6`](docs/STANDALONE-K6.md) | Run local k6 scenarios and inspect results in Grafana |
+| [`mise run release:check`](docs/CONTAINER-IMAGES.md#verify-the-standalone-pair) | Check the committed Core and pinned UI together on a disposable stack |
 | [`mise run workers:manage`](deploy/standalone/README.md#manage-local-workers-in-the-workspace) | Connect the host installer to the workspace for local worker installs and updates |
 | `mise run status` | List containers and worker sessions |
 | `mise run backup` | [Stop the stack, encrypt a snapshot and restart](deploy/standalone/BACKUP.md) |

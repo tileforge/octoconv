@@ -47,16 +47,32 @@ services:
       - tls-archive:/provision/archive
       - tls-image:/provision/image
       - tls-image-render:/provision/image-render
+      - tls-image-optimize:/provision/image-optimize
+      - tls-image-cutout:/provision/image-cutout
       - tls-document:/provision/document
       - tls-document-render:/provision/document-render
+      - tls-document-optimize:/provision/document-optimize
+      - tls-document-pdf:/provision/document-pdf
+      - tls-document-template:/provision/document-template
       - tls-imagepdf:/provision/imagepdf
+      - tls-docparse:/provision/docparse
+      - tls-tabular:/provision/tabular
+      - tls-diagram:/provision/diagram
+      - tls-ocr-searchable:/provision/ocr-searchable
+      - tls-antivirus:/provision/antivirus
       - tls-cad-convert:/provision/cad-convert
+      - tls-cad-diff:/provision/cad-diff
+      - tls-cad-repair:/provision/cad-repair
+      - tls-cad-drawing:/provision/cad-drawing
+      - tls-caddraw-diff:/provision/caddraw-diff
       - tls-cad-render:/provision/cad-render
       - tls-caddraw-convert:/provision/caddraw-convert
       - tls-caddraw-render:/provision/caddraw-render
       - tls-audio:/provision/audio
       - tls-av:/provision/av
       - tls-av-render:/provision/av-render
+      - tls-av-optimize:/provision/av-optimize
+      - tls-av-storyboard:/provision/av-storyboard
       - tls-html:/provision/html
       - tls-html-render:/provision/html-render
       - tls-ocr:/provision/ocr
@@ -87,16 +103,32 @@ services:
       - tls-archive:/provision/archive
       - tls-image:/provision/image
       - tls-image-render:/provision/image-render
+      - tls-image-optimize:/provision/image-optimize
+      - tls-image-cutout:/provision/image-cutout
       - tls-document:/provision/document
       - tls-document-render:/provision/document-render
+      - tls-document-optimize:/provision/document-optimize
+      - tls-document-pdf:/provision/document-pdf
+      - tls-document-template:/provision/document-template
       - tls-imagepdf:/provision/imagepdf
+      - tls-docparse:/provision/docparse
+      - tls-tabular:/provision/tabular
+      - tls-diagram:/provision/diagram
+      - tls-ocr-searchable:/provision/ocr-searchable
+      - tls-antivirus:/provision/antivirus
       - tls-cad-convert:/provision/cad-convert
+      - tls-cad-diff:/provision/cad-diff
+      - tls-cad-repair:/provision/cad-repair
+      - tls-cad-drawing:/provision/cad-drawing
+      - tls-caddraw-diff:/provision/caddraw-diff
       - tls-cad-render:/provision/cad-render
       - tls-caddraw-convert:/provision/caddraw-convert
       - tls-caddraw-render:/provision/caddraw-render
       - tls-audio:/provision/audio
       - tls-av:/provision/av
       - tls-av-render:/provision/av-render
+      - tls-av-optimize:/provision/av-optimize
+      - tls-av-storyboard:/provision/av-storyboard
       - tls-html:/provision/html
       - tls-html-render:/provision/html-render
       - tls-ocr:/provision/ocr
@@ -121,7 +153,9 @@ services:
       - db-secret:/run/db:ro
       - pgdata:/var/lib/postgresql
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "octo", "-d", "octo_db"]
+      # The temporary initialization server accepts Unix sockets before
+      # the TCP listener used by configure is available.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "octo", "-d", "octo_db"]
       interval: 3s
       timeout: 3s
       retries: 25
@@ -243,10 +277,10 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-022f07a8c433"
+      OCTOCONV_WORKER_VERSION: "git-352c65e62d7f"
     profiles: [document]
     build:
-      context: https://github.com/tileforge/octoconv-worker-document.git#022f07a8c4339c4613a3e3994c177dbd2a3707b1
+      context: https://github.com/tileforge/octoconv-worker-document.git#352c65e62d7fe47ef93f17e9eea0d07855a479b9
     entrypoint: ["/bin/sh", "/launcher", "worker", "DOCUMENT", "/usr/local/bin/document-worker"]
     read_only: true
     tmpfs:
@@ -255,11 +289,140 @@ services:
     volumes:
       - tls-document:/identity:ro
 
+  document-optimize:
+    <<: *document-worker
+    profiles: [document-optimize]
+    mem_limit: 2g
+    volumes:
+      - tls-document-optimize:/identity:ro
+
   document-render:
     <<: *document-worker
     profiles: [document-render]
     volumes:
       - tls-document-render:/identity:ro
+
+  document-template:
+    <<: *document-worker
+    profiles: [document-template]
+    mem_limit: 1g
+    volumes:
+      - tls-document-template:/identity:ro
+
+  document-pdf:
+    <<: *document-worker
+    profiles: [document-pdf]
+    volumes:
+      - tls-document-pdf:/identity:ro
+
+  antivirus: &antivirus
+    <<: *worker
+    profiles: [antivirus]
+    depends_on:
+      core: {condition: service_healthy}
+      antivirus-daemon: {condition: service_healthy}
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-a6c41c142eb6"
+    build:
+      context: https://github.com/tileforge/octoconv-worker-antivirus.git#a6c41c142eb66b20c09e3486bc2e201311d1a6d4
+    user: "65534:65534"
+    entrypoint: ["/bin/sh", "/launcher", "worker", "ANTIVIRUS", "/usr/local/bin/antivirus-worker"]
+    read_only: true
+    mem_limit: 512m
+    volumes:
+      - tls-antivirus:/identity:ro
+      - antivirus-socket:/scan:ro
+
+  antivirus-daemon:
+    <<: *antivirus
+    user: clamav
+    depends_on:
+      antivirus-updates: {condition: service_healthy}
+    networks: []
+    network_mode: none
+    configs: []
+    entrypoint: ["/usr/sbin/clamd", "--foreground"]
+    mem_limit: 4g
+    tmpfs:
+      - /tmp:rw,nosuid,noexec,nodev,size=512m,mode=1777
+    volumes:
+      - antivirus-db:/var/lib/clamav:ro
+      - antivirus-socket:/scan
+    healthcheck:
+      test: ["CMD-SHELL", "test -S /scan/clamd.sock"]
+      interval: 5s
+      timeout: 3s
+      retries: 36
+
+  antivirus-updates:
+    <<: *antivirus
+    user: clamav
+    depends_on: {}
+    networks: [signatures]
+    configs: []
+    entrypoint: ["/usr/bin/freshclam", "--daemon", "--foreground", "--stdout"]
+    mem_limit: 2g
+    tmpfs:
+      - /tmp:rw,nosuid,noexec,nodev,size=512m,mode=1777
+    volumes:
+      - antivirus-db:/var/lib/clamav
+    healthcheck:
+      test: ["CMD-SHELL", "(test -s /var/lib/clamav/daily.cvd || test -s /var/lib/clamav/daily.cld) && (test -s /var/lib/clamav/main.cvd || test -s /var/lib/clamav/main.cld)"]
+      interval: 10s
+      timeout: 3s
+      retries: 30
+
+  diagram:
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-0010b95bf9bd"
+    profiles: [diagram]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-diagram.git#0010b95bf9bdda0905271de4a3095c18b7f44837
+    entrypoint: ["/bin/sh", "/launcher", "worker", "DIAGRAM", "/usr/bin/tini", "-s", "--", "python", "-m", "octoconv_worker_diagram"]
+    read_only: true
+    mem_limit: 2g
+    pids_limit: 128
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=256m
+    volumes:
+      - tls-diagram:/identity:ro
+
+  tabular:
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-688a8d0a36ca"
+    profiles: [tabular]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-tabular.git#688a8d0a36caaebf28f5361a07ac6b22a1b38191
+    entrypoint: ["/bin/sh", "/launcher", "worker", "TABULAR", "python", "-m", "octoconv_worker_tabular"]
+    read_only: true
+    mem_limit: 2g
+    pids_limit: 128
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=256m
+    volumes:
+      - tls-tabular:/identity:ro
+
+  docparse:
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-8fcf167441cb"
+    profiles: [docparse]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-docparse.git#8fcf167441cb7d94711391651fd95551a038ce9a
+    entrypoint: ["/bin/sh", "/launcher", "worker", "DOCPARSE", "python", "-m", "octoconv_worker_docparse"]
+    read_only: true
+    mem_limit: 6g
+    pids_limit: 256
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=512m
+    volumes:
+      - tls-docparse:/identity:ro
 
   imagepdf:
     <<: *worker
@@ -280,13 +443,20 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-aa1e95fbf718"
+      OCTOCONV_WORKER_VERSION: "git-191078e4168b"
     profiles: [image]
     build:
-      context: https://github.com/tileforge/octoconv-worker-image.git#aa1e95fbf71811f51f03c56a2c8c0bb48443b71c
+      context: https://github.com/tileforge/octoconv-worker-image.git#191078e4168b200d336d0e4ee833cbfda1798745
     entrypoint: ["/bin/sh", "/launcher", "worker", "IMAGE", "/usr/local/bin/image-worker"]
     volumes:
       - tls-image:/identity:ro
+
+  image-optimize:
+    <<: *image-worker
+    profiles: [image-optimize]
+    mem_limit: 2g
+    volumes:
+      - tls-image-optimize:/identity:ro
 
   image-render:
     <<: *image-worker
@@ -294,26 +464,80 @@ services:
     volumes:
       - tls-image-render:/identity:ro
 
+  image-cutout:
+    <<: *worker
+    profiles: [image-cutout]
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-35a1439ecffd"
+    build:
+      context: https://github.com/tileforge/octoconv-worker-image.git#35a1439ecffdcd865c5cb4d965f6057fe0b572e2
+      dockerfile: Dockerfile.cutout
+    entrypoint: ["/bin/sh", "/launcher", "worker", "IMAGE", "/usr/local/bin/image-worker"]
+    volumes:
+      - tls-image-cutout:/identity:ro
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=192m
+      - /var/tmp:rw,nosuid,nodev,noexec,size=8m
+    mem_limit: 3g
+
   cad-convert:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-39517efc2173"
+      OCTOCONV_WORKER_VERSION: "git-321f24c1e534"
     profiles: [cad]
     build:
-      context: https://github.com/tileforge/octoconv-worker-cad.git#39517efc21735ca78620d4f51ab1aa69b6189b7f
+      context: https://github.com/tileforge/octoconv-worker-cad.git#321f24c1e5347e71a2547cd121ab1efe3460047d
     entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
     volumes:
       - tls-cad-convert:/identity:ro
+
+  cad-diff:
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-321f24c1e534"
+    profiles: [cad-diff]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-cad.git#321f24c1e5347e71a2547cd121ab1efe3460047d
+    entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
+    volumes:
+      - tls-cad-diff:/identity:ro
+
+  cad-repair:
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-321f24c1e534"
+    profiles: [cad-repair]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-cad.git#321f24c1e5347e71a2547cd121ab1efe3460047d
+    entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
+    volumes:
+      - tls-cad-repair:/identity:ro
+
+  cad-drawing:
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-321f24c1e534"
+    profiles: [cad-drawing]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-cad.git#321f24c1e5347e71a2547cd121ab1efe3460047d
+    entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
+    volumes:
+      - tls-cad-drawing:/identity:ro
 
   cad-render:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-39517efc2173"
+      OCTOCONV_WORKER_VERSION: "git-321f24c1e534"
     profiles: [cad]
     build:
-      context: https://github.com/tileforge/octoconv-worker-cad.git#39517efc21735ca78620d4f51ab1aa69b6189b7f
+      context: https://github.com/tileforge/octoconv-worker-cad.git#321f24c1e5347e71a2547cd121ab1efe3460047d
     entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
     volumes:
       - tls-cad-render:/identity:ro
@@ -322,10 +546,10 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-39517efc2173"
+      OCTOCONV_WORKER_VERSION: "git-321f24c1e534"
     profiles: [cad]
     build:
-      context: https://github.com/tileforge/octoconv-worker-cad.git#39517efc21735ca78620d4f51ab1aa69b6189b7f
+      context: https://github.com/tileforge/octoconv-worker-cad.git#321f24c1e5347e71a2547cd121ab1efe3460047d
       dockerfile: Dockerfile.drawing
     entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
     volumes:
@@ -335,14 +559,27 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-39517efc2173"
+      OCTOCONV_WORKER_VERSION: "git-321f24c1e534"
     profiles: [cad]
     build:
-      context: https://github.com/tileforge/octoconv-worker-cad.git#39517efc21735ca78620d4f51ab1aa69b6189b7f
+      context: https://github.com/tileforge/octoconv-worker-cad.git#321f24c1e5347e71a2547cd121ab1efe3460047d
       dockerfile: Dockerfile.drawing
     entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
     volumes:
       - tls-caddraw-render:/identity:ro
+
+  caddraw-diff:
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-321f24c1e534"
+    profiles: [caddraw-diff]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-cad.git#321f24c1e5347e71a2547cd121ab1efe3460047d
+      dockerfile: Dockerfile.drawing
+    entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
+    volumes:
+      - tls-caddraw-diff:/identity:ro
 
   audio:
     <<: *worker
@@ -360,13 +597,25 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-1efd03622108"
+      OCTOCONV_WORKER_VERSION: "git-8e9079723104"
     profiles: [av]
     build:
-      context: https://github.com/tileforge/octoconv-worker-av.git#1efd03622108342d0a064252c8af83a8bdb0ff66
+      context: https://github.com/tileforge/octoconv-worker-av.git#8e9079723104aae95e8a3f43cb603031372efde5
     entrypoint: ["/bin/sh", "/launcher", "worker", "AV", "/usr/local/bin/av-worker"]
     volumes:
       - tls-av:/identity:ro
+
+  av-optimize:
+    <<: *av-worker
+    profiles: [av-optimize]
+    volumes:
+      - tls-av-optimize:/identity:ro
+
+  av-storyboard:
+    <<: *av-worker
+    profiles: [av-storyboard]
+    volumes:
+      - tls-av-storyboard:/identity:ro
 
   av-render:
     <<: *av-worker
@@ -383,7 +632,7 @@ services:
     build:
       context: https://github.com/tileforge/octoconv-worker-html.git#5fe48c6d97fad380e5d7b417500537b23d23897f
       dockerfile_inline: |
-        FROM golang:1.27.3-bookworm AS build
+        FROM golang:1.27.5-bookworm AS build
         WORKDIR /src
         COPY . .
         RUN CGO_ENABLED=0 go build -o /html-worker ./cmd/html-worker
@@ -408,13 +657,19 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-c22fc2164629"
+      OCTOCONV_WORKER_VERSION: "git-58a10e5c823a"
     profiles: [ocr]
     build:
-      context: https://github.com/tileforge/octoconv-worker-ocr.git#c22fc2164629e170fbd2088d63d750d146548151
+      context: https://github.com/tileforge/octoconv-worker-ocr.git#58a10e5c823a89bd247b5d608ba0b97d09d6e139
     entrypoint: ["/bin/sh", "/launcher", "worker", "OCR", "/usr/local/bin/ocr-worker"]
     volumes:
       - tls-ocr:/identity:ro
+
+  ocr-searchable:
+    <<: *ocr-worker
+    profiles: [ocr-searchable]
+    volumes:
+      - tls-ocr-searchable:/identity:ro
 
   ocr-render:
     <<: *ocr-worker
@@ -463,7 +718,7 @@ services:
       # The upstream build expects a local 122 MiB TeX bundle. Fetch the
       # same pinned bytes from the public core release in this build only.
       dockerfile_inline: |
-        FROM golang:1.27.3-bookworm AS build
+        FROM golang:1.27.5-bookworm AS build
         WORKDIR /src
         COPY go.mod go.sum ./
         RUN go mod download
@@ -542,6 +797,9 @@ configs:
 # Use three small ranges even if the Docker daemon has exhausted its
 # default address pools. Change the common prefix to avoid LAN conflicts.
 networks:
+  signatures:
+    ipam:
+      config: [{subnet: "${STANDALONE_SUBNET_PREFIX:-10.232.254}.224/28"}]
   public:
     ipam:
       config: [{subnet: "${STANDALONE_SUBNET_PREFIX:-10.232.254}.64/27"}]
@@ -567,16 +825,34 @@ volumes:
   tls-archive:
   tls-image:
   tls-image-render:
+  tls-image-optimize:
+  tls-image-cutout:
   tls-document:
   tls-document-render:
+  tls-document-optimize:
+  tls-document-template:
+  tls-document-pdf:
   tls-imagepdf:
+  tls-antivirus:
+  antivirus-socket:
+  antivirus-db:
+  tls-docparse:
+  tls-tabular:
+  tls-diagram:
+  tls-ocr-searchable:
   tls-cad-convert:
+  tls-cad-diff:
+  tls-cad-repair:
+  tls-cad-drawing:
+  tls-caddraw-diff:
   tls-cad-render:
   tls-caddraw-convert:
   tls-caddraw-render:
   tls-audio:
   tls-av:
   tls-av-render:
+  tls-av-optimize:
+  tls-av-storyboard:
   tls-html:
   tls-html-render:
   tls-ocr:

@@ -26,6 +26,62 @@ Git commits in [compose.yaml](../deploy/standalone/compose.yaml) and compare
 their manifest bytes with the catalog approved by Core. HTML and Tectonic use
 the inline build recipes, including the checksum for the TeX bundle.
 
+## Verify the Standalone pair
+
+UI and Core have separate version numbers. A candidate is identified by
+the **two Git commits** that were tested together. The private
+[UI repository](https://github.com/tileforge/octoconv-ui) tests its production
+image against a locked public Core revision on both Linux architectures.
+Core pins the reviewed UI commit, UI package version and the Core revision
+used by that UI test in [ui-source.yaml](../deploy/standalone/ui-source.yaml).
+This pairing can be tested before either repository publishes a release.
+
+1. In UI, update the package and lockfile versions together. Pin the public
+   Core commit in `e2e/standalone.lock.json`. Run `mise run release:check`.
+   Wait for the merged UI commit to pass main CI.
+2. In Core, update the three values in the source overlay to match that UI.
+   The installer checks the version and compatibility metadata in the
+   actual Git archive and stamps the local image with the same labels.
+3. From a committed Core checkout on a disposable Docker host, run
+
+   ```sh
+   mise run release:check
+   ```
+
+   This checks **HEAD** including the installer, installs the UI profile
+   twice under a unique project, verifies settings and image reuse, and
+   compares a ZIP downloaded through the UI with the direct storage copy.
+   The JSON line records the Core commit, UI commit, UI version, previously
+   tested Core revision and local UI image ID. Keep this record with the
+   candidate. Each run checks the native host platform. The script reports
+   success only after removing the test project and its volumes. If teardown
+   fails it retains the checkout and prints the command to retry cleanup.
+
+   This check requires read access to UI. An existing Git checkout containing
+   the pinned commit can be supplied through `OCTOCONV_UI_REPO`. Use
+   `OCTOCONV_VERIFY_FILES_PORT` and `OCTOCONV_VERIFY_SUBNET` to override
+   port 28621 and subnet prefix 10.196.220. The API and UI bind to random
+   loopback ports. Public Core CI checks the overlay and installer without
+   private source credentials.
+
+### Promote an existing UI release
+
+Once the UI release has been published separately, authenticate to GHCR
+with read access. Set `UI_REFERENCE` to the complete
+`ghcr.io/tileforge/octoconv-ui:vX.Y.Z@sha256:…` from the UI release summary.
+
+```sh
+mise run release:pin-ui -- "$UI_REFERENCE"
+git diff -- deploy/standalone/compose.yaml
+```
+
+This checks the tag digest, both Linux platforms and the source, version,
+UI commit and tested Core labels of each image. It changes only the local
+registry default. Review the change in a PR and verify that image on a fresh
+registry installation with `mise run smoke:ui`. The proxy download is
+required for official images newer than v0.4.0. Keep the previous digest
+until the new version exists. Neither command publishes a tag or image.
+
 ## Image names
 
 A release uses `ghcr.io/tileforge/octoconv/<image>:<tag>` for each image.
@@ -39,6 +95,7 @@ Every published version includes `linux/amd64` and `linux/arm64`.
 | `worker-caddraw` | Drawing conversion and previews |
 | `worker-archive`, `worker-document`, `worker-imagepdf`, `worker-image` | Archives, office documents and images |
 | `worker-audio`, `worker-av`, `worker-html`, `worker-ocr` | Transcription, media, HTML and OCR |
+| `worker-docparse` | Offline PDF to Markdown or DoclingDocument JSON |
 | `worker-pandoc`, `worker-probe`, `worker-tectonic` | Document conversion, sanitization and typesetting |
 
 The UI has its [own release process](https://github.com/tileforge/octoconv-ui).

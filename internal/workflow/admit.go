@@ -88,7 +88,7 @@ func (s *Store) Admit(ctx context.Context, in AdmitInput) (uuid.UUID, error) {
 		}
 		var sum time.Duration
 		for _, step := range resolved {
-			budget, ok := in.Budgets[step.LegacyEngine]
+			budget, ok := stepBudget(step.CapabilityID, step.LegacyEngine, in.Budgets)
 			if !ok {
 				return ErrRejected
 			}

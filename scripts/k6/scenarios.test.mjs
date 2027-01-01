@@ -25,6 +25,7 @@ function exercise(...responses) {
 test('profiles cap concurrent work and return to one user', () => {
     assert.equal(scenario('smoke', 3).iterations, 3);
     assert.equal(scenario('load').vus, 4);
+    assert.equal(scenario('load', 3, 1, 2).vus, 2);
     assert.equal(scenario('soak', 3, 5).duration, '5m');
     for (const name of ['stress', 'spike']) {
         const {stages} = scenario(name);

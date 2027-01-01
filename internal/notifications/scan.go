@@ -28,8 +28,13 @@ const observations = `WITH live AS (
  SELECT worker_id,count(*) FILTER(WHERE drain_at IS NULL) AS ready,
   count(*) FILTER(WHERE drain_at IS NOT NULL) AS draining,
   min(cert_expires_at) FILTER(WHERE drain_at IS NULL) AS expires
- FROM worker_sessions WHERE closed_at IS NULL AND expires_at>now() AND (cert_expires_at IS NULL OR cert_expires_at>now())
+ FROM worker_sessions s WHERE closed_at IS NULL AND expires_at>now() AND (cert_expires_at IS NULL OR cert_expires_at>now())
  AND coalesce(last_heartbeat_at,opened_at)>=now()-interval '30 seconds'
+ AND NOT EXISTS (
+   SELECT 1 FROM worker_identities wi JOIN worker_capabilities wc USING(worker_id)
+   WHERE wi.worker_id=s.worker_id AND wc.id IN ('octoconv.convert.docparse','octoconv.storyboard.av','octoconv.pdf.document','octoconv.template.document','octoconv.compare.cad','octoconv.compare.caddraw','octoconv.repair.cad','octoconv.drawing.cad','octoconv.optimize.av','octoconv.optimize.image','octoconv.optimize.document','octoconv.cutout.image','octoconv.diagram.document','octoconv.tabular.document','octoconv.searchable.ocr','octoconv.scan.antivirus')
+   AND s.manifest_sha256 IS DISTINCT FROM wi.manifest_sha256
+ )
  GROUP BY worker_id
 ), waiting AS (
  SELECT capability_id,capability_version,count(*) AS queued,
@@ -50,7 +55,8 @@ const observations = `WITH live AS (
  AND minute<date_trunc('minute',now()) AND cpu_percent IS NOT NULL
  GROUP BY worker_id HAVING count(*)=5
 )
-SELECT i.worker_id,c.id,coalesce(c.legacy_engine,CASE WHEN c.id='octoconv.convert.imagepdf' THEN 'image' ELSE '' END),
+SELECT i.worker_id,c.id,coalesce(c.legacy_engine,CASE WHEN c.id='octoconv.convert.imagepdf' THEN 'image'
+             WHEN c.id='octoconv.convert.docparse' THEN 'document' ELSE '' END),
  coalesce(l.ready,0),coalesce(l.draining,0),l.expires,coalesce(w.queued,0),w.oldest,coalesce(o.failed,0),
  coalesce(o.finished,0),u.cpu
 FROM worker_identities i JOIN worker_capabilities c USING(worker_id)

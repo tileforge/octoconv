@@ -1,5 +1,6 @@
 """Installer tests with no Docker or private registry dependencies."""
 import fcntl
+import json
 from pathlib import Path
 import runpy
 import tempfile
@@ -51,6 +52,37 @@ class WorkerManagement(unittest.TestCase):
             service["build"]["context"] = context
             with self.assertRaises(ValueError):
                 host.target_version({"image":service}, "image")
+
+    def test_disabled_av_profiles_use_av_build_in_catalog(self):
+        services = {"core": {"environment": {"WORKER_PROFILES": "ui,document"}}}
+        for name, roles in host.ROLES.items():
+            family = "cad" if name == "caddraw-diff" else name.split("-")[0]
+            for role in roles:
+                services[role] = {
+                    "profiles": [] if name == "archive" else [name],
+                    "entrypoint": ["/bin/sh", "/launcher", "worker"],
+                    "environment": {"OCTOCONV_WORKER_VERSION": item["target"]},
+                    "build": {"context": f"https://github.com/tileforge/octoconv-worker-{family}.git#{pin}"},
+                }
+        for name, binary in host.AV_SERVICES.items():
+            services[name] = {**services["antivirus"], "entrypoint": [binary]}
+        self.assertEqual(host.target_version(services, "antivirus"), item["target"])
+        services["antivirus-daemon"]["entrypoint"] = ["/bin/sh"]
+        with self.assertRaises(ValueError):
+            host.target_version(services, "antivirus")
+        services["antivirus-daemon"]["entrypoint"] = [host.AV_SERVICES["antivirus-daemon"]]
+        self.app.read_compose.return_value = json.dumps({"services": services})
+        entries, _, _ = host.catalog(self.app)
+        self.assertEqual(len(entries), len(host.ROLES))
+        for profile in ("av-storyboard", "av-optimize"):
+            with self.subTest(profile=profile):
+                entry = next(e for e in entries if e["profile"] == profile)
+                self.assertEqual(entry, dict(item, profile=profile))
+                build = services[profile]["build"]
+                with patch.dict(build, context=f"https://github.com/tileforge/octoconv-worker-{profile}.git#{pin}"):
+                    self.app.read_compose.return_value = json.dumps({"services": services})
+                    with self.assertRaises(ValueError):
+                        host.catalog(self.app)
 
     def test_install_preserves_all_other_settings(self):
         self.assertEqual(self.run_install(), "done")

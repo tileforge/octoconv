@@ -68,6 +68,44 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 			if valid {
 				row.Engine = convert.EngineCAD
 			}
+		} else if workerproto.IsDataOperation(op) {
+			engine := workerproto.DataRoute(op, from, to)
+			valid = owner.MatchesDataPair(op, from, to) && s.previewBudgetFits(engine)
+			if valid {
+				row.Engine = engine
+			}
+		} else if op == workerproto.DrawingOperation {
+			valid = workerproto.DrawingPair(from, to) && owner.MatchesDrawing() && s.previewBudgetFits(convert.EngineCAD)
+			if valid {
+				row.Engine = convert.EngineCAD
+			}
+		} else if op == workerproto.RepairOperation {
+			valid = workerproto.RepairPair(from, to) && owner.MatchesRepair() && s.previewBudgetFits(convert.EngineCAD)
+			if valid {
+				row.Engine = convert.EngineCAD
+			}
+		} else if op == workerproto.CompareOperation {
+			valid = owner.MatchesComparePair(from, to) && s.previewBudgetFits(convert.EngineCAD)
+		} else if op == workerproto.TemplateOperation {
+			valid = workerproto.TemplatePair(from, to) && owner.MatchesTemplate() && s.previewBudgetFits(convert.EngineDocument)
+			if valid {
+				row.Engine = convert.EngineDocument
+			}
+		} else if op == convert.OperationPDF {
+			valid = workerproto.PDFPair(from, to) && owner.MatchesPDF() && s.previewBudgetFits(convert.EngineDocument)
+			if valid {
+				row.Engine = convert.EngineDocument
+			}
+		} else if op == convert.OperationStoryboard {
+			valid = workerproto.StoryboardPair(from, to) && owner.MatchesStoryboard() && s.previewBudgetFits(convert.EngineAV)
+			if valid {
+				row.Engine = convert.EngineAV
+			}
+		} else if workerproto.DocParsePair(op, from, to) {
+			valid = owner.MatchesDocParse() && s.previewBudgetFits(convert.EngineDocument)
+			if valid {
+				row.Engine = convert.EngineDocument
+			}
 		} else if workerproto.ImagePDFPair(op, from, to) {
 			valid = s.imagePDFAdmission && workerproto.ImageBudgetFits(s.engineTimeouts[convert.EngineImage]) &&
 				owner.CapabilityID == workerproto.ImagePDFCapability && owner.CapabilityVersion == 1 && owner.LegacyEngine == "" && owner.LegacyOperation == ""
@@ -112,5 +150,10 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 		}
 		return strings.Compare(a.Target, b.Target)
 	})
-	writeJSON(w, http.StatusOK, map[string]any{"formats": out, "accept_jobs": policy.AcceptJobs})
+	previews, err := s.previewPolicy(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, errcode.InternalError, "failed to read gallery settings")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"formats": out, "accept_jobs": policy.AcceptJobs, "gallery": previews.Gallery})
 }

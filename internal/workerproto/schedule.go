@@ -606,10 +606,11 @@ func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemp
 		}
 		var status, source, target, engine string
 		var snapshotID *uuid.UUID
+		var operation string
 		var previewRaw []byte
 		if err := tx.QueryRow(ctx, `
-			SELECT status, COALESCE(source_format, ''), target_format, engine, workflow_snapshot_id, preview
-			FROM jobs WHERE id = $1`, jobID).Scan(&status, &source, &target, &engine, &snapshotID, &previewRaw); err != nil {
+			SELECT status, COALESCE(source_format, ''), target_format, engine, workflow_snapshot_id, preview, operation
+			FROM jobs WHERE id = $1`, jobID).Scan(&status, &source, &target, &engine, &snapshotID, &previewRaw, &operation); err != nil {
 			return fmt.Errorf("read job: %w", err)
 		}
 		var stepID uuid.UUID
@@ -678,7 +679,23 @@ func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemp
 			wantFormat = "zip"
 		}
 		role := ""
-		if limitEngine == convert.EngineProbe {
+		if operation == CompareOperation && (snapshotID != nil || extracting || limitEngine != convert.EngineCAD || !ComparePair(source, target)) {
+			return &completeFailure{status: http.StatusConflict, code: "artifact_rejected"}
+		}
+		if IsDataOperation(operation) && (snapshotID != nil || extracting || DataRoute(operation, source, target) != limitEngine) {
+			return &completeFailure{status: http.StatusConflict, code: "artifact_rejected"}
+		}
+		if operation == DrawingOperation {
+			if snapshotID != nil || extracting || limitEngine != convert.EngineCAD || !DrawingPair(source, target) {
+				return &completeFailure{status: http.StatusConflict, code: "artifact_rejected"}
+			}
+			role = jobs.OutputRoleReport
+		} else if operation == RepairOperation {
+			if snapshotID != nil || extracting || limitEngine != convert.EngineCAD || !RepairPair(source, target) {
+				return &completeFailure{status: http.StatusConflict, code: "artifact_rejected"}
+			}
+			role = jobs.OutputRoleReport
+		} else if limitEngine == convert.EngineProbe {
 			role = jobs.OutputRoleReport
 		} else if limitEngine == convert.EngineCAD && len(arts) == 2 {
 			role, err = assignedCADSecondaryRole(ctx, tx, sess.ID, attemptID)
@@ -686,8 +703,26 @@ func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemp
 				return err
 			}
 		}
-		maxOut := protocolOutputLimit(limitEngine, wantFormat)
+		maxOut := jobOutputLimit(operation, limitEngine, wantFormat)
+		if operation == OptimizeOperation {
+			sourceBytes, _, err := h.optimizeBounds(ctx, tx, jobID, sess.ID, source)
+			if err != nil {
+				return err
+			}
+			if sourceBytes == 0 {
+				return &completeFailure{status: http.StatusConflict, code: "artifact_rejected"}
+			}
+			maxOut = min(maxOut, sourceBytes)
+		}
 		pieces, matched := matchCompleteArtifacts(role, arts, wantFormat, maxOut)
+		if (operation == DrawingOperation || operation == RepairOperation) && matched {
+			size, _ := integerToken(pieces[1].ByteSize)
+			matched = size <= 1<<20
+		}
+		if operation == CompareOperation {
+			pieces, matched = matchComparison(arts, maxOut, target)
+			dropExtra = 3
+		}
 		if !matched {
 			return &completeFailure{status: http.StatusConflict, code: "artifact_rejected"}
 		}
@@ -700,7 +735,7 @@ func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemp
 			}
 			src := storage.AttemptOutputKey(attemptID, i)
 			dst := storage.AcceptedOutputKey(jobID, attemptID, i, piece.SHA256)
-			gotSize, err := h.copyMatched(ctx, tx, src, dst, source, piece, size, maxOut)
+			gotSize, err := h.copyMatched(ctx, tx, src, dst, operation, source, piece, size, maxOut)
 			if err != nil {
 				if rmErr := h.removeUnnamedCopies(ctx, tx, dsts...); rmErr != nil {
 					return rmErr
@@ -866,7 +901,7 @@ func takeStoredComplete(ctx context.Context, tx pgx.Tx, sessionID uuid.UUID, key
 	return true, nil
 }
 
-func (h *Handler) copyMatched(ctx context.Context, tx pgx.Tx, src, dst, sourceFormat string, art completeArtifact, size, maxOut int64) (int64, error) {
+func (h *Handler) copyMatched(ctx context.Context, tx pgx.Tx, src, dst, operation, sourceFormat string, art completeArtifact, size, maxOut int64) (int64, error) {
 	err := h.store.Copy(ctx, src, dst)
 	if errors.Is(err, storage.ErrNotFound) {
 		return 0, &completeFailure{status: http.StatusConflict, code: "artifact_rejected"}
@@ -874,12 +909,18 @@ func (h *Handler) copyMatched(ctx context.Context, tx pgx.Tx, src, dst, sourceFo
 	if err != nil {
 		return 0, &completeFailure{status: http.StatusInternalServerError, code: "invalid_message"}
 	}
+	// On transient read failures the caller only knows about earlier copies.
+	// Discard this uncommitted object too, keeping the original retry response.
+	verificationFailure := func() (int64, error) {
+		_ = h.removeUnnamedCopy(ctx, tx, dst)
+		return 0, &completeFailure{status: http.StatusInternalServerError, code: "invalid_message"}
+	}
 	gotSize, err := h.store.ObjectSize(ctx, dst)
 	if errors.Is(err, storage.ErrNotFound) {
 		return 0, h.rejectCopied(ctx, tx, dst)
 	}
 	if err != nil {
-		return 0, &completeFailure{status: http.StatusInternalServerError, code: "invalid_message"}
+		return verificationFailure()
 	}
 	if gotSize > maxOut || gotSize != size {
 		return 0, h.rejectCopied(ctx, tx, dst)
@@ -889,11 +930,11 @@ func (h *Handler) copyMatched(ctx context.Context, tx pgx.Tx, src, dst, sourceFo
 		return 0, h.rejectCopied(ctx, tx, dst)
 	}
 	if err != nil {
-		return 0, &completeFailure{status: http.StatusInternalServerError, code: "invalid_message"}
+		return verificationFailure()
 	}
-	valid, err := verifyArtifact(rc, art, sourceFormat, size)
+	valid, err := verifyArtifact(rc, art, operation, sourceFormat, size)
 	if err != nil {
-		return 0, &completeFailure{status: http.StatusInternalServerError, code: "invalid_message"}
+		return verificationFailure()
 	}
 	if !valid {
 		return 0, h.rejectCopied(ctx, tx, dst)
@@ -939,19 +980,11 @@ func (h *Handler) acceptCopied(ctx context.Context, tx *jobs.ProtocolTx, jobID, 
 		SizeBytes:   gotSizes[0],
 		ContentType: pieces[0].ContentType,
 	}
-	if len(pieces) == 1 {
-		return h.jobsRepo.AcceptProtocol(ctx, tx, jobID, attemptID, out, optional...)
+	for i := 1; i < len(pieces); i++ {
+		piece := pieces[i]
+		optional = append(optional, jobs.Output{Ordinal: i, ObjectKey: dsts[i], Filename: piece.Role + "." + piece.Format, Format: piece.Format, SizeBytes: gotSizes[i], ContentType: piece.ContentType, Role: piece.Role})
 	}
-	extra := jobs.Output{
-		Ordinal:     1,
-		ObjectKey:   dsts[1],
-		Filename:    pieces[1].Role + ".json",
-		Format:      pieces[1].Format,
-		SizeBytes:   gotSizes[1],
-		ContentType: pieces[1].ContentType,
-		Role:        pieces[1].Role,
-	}
-	return h.jobsRepo.AcceptProtocol(ctx, tx, jobID, attemptID, out, extra)
+	return h.jobsRepo.AcceptProtocol(ctx, tx, jobID, attemptID, out, optional...)
 }
 
 // The approved manifest can change while a render is running. Honor only
@@ -1051,8 +1084,34 @@ func (h *Handler) removeUnnamedCopy(ctx context.Context, tx pgx.Tx, dst string) 
 
 const protocolDefaultOutputBytes int64 = 100 << 20
 
+// Use the same per-operation ceiling for the worker assignment and completion.
+func jobOutputLimit(operation, engine, target string) int64 {
+	limit := protocolOutputLimit(engine, target)
+	if operation == OptimizeOperation {
+		return min(limit, OptimizeByteLimit(target))
+	}
+	if operation == CutoutOperation {
+		return min(limit, MaxCutoutOutput)
+	}
+	if operation == DiagramOperation {
+		if target == "svg" {
+			return min(limit, 8<<20)
+		}
+		return min(limit, 16<<20)
+	}
+	if operation == TabularOperation {
+		return min(limit, MaxTableOutput)
+	}
+	if operation == DrawingOperation {
+		return min(limit, 16<<20)
+	}
+	return limit
+}
+
 func protocolOutputLimit(engine, target string) int64 {
 	switch engine {
+	case "antivirus":
+		return 4096
 	case convert.EngineCAD:
 		switch convert.NormalizeFormat(target) {
 		case "svg":
@@ -1066,7 +1125,7 @@ func protocolOutputLimit(engine, target string) int64 {
 		}
 	case convert.EngineAV:
 		switch convert.NormalizeFormat(target) {
-		case "mp4", "webm", "mp3", "wav", "m4a", "jpg", "png", "webp":
+		case "mp4", "mov", "mkv", "webm", "mp3", "wav", "m4a", "ogg", "jpg", "png", "webp":
 			return 2 << 30
 		default:
 			return protocolDefaultOutputBytes
@@ -1139,7 +1198,7 @@ func validMeasurementNulls(raw []byte) bool {
 	}
 }
 
-func verifyArtifact(rc io.ReadCloser, art completeArtifact, sourceFormat string, size int64) (bool, error) {
+func verifyArtifact(rc io.ReadCloser, art completeArtifact, operation, sourceFormat string, size int64) (bool, error) {
 	defer rc.Close()
 	sum := sha256.New()
 	if art.Role == jobs.OutputRoleMeasurements {
@@ -1160,6 +1219,14 @@ func verifyArtifact(rc io.ReadCloser, art completeArtifact, sourceFormat string,
 			return false, nil
 		}
 		sum.Write(raw)
+	} else if operation == OptimizeOperation && DataRoute(operation, sourceFormat, art.Format) == convert.EngineAV {
+		detected, stream, err := sniffOptimizedMedia(art.Format, io.LimitReader(rc, size+1))
+		if err != nil || detected != art.Format {
+			return false, err
+		}
+		if n, err := io.Copy(sum, stream); err != nil || n != size {
+			return false, err
+		}
 	} else if _, err := io.Copy(sum, rc); err != nil {
 		return false, err
 	}
@@ -1960,7 +2027,7 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 	}
 	preview := previewCapability(capabilityID)
 	cadDigest := capabilityID == "octoconv.render.cad" && (sess.ManifestSHA != "" || capabilityVersion >= 3)
-	if (preview || cadDigest) && sess.ManifestSHA != digest {
+	if (preview || cadDigest || IsDataCapability(capabilityID) || capabilityID == DrawingCapability || capabilityID == RepairCapability || IsCompareCapability(capabilityID) || capabilityID == TemplateCapability || capabilityID == PDFCapability || capabilityID == StoryboardCapability) && sess.ManifestSHA != digest {
 		wire := emptyPull(cancelIDs)
 		wire.Control.Drain = true
 		return claimDecision{wire: wire, emptyNow: true}, nil
@@ -1978,11 +2045,16 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 		skipped = []uuid.UUID{}
 	}
 	engine := ""
-	if capabilityID == ImagePDFCapability {
+	if capabilityID == ImagePDFCapability || capabilityID == DocParseCapability || capabilityID == AntivirusCapability {
 		if capabilityVersion != 1 || legacyEngine != nil || sess.ManifestSHA != digest {
 			return claimDecision{wire: emptyPull(cancelIDs), emptyNow: true}, nil
 		}
 		engine = convert.EngineImage
+		if capabilityID == DocParseCapability {
+			engine = convert.EngineDocument
+		} else if capabilityID == AntivirusCapability {
+			engine = "antivirus"
+		}
 	} else if legacyEngine != nil {
 		engine = *legacyEngine
 	}
@@ -2024,6 +2096,19 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
           -- not let it block lower priority work until the next sweep.
           AND protocol_deadline > now() + interval '5 seconds'
           AND NOT (id = ANY($5))
+          -- Filter before LIMIT. A reduced cap can leave more than one
+          -- pull's skip budget of oversized jobs ahead of eligible work.
+          -- Recheck under the job lock in optimizeBounds.
+          AND (jobs.operation IS DISTINCT FROM 'optimize' OR (
+              SELECT count(*) = 1 AND bool_and(
+                  i.ordinal = 0 AND i.format = jobs.source_format AND i.object_key <> ''
+                  AND i.size_bytes BETWEEN 1 AND LEAST(
+                      COALESCE(($8::jsonb ->> jobs.source_format)::bigint, 0),
+                      (SELECT upload_mib::bigint * 1048576 FROM server_settings WHERE singleton)
+                  )
+              )
+              FROM job_inputs i WHERE i.job_id = jobs.id
+          ))
 		  AND (
 		      step_id IS NULL OR (
 		          SELECT count(*) FROM worker_slot_holds h
@@ -2050,7 +2135,7 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 		  )
 		ORDER BY priority DESC, created_at, id
 		FOR UPDATE SKIP LOCKED
-		LIMIT 1`, capabilityID, capabilityVersion, budgets, fallbackSeconds, skipped, filterCap, engine).Scan(
+		LIMIT 1`, capabilityID, capabilityVersion, budgets, fallbackSeconds, skipped, filterCap, engine, h.optimizeLimits).Scan(
 		&jobID, &storedStep, &clientID, &targetFormat, &snapshotID, &attemptDeadline, &leaseExpires, &leaseOK, &linkExpires, &linkOK)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (!leaseOK || !linkOK)) {
 		return claimDecision{wire: emptyPull(cancelIDs)}, nil
@@ -2074,6 +2159,13 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 	var inputKey, inputFormat string
 	var inputOK bool
 	var sources []storedJobInput
+	ordered, usesOrdered := orderedPort(capabilityID, capabilityVersion, engine)
+	if capabilityID == AntivirusCapability && (snapshotID != nil || clientID != nil || outputFormat != "json") {
+		return claimDecision{skipID: jobID}, nil
+	}
+	if (capabilityID == PDFCapability || capabilityID == TemplateCapability || IsCompareCapability(capabilityID)) && (!usesOrdered || snapshotID != nil) {
+		return deferOrderedClaim(ctx, tx, jobID, capabilityID)
+	}
 	archiveInputs := engine == convert.EngineArchive
 	tectonicInputs := engine == convert.EngineTectonic
 	if snapshotID != nil {
@@ -2125,6 +2217,11 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 		}
 		var err error
 		switch {
+		case usesOrdered:
+			sources, inputOK, err = ordered.load(ctx, tx, jobID)
+			if inputOK {
+				inputKey, inputFormat = sources[0].Key, sources[0].Format
+			}
 		case archiveInputs:
 			sources, inputOK, err = loadArchiveSources(ctx, tx, jobID)
 			if inputOK {
@@ -2142,6 +2239,9 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 			return claimDecision{}, err
 		}
 		if !inputOK {
+			if usesOrdered {
+				return deferOrderedClaim(ctx, tx, jobID, capabilityID)
+			}
 			return claimDecision{skipID: jobID}, nil
 		}
 	}
@@ -2166,8 +2266,8 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 		return claimDecision{wire: emptyPull(cancelIDs)}, nil
 	}
 	var earlyOpts, previewRaw []byte
-	var earlyEngine string
-	if err := tx.QueryRow(ctx, `SELECT options, engine, preview FROM jobs WHERE id = $1`, jobID).Scan(&earlyOpts, &earlyEngine, &previewRaw); err != nil {
+	var earlyEngine, jobOperation string
+	if err := tx.QueryRow(ctx, `SELECT options, engine, preview, operation FROM jobs WHERE id = $1`, jobID).Scan(&earlyOpts, &earlyEngine, &previewRaw, &jobOperation); err != nil {
 		return claimDecision{}, fmt.Errorf("read job options: %w", err)
 	}
 	// The catalog may have been narrowed since admission, including on a
@@ -2185,13 +2285,94 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 	if err != nil {
 		return claimDecision{}, err
 	}
-	if capabilityID == ImagePDFCapability {
+	if capabilityID == AntivirusCapability {
+		isolated := earlyEngine == "antivirus" && inputFormat == "file" && inputKey == "scan-staging/"+jobID.String()
+		if !isolated || earlyExtracting || !validScanOptions(parameterSchema, earlyOpts) {
+			return claimDecision{skipID: jobID}, nil
+		}
+	}
+	if IsDataCapability(capabilityID) || IsDataOperation(jobOperation) {
+		match := Match{CapabilityID: capabilityID, CapabilityVersion: capabilityVersion, ClientOperation: jobOperation, LegacyOperation: jobOperation, LegacyEngine: engine}
+		params, err := assignmentParameters(earlyOpts)
+		if err != nil || snapshotID != nil || earlyExtracting || earlyEngine != engine || !match.MatchesDataPair(jobOperation, inputFormat, outputFormat) || !dataAssignmentOK(jobOperation, inputFormat, outputFormat, params, parameterSchema) {
+			return claimDecision{skipID: jobID}, nil
+		}
+	}
+	var optimizeLimit int64
+	if jobOperation == OptimizeOperation {
+		sourceBytes, limit, err := h.optimizeBounds(ctx, tx, jobID, sess.ID, inputFormat)
+		if err != nil {
+			return claimDecision{}, err
+		}
+		if sourceBytes == 0 {
+			return claimDecision{skipID: jobID}, nil
+		}
+		optimizeLimit = limit
+	}
+	if (capabilityID == DrawingCapability) != (jobOperation == DrawingOperation) {
+		return claimDecision{skipID: jobID}, nil
+	}
+	if capabilityID == DrawingCapability {
+		params, err := assignmentParameters(earlyOpts)
+		if err != nil || snapshotID != nil || earlyExtracting || earlyEngine != convert.EngineCAD || engine != earlyEngine || capabilityVersion != 1 ||
+			!DrawingPair(inputFormat, outputFormat) || len(params) > 0 && !ValidDrawingOptions(inputFormat, params) {
+			return claimDecision{skipID: jobID}, nil
+		}
+	}
+	if capabilityID == RepairCapability {
+		params, err := assignmentParameters(earlyOpts)
+		if err != nil || snapshotID != nil || earlyExtracting || earlyEngine != convert.EngineCAD || engine != earlyEngine || capabilityVersion != 1 ||
+			!RepairPair(inputFormat, outputFormat) || len(params) > 0 && !ValidRepairOptions(params) {
+			return claimDecision{skipID: jobID}, nil
+		}
+	}
+	if IsCompareCapability(capabilityID) {
+		params, err := assignmentParameters(earlyOpts)
+		if err != nil || earlyExtracting || earlyEngine != engine || !compareRoute(capabilityID, inputFormat, outputFormat) || len(params) > 0 && !ValidCompareOptionsFor(inputFormat, params) {
+			return deferOrderedClaim(ctx, tx, jobID, capabilityID)
+		}
+	}
+	if capabilityID == TemplateCapability {
+		params, err := assignmentParameters(earlyOpts)
+		if err != nil || earlyExtracting || earlyEngine != engine || !TemplatePair(inputFormat, outputFormat) || len(params) > 0 {
+			return deferOrderedClaim(ctx, tx, jobID, capabilityID)
+		}
+	}
+	if capabilityID == PDFCapability {
+		invalid := earlyExtracting || earlyEngine != engine || !PDFPair(inputFormat, outputFormat)
+		if invalid || !pdfAssignmentOK(earlyOpts, parameterSchema, outputFormat, len(sources)) {
+			return deferOrderedClaim(ctx, tx, jobID, capabilityID)
+		}
+	}
+	if capabilityID == StoryboardCapability {
+		raw := earlyOpts
+		if earlyExtracting && earlyEx.Phase == "convert" {
+			raw = pairParameters(earlyEx)
+		}
+		params := map[string]any{}
+		if len(raw) > 0 && string(raw) != "null" {
+			var err error
+			params, err = convert.ParseStoryboardOpts(raw)
+			if err != nil {
+				return claimDecision{skipID: jobID}, nil
+			}
+		}
+		if capabilityVersion != 1 || engine != convert.EngineAV || earlyEngine != engine ||
+			!StoryboardPair(inputFormat, outputFormat) || ValidateParameters(parameterSchema, params) != nil {
+			return claimDecision{skipID: jobID}, nil
+		}
+	}
+	if capabilityID == ImagePDFCapability || capabilityID == DocParseCapability {
 		raw := earlyOpts
 		if earlyExtracting && earlyEx.Phase == "convert" {
 			raw = pairParameters(earlyEx)
 		}
 		params, err := assignmentParameters(raw)
-		if earlyEngine != convert.EngineImage || inputFormat != "png" || outputFormat != "pdf" || err != nil || len(params) != 0 {
+		validPair := ImagePDFPair(convert.OperationConvert, inputFormat, outputFormat)
+		if capabilityID == DocParseCapability {
+			validPair = DocParsePair(convert.OperationConvert, inputFormat, outputFormat)
+		}
+		if earlyEngine != engine || !validPair || err != nil || len(params) != 0 {
 			return claimDecision{skipID: jobID}, nil
 		}
 	}
@@ -2313,6 +2494,13 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 			Role: role, Ordinal: 1, Format: "json", Href: url,
 		})
 	}
+	if IsCompareCapability(capabilityID) {
+		url, err := h.store.PresignPut(ctx, storage.AttemptOutputKey(attemptID, 2), putTTL)
+		if err != nil {
+			return claimDecision{}, fmt.Errorf("presign comparison preview: %w", err)
+		}
+		outputs = append(outputs, fileLinkWire{Role: jobs.OutputRolePreview, Ordinal: 2, Format: "png", Href: url})
+	}
 	if packOutputsAreZip(jobEngine, snapshotID, optsRaw) {
 		outputFormat = "zip"
 		if len(outputs) > 0 {
@@ -2377,8 +2565,15 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 		})
 	}
 	extensions := cadCacheExtensions(sess.ID, clientID, capabilityID, capabilityVersion, inputFormat, outputFormat)
+	if capabilityID == TemplateCapability {
+		extensions = templateExtensions(sources)
+	}
 	if len(previewRaw) > 0 && snapshotID == nil && !extracting && len(outputs) == 1 && extensions == nil {
 		extensions = h.previewLinks(ctx, attemptID, previewRaw, putTTL)
+	}
+	maxOut := jobOutputLimit(jobOperation, engine, outputFormat)
+	if jobOperation == OptimizeOperation {
+		maxOut = min(maxOut, optimizeLimit)
 	}
 	return claimDecision{
 		attemptID: attemptID,
@@ -2393,7 +2588,7 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 				CapabilityVersion: capabilityVersion,
 				AttemptDeadline:   attemptDeadline.UTC().Format(time.RFC3339Nano),
 				LeaseExpiresAt:    leaseExpires.UTC().Format(time.RFC3339Nano),
-				Limits:            assignmentLimits{MaxOutputBytes: int(protocolOutputLimit(engine, outputFormat))},
+				Limits:            assignmentLimits{MaxOutputBytes: int(maxOut)},
 				Parameters:        parameters,
 				Extensions:        extensions,
 				Inputs:            inputLinks,
@@ -2405,7 +2600,7 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 }
 
 func claimSecondaryOutputRole(ctx context.Context, tx pgx.Tx, engine, capability string, version int) (string, error) {
-	if engine == convert.EngineProbe {
+	if engine == convert.EngineProbe || (engine == convert.EngineCAD && (IsCompareCapability(capability) || capability == RepairCapability || capability == DrawingCapability) && version == 1) {
 		return jobs.OutputRoleReport, nil
 	}
 	if engine != convert.EngineCAD || capability != "octoconv.render.cad" || (version != 2 && version != 3) {
@@ -2519,6 +2714,9 @@ func (h *Handler) attemptBudgetArgs() (string, int64) {
 			}
 		}
 	}
+	// The scanner has its own intake deadline and must never inherit
+	// a short image conversion timeout.
+	seconds["antivirus"] = ScanAttemptSeconds
 	raw, err := json.Marshal(seconds)
 	if err != nil {
 		return "{}", fallback

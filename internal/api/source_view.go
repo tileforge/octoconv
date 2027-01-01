@@ -16,6 +16,7 @@ import (
 	"github.com/tileforge/octoconv/internal/errcode"
 	"github.com/tileforge/octoconv/internal/jobs"
 	"github.com/tileforge/octoconv/internal/storage"
+	"github.com/tileforge/octoconv/internal/workerproto"
 )
 
 const maxViewSourceBytes = 64 << 20
@@ -79,6 +80,7 @@ func (s *Server) viewInput(w http.ResponseWriter, r *http.Request, media bool) (
 		writeError(w, 500, errcode.InternalError, "failed to load job")
 		return jobs.Input{}, false
 	}
+	repair := job.Operation == workerproto.RepairOperation && job.SourceFormat == "stl" && job.TargetFormat == "stl" && job.Engine == convert.EngineCAD
 	isText := textSource(job.SourceFormat)
 	isDocument := sheetSource(job.SourceFormat) || job.SourceFormat == "epub"
 	switch job.SourceFormat {
@@ -93,7 +95,7 @@ func (s *Server) viewInput(w http.ResponseWriter, r *http.Request, media bool) (
 			return jobs.Input{}, false
 		}
 	default:
-		if (!isText && !isDocument) || media {
+		if (!isText && !isDocument && !repair) || media {
 			sourceMissing(w)
 			return jobs.Input{}, false
 		}
@@ -108,7 +110,7 @@ func (s *Server) viewInput(w http.ResponseWriter, r *http.Request, media bool) (
 		return jobs.Input{}, false
 	}
 	in := inputs[0]
-	if in.SizeBytes <= 0 || ((media || isText || isDocument) && (in.Format != job.SourceFormat || in.Filename == "" ||
+	if in.SizeBytes <= 0 || ((media || isText || isDocument || repair) && (in.Format != job.SourceFormat || in.Filename == "" ||
 		in.ObjectKey != storage.InputKey(id, 0, in.Filename))) {
 		sourceMissing(w)
 		return jobs.Input{}, false

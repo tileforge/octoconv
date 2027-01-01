@@ -1,0 +1,25 @@
+{
+  "capabilities": [
+    {
+      "id": "octoconv.optimize.image",
+      "version": 1,
+      "legacy": {"operation": "optimize", "engine": "image"},
+      "client_operation": "optimize",
+      "inputs": [{"role": "source", "min": 1, "max": 1}],
+      "outputs": [{"role": "primary", "min": 1, "max": 1}],
+      "parameter_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mode": {"type": "string", "enum": ["lossless", "lossy"], "default": "lossless", "description": "PNG supports only lossless optimization."},
+          "quality": {"type": "integer", "minimum": 1, "maximum": 100, "description": "JPEG and WebP in lossy mode only. Defaults to 80."}
+        }
+      },
+      "formats": [
+        {"from": "jpg", "to": "jpg"},
+        {"from": "png", "to": "png"},
+        {"from": "webp", "to": "webp"}
+      ]
+    }
+  ]
+}

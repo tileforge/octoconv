@@ -71,7 +71,7 @@ jobs:
       - name: Check conversion and render previews through Standalone
         if: >-
           github.event_name == 'pull_request' && matrix.arch == 'amd64' &&
-          contains(fromJSON('["worker-cad","worker-caddraw","worker-imagepdf","worker-image","worker-document","worker-html","worker-av","worker-ocr","worker-pandoc","worker-tectonic"]'), matrix.image)
+          contains(fromJSON('["worker-cad","worker-caddraw","worker-imagepdf","worker-docparse","worker-tabular","worker-diagram","worker-image","worker-image-cutout","worker-document","worker-html","worker-av","worker-ocr","worker-pandoc","worker-tectonic"]'), matrix.image)
         run: bash scripts/preview-check.sh "$IMAGE" "$ARCH"
       - name: Export tested image for the release job
         if: github.event_name == 'release'

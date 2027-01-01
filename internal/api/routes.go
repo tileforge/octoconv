@@ -68,7 +68,10 @@ func (s *Server) Routes() chi.Router {
 			r.Put("/{user_id}/access", s.handleUserAccess)
 			r.Post("/{user_id}/password", s.handleResetUserPassword)
 		})
+		r.Get("/scan/{id}", s.handleScanReport)
+		r.Get("/scan", s.handleScan)
 		r.Post("/jobs", s.handleCreateJob)
+		r.Post("/jobs/sync", s.handleSyncJob)
 		r.Post("/jobs/archive", s.handleArchive)
 		// POST /v1/inspect (Plan 58-07, INSP-01..INSP-06): a dedicated
 		// sub-group so this route carries an extra layer the rest of
@@ -95,6 +98,7 @@ func (s *Server) Routes() chi.Router {
 		// shared pool) this move preserves unchanged.
 		r.Group(func(r chi.Router) {
 			r.Use(s.inspectRateLimit())
+			r.Post("/scan", s.handleScan)
 			r.Post("/inspect", s.handleInspect)
 		})
 		r.Group(func(r chi.Router) {
@@ -112,6 +116,7 @@ func (s *Server) Routes() chi.Router {
 			r.Delete("/library/{file_id}", s.deleteLibrary)
 
 		})
+		r.With(s.previewGate).Get("/files/{file_id}/preview", s.handleDynamicPreview)
 		r.Post("/library/{file_id}/jobs", s.handleRepeat)
 		r.Get("/jobs", s.handleListJobs)
 		r.Get("/jobs/{id}", s.handleGetJob)
@@ -170,6 +175,9 @@ func (s *Server) Routes() chi.Router {
 			r.Use(s.requireOperator)
 			r.Get("/", s.handleServerSettings)
 			r.Put("/", s.handleSaveServerSettings)
+			r.Get("/previews", s.handlePreviewSettings)
+			r.Put("/previews", s.handleChangePreviews)
+			r.Post("/previews/clear", s.handleChangePreviews)
 		})
 		r.Route("/system/queue", func(r chi.Router) {
 			r.Use(s.requireOperations)
@@ -222,6 +230,8 @@ func (s *Server) Routes() chi.Router {
 			r.Use(s.requireClientAdmin)
 			r.Get("/", s.handleSystemClients)
 			r.Post("/", s.handleCreateClient)
+			r.Get("/{client_id}/antivirus", s.handleClientAntivirus)
+			r.Put("/{client_id}/antivirus", s.handleClientAntivirus)
 			r.Put("/{client_id}/access", s.handleClientAccess)
 			r.Get("/{client_id}/active-jobs", s.handleClientActiveJobs)
 			r.Get("/{client_id}/usage", s.handleClientUsage)

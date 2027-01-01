@@ -46,6 +46,7 @@ type Handler struct {
 	store                       objectStore
 	imageAttemptBudget          time.Duration
 	engineBudgets               map[string]time.Duration
+	optimizeLimits              map[string]int64
 	progressDeliverer           progressDeliverer
 	progressSecret              []byte
 	progressTimeout             time.Duration
@@ -64,7 +65,9 @@ type objectStore interface {
 
 // NewHandler returns a handler bound to the catalog, the object store, and the image attempt budget.
 func NewHandler(repo *Repo, jobsRepo *jobs.Repo, store objectStore, imageAttemptBudget time.Duration) *Handler {
-	return &Handler{repo: repo, jobsRepo: jobsRepo, store: store, imageAttemptBudget: imageAttemptBudget}
+	h := &Handler{repo: repo, jobsRepo: jobsRepo, store: store, imageAttemptBudget: imageAttemptBudget}
+	h.SetOptimizeLimits(nil)
+	return h
 }
 
 // SetRotationDir points at the issuer-controlled manifests volume. Workers

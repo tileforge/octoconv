@@ -76,7 +76,10 @@ Choose the profiles on the first install. The second example writes
 The same flag works with the download command. Existing settings are
 preserved. To change the selection later, edit that file following
 [Choose more workers](#choose-more-workers). The optional `ui` profile
-requires [UI source, registry access or a local UI image](#web-workspace).
+uses the [pinned UI source](#build-the-operator-ui-locally) on a fresh
+installer-managed deployment. This requires Git read access to the private
+UI repository. For registry-only access or a custom image,
+[configure the image first](#use-a-released-or-prebuilt-image).
 
 The command waits for Core and a fresh heartbeat from a ready session for
 each selected worker role, then reports the local addresses. Use `--timeout 600` for a longer
@@ -192,7 +195,17 @@ In a new dedicated Core checkout run
 mise run up:ui
 ```
 
-This starts the UI and the default ZIP worker. To include additional roles,
+This starts the UI and the default ZIP worker. On a first install,
+`./octoconv install --profiles ui` and a shell setting of
+`COMPOSE_PROFILES=ui` select the same source overlay. The installer saves
+the selection in `.env`. This default applies when there are no existing
+project containers or persistent volumes, no installer state or `.env`
+and no explicit `COMPOSE_FILE`, `COMPOSE_ENV_FILES`,
+`COMPOSE_PATH_SEPARATOR` or `OCTOCONV_UI_IMAGE`. Existing installs and updates keep their settings.
+The pinned UI version and tested Core commit are checked against the
+UI package, lockfile and Standalone fixture before a new image is built.
+
+To include additional roles,
 choose them on the first install, for example
 `mise run up:ui -- --profiles image,image-render,av,av-render,cad --timeout 600`.
 The equivalent command without mise is
@@ -239,7 +252,12 @@ remove just the source overlay and run `mise run up`.
 
 ### Use a released or prebuilt image
 
-The plain `ui` profile serves [OctoConv UI v0.4.0](https://github.com/tileforge/octoconv-ui/releases/tag/v0.4.0).
+Direct Compose and installations configured without `ui-source.yaml` use
+the registry image pinned in [compose.yaml](compose.yaml) unless you set
+`OCTOCONV_UI_IMAGE`. To select this mode on a new install, create
+`deploy/standalone/.env` before running `mise run up`. The currently
+published [UI v0.4.0](https://github.com/tileforge/octoconv-ui/releases/tag/v0.4.0)
+has fewer workspace features than the source candidate.
 
 Use `docker login ghcr.io` with an account that can read the UI package
 or select a local image as described below.
@@ -527,8 +545,17 @@ the issuer.
 COMPOSE_PROFILES=image,cad
 ```
 
-Run `docker compose up -d --build` after a change. The archive worker is always
-included. The optional profiles use these capabilities.
+Changing profiles can restart Core. Schedule a maintenance window, stop new
+submissions, [pause active roles](#pause-for-maintenance) and wait for running
+jobs to finish. From `deploy/standalone`, apply the saved list in a subshell
+so any exported `COMPOSE_PROFILES` does not override it.
+
+```sh
+(unset COMPOSE_PROFILES && docker compose up -d --build)
+```
+
+Check worker sessions and resume only the roles you paused. The archive
+worker is always included. The optional profiles use these capabilities.
 
 | Profile | Operations |
 |---|---|
@@ -536,20 +563,46 @@ included. The optional profiles use these capabilities.
 | `imagepdf` | A single PNG image to a one-page PDF |
 | `image-render` | PNG preview of JPG, PNG, WebP, HEIC and TIFF images |
 | `av-render` | Frame from an MP4, MOV, AVI, MKV or WebM video |
+| `av-storyboard` | [Video contact sheets, automatic posters and timestamp maps](../../docs/API.md#video-storyboards) |
+| `document-template` | [Fill Word templates from JSON and optional images](../../docs/API.md#word-templates) |
+| `document-pdf` | [Merge PDFs, extract, split or rotate pages](../../docs/API.md#pdf-tools) |
 | `document-render` | Preview of DOCX, ODT, XLSX, ODS, PPTX and ODP |
 | `html-render` | HTML page preview |
 | `ocr-render` | PDF page preview without text recognition |
 | `pandoc-render` | Preview of Markdown, reStructuredText, Org and EPUB |
 | `tectonic-render` | LaTeX preview, including supporting files |
 | `document` | LibreOffice conversions between Office and OpenDocument formats and PDF export |
+| `caddraw-diff` | [Compare two PDF sheets or DXF drawings](../../docs/API.md#compare-drawings) |
+| `cad-drawing` | [Generate dimensioned PDF or SVG sheets from STEP, IGES or STL](../../docs/API.md#create-a-drawing-sheet) |
+| `cad-repair` | [Repair STL meshes and report remaining defects](../../docs/API.md#repair-an-stl-mesh) |
+| `cad-diff` | [Compare two STEP revisions and inspect changed volumes](../../docs/API.md#compare-step-revisions) |
 | `cad` | Four independent workers for 3D conversion, 3D previews, drawing conversion and drawing previews |
 | `audio` | Local transcription with the worker's packaged model |
 | `av` | Audio and video conversion |
+| `av-optimize` | [Optimize MP4, MOV, MKV, WebM, MP3, M4A and OGG](../../docs/API.md#file-optimization) in their original format. The default copies streams without re-encoding. |
 | `ocr` | Text recognition |
+| `ocr-searchable` | [Make scanned PDFs and images searchable](../../docs/API.md#searchable-pdf) |
+| `image-optimize` | [Optimize JPEG, PNG and WebP](../../docs/API.md#file-optimization) in their original format |
+| `document-optimize` | [Optimize PDFs](../../docs/API.md#file-optimization) locally with qpdf |
+| `image-cutout` | [Remove an image background locally](../../docs/API.md#background-removal) with the optional IS-Net image. A separate container uses up to 3 GiB. |
+| `diagram` | [Render Mermaid, PlantUML and Graphviz as SVG or PNG](../../docs/API.md#diagram-rendering) |
+| `tabular` | [Convert CSV, XLSX, JSON and Parquet tables](../../docs/API.md#table-conversion) |
+| `antivirus` | [Local ClamAV scanning, optional or required per client](../../docs/API.md#antivirus) |
+| `docparse` | PDF to Markdown and structured JSON with Russian and English OCR |
 | `html` | HTML to PDF |
 | `pandoc` | Document format conversion |
 | `probe` | Content sanitization |
 | `tectonic` | LaTeX to PDF |
+
+Enable `docparse` for [Docling PDF conversion](https://github.com/tileforge/octoconv-worker-docparse).
+It has a separate worker identity and shares the document quota and timeout.
+It works without the LibreOffice or OCR profiles. A fresh installation can use
+`./octoconv install --profiles ui,docparse --timeout 900`. For an existing
+installation append `docparse` to its profile list and keep all existing settings.
+The image build fetches CPU packages and checksum-verified models. Allow
+space for the image and a 6 GiB container memory limit. The parser requires
+Linux Landlock ABI 3 or newer and seccomp. The first-page preview is optional.
+See [supported document outputs](../../docs/FORMATS.md#pdf-document-structure).
 
 Document and ImagePDF are independent of the `image` profile. For both
 workers set `COMPOSE_PROFILES=document,imagepdf` and rebuild. The Document
@@ -557,6 +610,20 @@ worker requires Linux Landlock ABI 3 or newer. Keep the two temporary
 filesystems private to each Document container. The startup check must
 successfully render a sample and verify denied access outside the job.
 Webhook delivery remains a separate service.
+
+DocParse appears in conversion discovery and workflows after a live session
+matches the current manifest. Starting a new installation without a ready
+parser leaves the two pairs unavailable.
+
+Before downgrading to a Core without DocParse support, stop new submissions
+and workflow triggers, then drain all pending DocParse jobs and workflow
+steps while the current Core is still running. Run
+`docker compose exec -T core octoconv worker disable docparse`. Verify disabled
+dispatch with `octoconv worker status docparse` inside Core and confirm both
+pairs are absent from `GET /v1/formats`. Stop every DocParse replica and
+remove the profile with the current installer before changing Core versions.
+An older Core cannot enforce the document quota for this capability or
+disable a persisted approval by removing an unknown profile.
 
 ImagePDF requires the approved `octoconv.convert.imagepdf` manifest.
 Standalone runs admission and scheduling in the same Core container, so
@@ -1020,3 +1087,25 @@ to check the expanded Compose configuration. With `DATABASE_URL` pointing
 to a disposable PostgreSQL database, `go test -tags=integration
 ./internal/workerproto -run '^TestStandaloneCatalog$'` tests all approvals and
 conflicts. The protocol test suite resets worker tables in that database.
+
+## Antivirus profile
+
+Add `antivirus` to `COMPOSE_PROFILES` in the installation's `.env` and
+run the normal update. The installer also offers this profile on first
+setup. Allow time and outbound HTTPS and DNS for FreshClam's first database
+download. FreshClam uses a dedicated network and writable database volume.
+The scanner has networking disabled and reads that volume through a read-only
+mount. Only the protocol worker has mTLS credentials. The scanner socket
+is shared privately between the worker and clamd.
+
+Check `docker compose ps antivirus antivirus-updates antivirus-daemon` and
+the FreshClam logs before changing policies. Allow up to 4 GiB for clamd
+during reloads. A database older than 72 hours blocks mandatory intake.
+Confirm a report on a normal file using optional mode before enabling
+required mode. If a worker is stopped, clients in required mode cannot
+upload files until the worker returns or an operator changes the policy.
+
+A negative report has limits. ClamAV inspects supported formats within
+configured limits. It may not recognize every threat or unsupported nested
+format. Keep normal file validation, decompression limits and isolation
+enabled. See [client policy and scan reports](../../docs/API.md#antivirus).

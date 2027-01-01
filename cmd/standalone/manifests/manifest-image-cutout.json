@@ -1,0 +1,63 @@
+{
+  "capabilities": [
+    {
+      "id": "octoconv.cutout.image",
+      "version": 1,
+      "legacy": {
+        "operation": "cutout",
+        "engine": "image"
+      },
+      "client_operation": "cutout",
+      "inputs": [
+        {
+          "role": "source",
+          "min": 1,
+          "max": 1
+        }
+      ],
+      "outputs": [
+        {
+          "role": "primary",
+          "min": 1,
+          "max": 1
+        }
+      ],
+      "parameter_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "background": {
+            "type": "string",
+            "pattern": "^(transparent|white|#[0-9a-fA-F]{6})$"
+          }
+        }
+      },
+      "formats": [
+        {
+          "from": "jpg",
+          "to": "png"
+        },
+        {
+          "from": "jpg",
+          "to": "webp"
+        },
+        {
+          "from": "png",
+          "to": "png"
+        },
+        {
+          "from": "png",
+          "to": "webp"
+        },
+        {
+          "from": "webp",
+          "to": "png"
+        },
+        {
+          "from": "webp",
+          "to": "webp"
+        }
+      ]
+    }
+  ]
+}

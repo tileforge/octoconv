@@ -149,6 +149,15 @@ func cadProtocolJob(engine, operation, capabilityID string, capabilityVersion in
 	if engine != convert.EngineCAD {
 		return false
 	}
+	if operation == workerproto.DrawingOperation {
+		return capabilityID == workerproto.DrawingCapability && capabilityVersion == 1
+	}
+	if operation == workerproto.RepairOperation {
+		return capabilityID == workerproto.RepairCapability && capabilityVersion == 1
+	}
+	if operation == workerproto.CompareOperation {
+		return workerproto.IsCompareCapability(capabilityID) && capabilityVersion == 1
+	}
 	if len(opts) == 0 {
 		return operation == convert.OperationConvert || operation == convert.OperationRender
 	}
@@ -163,10 +172,34 @@ func cadProtocolJob(engine, operation, capabilityID string, capabilityVersion in
 	return capabilityVersion == 3
 }
 
-// handleCreateJob accepts a multipart upload (fields: file, target), validates
-// the conversion pair before touching storage, uploads the input to S3, records
-// the job in Postgres (queued) and enqueues the conversion task.
+// A normal upload answers inside its intake slot. Waiting endpoints capture
+// the admission instead and release the multipart form before polling.
+type admittedJob struct {
+	id       uuid.UUID
+	workflow bool
+	response map[string]any
+	reply    func(http.ResponseWriter, admittedJob)
+}
+
+func respondAdmission(w http.ResponseWriter, job admittedJob) {
+	if job.id == uuid.Nil {
+		return
+	}
+	resp := job.response
+	if job.workflow {
+		writeJSON(w, http.StatusCreated, resp)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, resp)
+}
+
 func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
+	s.admitJob(w, r, &admittedJob{reply: respondAdmission})
+}
+
+// admitJob validates the conversion pair before touching storage, uploads
+// the input to S3, records the job in Postgres and dispatches the work.
+func (s *Server) admitJob(w http.ResponseWriter, r *http.Request, accepted *admittedJob) {
 	ctx := r.Context()
 	rc, start := s.armIntakeDeadline(w)
 
@@ -193,6 +226,9 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		dropMultipartForm(r)
 		<-s.createIntakeSem
 	}()
+	if accepted.reply != nil {
+		defer func() { accepted.reply(w, *accepted) }()
+	}
 
 	uploadLimit, allowed := s.jobAdmission(w, ctx)
 	if !allowed {
@@ -214,6 +250,9 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !s.scanIntake(w, r) {
+		return
+	}
 	if len(r.FormValue(formFieldCallbackURL)) > maxCallbackURLBytes {
 		writeError(w, http.StatusUnprocessableEntity, errcode.PayloadTooLarge, "callback_url field too large")
 		return
@@ -256,16 +295,16 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.FormValue(formFieldWorkflow) != "" {
-		s.admitWorkflow(w, r, operation, correlationID)
+		s.admitWorkflow(w, r, accepted, operation, correlationID)
 		return
 	}
 
 	if operation == convert.OperationArchive {
-		s.createArchiveJob(w, r, correlationID)
+		s.createArchiveJob(w, r, accepted, correlationID)
 		return
 	}
 	if r.FormValue(formFieldSource) != "" {
-		s.createExtractionJob(w, r, operation, correlationID)
+		s.createExtractionJob(w, r, accepted, operation, correlationID)
 		return
 	}
 
@@ -364,6 +403,28 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		presetVer = p.Version
 	}
 
+	if operation == workerproto.OptimizeOperation && workerproto.DataPair(operation, source, target) {
+		if limit := s.optimizeLimit(source, uploadLimit); header.Size > limit {
+			message := "optimization input exceeds the size limit"
+			if limit == workerproto.MaxOptimizeBytes {
+				message = "optimization input exceeds 100 MiB"
+			}
+			writeError(w, 413, errcode.PayloadTooLarge, message)
+			return
+		}
+	}
+	if operation == workerproto.CutoutOperation && header.Size > workerproto.MaxCutoutBytes {
+		writeError(w, 413, errcode.PayloadTooLarge, "cutout input exceeds 16 MiB")
+		return
+	}
+	if operation == workerproto.DiagramOperation && header.Size > workerproto.MaxDiagramBytes {
+		writeError(w, 413, errcode.PayloadTooLarge, "diagram input exceeds 256 KiB")
+		return
+	}
+	if operation == workerproto.TabularOperation && header.Size > workerproto.MaxTableBytes {
+		writeError(w, 413, errcode.PayloadTooLarge, "table input exceeds 16 MiB")
+		return
+	}
 	// latexPrefix holds the validated sniff window for a declared-latex upload,
 	// read ONCE below and used twice: for the content check that sets
 	// detected == "latex", and for the tex-package admission gate after the
@@ -499,6 +560,33 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		// just because the extension claims md/rst/org.
 		detected = source
 	}
+	if detected == "" && operation == workerproto.DiagramOperation {
+		window, readErr := readSniffWindow(file, header.Size)
+		if readErr != nil {
+			writeError(w, 400, errcode.InvalidRequest, "unreadable diagram")
+			return
+		}
+		if prefix, text := convert.ValidateSniffPrefix(window, header.Size); text && diagramText(source, prefix) {
+			detected = source
+		}
+	}
+	if detected == "" && operation == workerproto.TabularOperation {
+		switch source {
+		case "parquet":
+			if parquetFile(file, header.Size) {
+				detected = source
+			}
+		case "csv", "json":
+			window, readErr := readSniffWindow(file, header.Size)
+			if readErr != nil {
+				writeError(w, 400, errcode.InvalidRequest, "unreadable table")
+				return
+			}
+			if prefix, text := convert.ValidateSniffPrefix(window, header.Size); text && tableText(source, prefix, int64(len(window)) < header.Size) {
+				detected = source
+			}
+		}
+	}
 	if detected == "" && convert.IsCADDeclared(source) {
 		if head, tail, cerr := convert.ReadCADWindows(file, header.Size); cerr == nil {
 			res := convert.SniffCADWindows(head, tail, header.Size, source)
@@ -611,7 +699,7 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	// points at GET /v1/formats for the current list -- it does not itself
 	// enumerate operations, which stays the responsibility of that
 	// authenticated endpoint (T-57-16).
-	if !convert.Default.IsKnownOperation(operation) {
+	if !workerproto.IsDataOperation(operation) && operation != workerproto.DrawingOperation && operation != workerproto.RepairOperation && operation != workerproto.CompareOperation && operation != workerproto.TemplateOperation && operation != convert.OperationPDF && operation != convert.OperationStoryboard && !convert.Default.IsKnownOperation(operation) {
 		writeError(w, http.StatusUnprocessableEntity, errcode.UnsupportedOperation,
 			"unsupported operation: "+operation+" -- see GET /v1/formats for supported operations")
 		return
@@ -703,7 +791,19 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	// ONLY ENGINES THAT CAN USE ATTACHMENTS ACCEPT THEM. Silently ignoring the
 	// extra parts would upload bytes the client is charged for, into a job that
 	// cannot read them, and return 202 -- a success for work not done.
-	if len(attachments) > 0 && !convert.EngineTakesMultipleInputs(engine) {
+	if workerproto.IsDataOperation(operation) && (len(attachments) > 0 || len(r.MultipartForm.File) > 1) {
+		writeError(w, 422, errcode.InvalidRequest, "expected one source file")
+		return
+	}
+	policy, ordered := match.OrderedInputs()
+	if match.CapabilityID == workerproto.DrawingCompareCapability {
+		policy.Format = detected
+	}
+	if ordered && (len(attachments)+1 > policy.Max || len(attachments)+1 < policy.Min) {
+		writeError(w, 422, errcode.InvalidRequest, "invalid number of input files")
+		return
+	}
+	if len(attachments) > 0 && !ordered && !convert.EngineTakesMultipleInputs(engine) {
 		log.Printf("content validation rejected: client_id=%s filename=%q reason=multiple_inputs engine=%s parts=%d", client.ID, filename, engine, len(attachments)+1)
 		writeError(w, http.StatusUnprocessableEntity, errcode.InvalidRequest,
 			"this conversion accepts a single file")
@@ -730,13 +830,30 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	// becomes a file on disk in the worker.
 	names := map[string]bool{filename: true}
 	totalBytes := header.Size
-	for _, a := range attachments {
+	for i, a := range attachments {
 		name, nerr := jobs.SafeInputFilename(rawPartFilename(a))
 		if nerr != nil {
 			log.Printf("content validation rejected: client_id=%s reason=unsafe_filename filename=%q", client.ID, a.Filename)
 			writeError(w, http.StatusBadRequest, errcode.InvalidRequest,
 				"an attached file has a name this service cannot use: send a plain file name")
 			return
+		}
+		if ordered {
+			if match.MatchesTemplate() {
+				if names[name] || !validTemplatePart(a, policy.FormatAt(i+1, name)) {
+					writeError(w, 422, errcode.InvalidRequest, "expected a JSON object and optional uniquely named PNG or JPEG files")
+					return
+				}
+				names[name] = true
+				totalBytes += a.Size
+				continue
+			}
+			if !validOrderedPart(a, policy.Format) {
+				writeError(w, 422, errcode.InvalidRequest, "invalid file in ordered input")
+				return
+			}
+			totalBytes += a.Size
+			continue
 		}
 		if jobs.WorkerOwnedName(name) {
 			// The worker does not keep the document's name: it downloads
@@ -766,6 +883,10 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	// The ceiling applies to the TOTAL, and it has to: the tex timeout is
 	// derived from source size (64-05), so a project split across five parts
 	// costs what its bytes cost regardless of how they arrived.
+	if ordered && totalBytes > policy.MaxBytes {
+		writeError(w, 413, errcode.PayloadTooLarge, "combined files exceed the input limit")
+		return
+	}
 	if limit, perFormat, gated := s.sizeLimit(engine, detected); gated && totalBytes > limit {
 		if perFormat {
 			log.Printf("content validation rejected: client_id=%s filename=%q reason=format_size_limit engine=%s format=%s size=%d parts=%d limit=%d", client.ID, filename, engine, detected, totalBytes, len(attachments)+1, limit)
@@ -808,7 +929,12 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if convert.HasDimensionLimit(detected) {
-		width, height, _, err := convert.Dimensions(detected, rest)
+		var width, height uint32
+		if operation == workerproto.SearchableOperation && detected == "tiff" {
+			width, height, err = convert.TIFFSearchableDimensions(file, header.Size)
+		} else {
+			width, height, _, err = convert.Dimensions(detected, rest)
+		}
 		if err != nil {
 			log.Printf("content validation rejected: client_id=%s filename=%q reason=dimensions_unknown", client.ID, filename)
 			writeError(w, http.StatusUnprocessableEntity, errcode.InvalidRequest,
@@ -913,6 +1039,14 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 			rawOpts = ""
 		}
 	}
+	if operation == workerproto.TemplateOperation && rawOpts != "" && !emptyPreviewOptions(rawOpts) {
+		writeError(w, 422, errcode.InvalidOptions, "template settings belong in the JSON file")
+		return
+	}
+	if operation == convert.OperationPDF && (rawOpts == "" || rawOpts == "{}") {
+		writeError(w, 422, errcode.InvalidOptions, "PDF tools require an action")
+		return
+	}
 	if rawOpts != "" && rawOpts != "{}" {
 		if len(rawOpts) > maxOptsBytes {
 			log.Printf("content validation rejected: client_id=%s filename=%q reason=opts_too_large size=%d limit=%d", client.ID, filename, len(rawOpts), maxOptsBytes)
@@ -921,6 +1055,54 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		}
 		var normalizedRaw []byte
 		switch {
+		case workerproto.IsDataOperation(operation):
+			if !workerproto.ValidDataOptions(operation, detected, target, []byte(rawOpts)) {
+				writeError(w, 422, errcode.InvalidOptions, "invalid parameters for "+operation)
+				return
+			}
+			normalizedRaw = []byte(rawOpts)
+		case operation == workerproto.DrawingOperation:
+			if !workerproto.ValidDrawingOptions(detected, []byte(rawOpts)) {
+				writeError(w, 422, errcode.InvalidOptions, "expected drawing sheet, projection, hidden_lines or STL assume_unit")
+				return
+			}
+			normalizedRaw = []byte(rawOpts)
+		case operation == workerproto.RepairOperation:
+			if !workerproto.ValidRepairOptions([]byte(rawOpts)) {
+				writeError(w, 422, errcode.InvalidOptions, "expected optional boolean fill_holes")
+				return
+			}
+			normalizedRaw = []byte(rawOpts)
+		case operation == workerproto.CompareOperation:
+			if !workerproto.ValidCompareOptionsFor(detected, []byte(rawOpts)) {
+				writeError(w, 422, errcode.InvalidOptions, "expected boolean align or PDF page and revision_page in 1..1000")
+				return
+			}
+			normalizedRaw = []byte(rawOpts)
+		case operation == workerproto.TemplateOperation:
+			normalizedRaw = []byte("{}")
+		case operation == convert.OperationPDF:
+			opts, parseErr := convert.ParsePDFOptions([]byte(rawOpts), target, len(attachments)+1)
+			if parseErr != nil {
+				writeError(w, 422, errcode.InvalidOptions, parseErr.Error())
+				return
+			}
+			normalizedRaw, err = json.Marshal(opts)
+			if err != nil {
+				writeError(w, 500, errcode.InternalError, "failed to normalize options")
+				return
+			}
+		case operation == convert.OperationStoryboard:
+			opts, err := convert.ParseStoryboardOpts([]byte(rawOpts))
+			if err != nil {
+				writeError(w, 422, errcode.InvalidOptions, "invalid storyboard options")
+				return
+			}
+			normalizedRaw, err = json.Marshal(opts)
+			if err != nil {
+				writeError(w, 500, errcode.InternalError, "failed to normalize options")
+				return
+			}
 		case operation == convert.OperationRender && engine != convert.EngineCAD:
 			if !emptyPreviewOptions(rawOpts) {
 				writeError(w, http.StatusUnprocessableEntity, errcode.InvalidOptions, "preview jobs do not accept conversion options")
@@ -1099,6 +1281,14 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if operation == workerproto.OptimizeOperation && engine == convert.EngineAV {
+		// Pin the chosen defaults for repeat jobs and the worker.
+		if len(normalizedOpts) == 0 {
+			normalizedOpts = map[string]any{"mode": "lossless"}
+		} else if normalizedOpts["mode"] == "lossy" && normalizedOpts["level"] == nil {
+			normalizedOpts["level"] = "balanced"
+		}
+	}
 	if pinID != "" {
 		instance := map[string]any{}
 		if normalizedOpts != nil {
@@ -1114,7 +1304,7 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	var attemptBudget time.Duration
 	imageProtocol := engine == convert.EngineImage
 	cadProtocol := cadProtocolJob(engine, operation, pinID, pinVersion, normalizedOpts) && !progressWebhook
-	documentProtocol := engine == convert.EngineDocument && len(normalizedOpts) == 0 && !progressWebhook
+	documentProtocol := engine == convert.EngineDocument && (len(normalizedOpts) == 0 || ordered || operation == workerproto.TabularOperation || operation == workerproto.DiagramOperation || operation == workerproto.OptimizeOperation) && !progressWebhook
 	htmlProtocol := engine == convert.EngineHTML
 	audioProtocol := engine == convert.EngineAudio
 	avProtocol := engine == convert.EngineAV
@@ -1244,10 +1434,14 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, errcode.InvalidRequest, "could not read an attached file")
 			return
 		}
+		partType := "application/octet-stream"
+		if ordered {
+			partType = convert.MIMEType(policy.FormatAt(ordinal, name))
+		}
 		akey := storage.InputKey(jobID, ordinal, name)
 		uerr := func() error {
 			defer src.Close()
-			return s.storage.Upload(ctx, akey, src, a.Size, "application/octet-stream")
+			return s.storage.Upload(ctx, akey, src, a.Size, partType)
 		}()
 		if uerr != nil {
 			writeError(w, http.StatusInternalServerError, errcode.InternalError, "failed to store upload")
@@ -1258,7 +1452,8 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 			ObjectKey:   akey,
 			Filename:    name,
 			SizeBytes:   a.Size,
-			ContentType: "application/octet-stream",
+			Format:      policy.FormatAt(ordinal, name),
+			ContentType: partType,
 		})
 	}
 
@@ -1379,12 +1574,12 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	if len(normalizedOpts) > 0 {
 		resp["opts"] = normalizedOpts
 	}
-	writeJSON(w, http.StatusAccepted, resp)
+	accepted.id, accepted.response = createdID, resp
 }
 
 const archiveSourceFormat = "files"
 
-func (s *Server) createArchiveJob(w http.ResponseWriter, r *http.Request, correlationID string) {
+func (s *Server) createArchiveJob(w http.ResponseWriter, r *http.Request, accepted *admittedJob, correlationID string) {
 	ctx := r.Context()
 	client, _ := auth.ClientFromContext(ctx)
 	presetName := r.Form.Get(formFieldPreset)
@@ -1614,11 +1809,11 @@ func (s *Server) createArchiveJob(w http.ResponseWriter, r *http.Request, correl
 		"bytes", strconv.FormatInt(totalBytes, 10),
 		"correlation_id", correlationID,
 	))
-	writeJSON(w, http.StatusAccepted, map[string]any{
+	accepted.id, accepted.response = createdID, map[string]any{
 		"job_id": createdID,
 		"status": jobs.StatusQueued,
 		"opts":   opts,
-	})
+	}
 }
 
 type pairOptsRefusal struct {
@@ -1633,6 +1828,13 @@ func normalizePairOpts(engine, operation, source, target, rawOpts string) (map[s
 	}
 	if len(rawOpts) > maxOptsBytes {
 		return nil, &pairOptsRefusal{status: http.StatusUnprocessableEntity, code: errcode.PayloadTooLarge, msg: "opts field too large"}
+	}
+	if operation == convert.OperationStoryboard {
+		opts, err := convert.ParseStoryboardOpts([]byte(rawOpts))
+		if err != nil {
+			return nil, &pairOptsRefusal{status: 422, code: errcode.InvalidOptions, msg: "invalid storyboard options"}
+		}
+		return opts, nil
 	}
 	if operation == convert.OperationRender && engine != convert.EngineCAD {
 		if !emptyPreviewOptions(rawOpts) {
@@ -1720,7 +1922,21 @@ func normalizePairOpts(engine, operation, source, target, rawOpts string) (map[s
 	return normalized, nil
 }
 
-func (s *Server) createExtractionJob(w http.ResponseWriter, r *http.Request, operation, correlationID string) {
+func (s *Server) createExtractionJob(w http.ResponseWriter, r *http.Request, accepted *admittedJob, operation, correlationID string) {
+	if workerproto.IsDataOperation(operation) {
+		writeError(w, 422, errcode.UnsupportedConversion, "upload the source directly for "+operation)
+		return
+	}
+	// Drawings and repairs require a direct input and a separate report. An
+	// extraction continuation cannot provide this contract.
+	if operation == workerproto.DrawingOperation {
+		writeError(w, http.StatusUnprocessableEntity, errcode.UnsupportedConversion, "upload the model directly for drawing")
+		return
+	}
+	if operation == workerproto.RepairOperation {
+		writeError(w, http.StatusUnprocessableEntity, errcode.UnsupportedConversion, "upload the STL directly for repair")
+		return
+	}
 	ctx := r.Context()
 	client, _ := auth.ClientFromContext(ctx)
 	source := convert.NormalizeFormat(r.Form.Get(formFieldSource))
@@ -1728,6 +1944,10 @@ func (s *Server) createExtractionJob(w http.ResponseWriter, r *http.Request, ope
 	pairEngine, pairMatch, ok, lookupErr := s.resolveJobPair(ctx, operation, source, target)
 	if lookupErr != nil {
 		writeError(w, http.StatusInternalServerError, errcode.InternalError, "failed to create job")
+		return
+	}
+	if _, ordered := pairMatch.OrderedInputs(); ordered {
+		writeError(w, 422, errcode.UnsupportedConversion, "upload ordered inputs directly")
 		return
 	}
 	if !ok || pairMatch.CapabilityID == "" || source == "" || target == "" {
@@ -1917,11 +2137,11 @@ func (s *Server) createExtractionJob(w http.ResponseWriter, r *http.Request, ope
 		"bytes", strconv.FormatInt(fh.Size, 10),
 		"correlation_id", correlationID,
 	))
-	writeJSON(w, http.StatusAccepted, map[string]any{
+	accepted.id, accepted.response = createdID, map[string]any{
 		"job_id": createdID,
 		"status": jobs.StatusQueued,
 		"opts":   opts,
-	})
+	}
 }
 
 func sniffCreateContainer(file multipart.File, size int64) (cr convert.ContainerResult, outcome zipBoundOutcome, err error) {
@@ -2009,7 +2229,10 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 		resp["preview"] = json.RawMessage(job.Preview)
 	}
 	_, extracting := job.Opts["archive_extraction"]
-	if !extracting && job.Engine != "" && workerproto.PreviewEngine(job.Operation, job.SourceFormat, job.TargetFormat) == job.Engine {
+	isPreview := job.Engine != "" && workerproto.PreviewEngine(job.Operation, job.SourceFormat, job.TargetFormat) == job.Engine
+	// Older clients validate the optional operation against a render-only enum.
+	includeOperation := (workerproto.IsDataOperation(job.Operation) || job.Operation == workerproto.DrawingOperation || job.Operation == workerproto.RepairOperation || job.Operation == workerproto.CompareOperation || job.Operation == workerproto.TemplateOperation || job.Operation == convert.OperationPDF || job.Operation == convert.OperationStoryboard) && r.URL.Query().Get("include") == "operation"
+	if !extracting && (isPreview || includeOperation) {
 		resp["operation"] = job.Operation
 	}
 	// Echoed so the caller can VERIFY its value arrived, rather than assume
@@ -2088,6 +2311,14 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 				if o.Role == outputRolePrimary {
 					downloadURL = url
 					hasPrimary = true
+					if includeOperation && job.Operation == workerproto.OptimizeOperation {
+						stats, err := s.optimizationStats(ctx, id, o.SizeBytes)
+						if err != nil {
+							writeError(w, http.StatusInternalServerError, errcode.InternalError, "failed to load optimization sizes")
+							return
+						}
+						resp["optimization"] = stats
+					}
 				}
 			}
 			// D-13 (plan 57-05): MarkDone's apply closure refuses to
