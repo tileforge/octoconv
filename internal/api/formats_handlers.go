@@ -3,7 +3,9 @@ package api
 import (
 	"net/http"
 
+	"github.com/tileforge/octoconv/internal/accounts"
 	"github.com/tileforge/octoconv/internal/convert"
+	"github.com/tileforge/octoconv/internal/workerproto"
 )
 
 // engineFormats is the JSON shape for a single engine class in the
@@ -21,13 +23,26 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 	// Discover operator controls without probing a protected route on every
 	// client login. Each worker route still authorizes the current request.
 	w.Header().Set("Cache-Control", "private, no-store")
+	if s.scanPolicies != nil {
+		if mode, err := s.scanMode(r.Context()); err == nil {
+			w.Header().Set("X-Octoconv-Antivirus", mode)
+		}
+	}
 	w.Header().Set("X-Octoconv-Previews", "v1")
+	session, _ := sessionOf(r)
+	if _, canStream := s.storage.(archiveDownloader); canStream && session.Role != accounts.Viewer {
+		w.Header().Set("X-Octoconv-Sync-Jobs", "v1")
+	}
 	if lib, ok := s.fileLibrary(r); ok {
 		access := "write"
 		if lib.ReadOnly {
 			access = "read"
 		}
 		w.Header().Set("X-Octoconv-Library", access)
+		// A thumbnail cache miss admits a job from the saved source.
+		if _, canRepeat := s.storage.(repeatStorage); canRepeat && !lib.ReadOnly {
+			w.Header().Set("X-Octoconv-Library-Previews", "v1")
+		}
 		if !lib.ReadOnly && s.automation != nil {
 			w.Header().Set("X-Octoconv-Automations", "v1")
 		}
@@ -61,6 +76,9 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.settings != nil && s.isOperator(r) {
 		w.Header().Set("X-Octoconv-Settings", "v1")
+		if _, ok := s.settings.(previewSettingsStore); ok {
+			w.Header().Set("X-Octoconv-Preview-Settings", "v1")
+		}
 	}
 	if s.storageAdmin != nil && s.isOperator(r) {
 		w.Header().Set("X-Octoconv-Storage", "v1")
@@ -131,6 +149,56 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 		operations[operation] = engines2
 	}
 
+	if _, ready, err := s.templateWorker(r.Context(), "docx", "docx"); err == nil && ready {
+		operations[workerproto.TemplateOperation] = map[string]engineFormats{
+			convert.EngineDocument: {Pairs: [][2]string{{"docx", "docx"}, {"docx", "pdf"}}},
+		}
+	}
+	if _, _, ready, err := s.resolveJobPair(r.Context(), workerproto.RepairOperation, "stl", "stl"); err == nil && ready {
+		operations[workerproto.RepairOperation] = map[string]engineFormats{convert.EngineCAD: {Pairs: [][2]string{{"stl", "stl"}}}}
+	}
+	for _, op := range []string{workerproto.TabularOperation, workerproto.SearchableOperation, workerproto.DiagramOperation, workerproto.CutoutOperation, workerproto.OptimizeOperation} {
+		byEngine := make(map[string]engineFormats)
+		for _, p := range workerproto.DataPairs(op) {
+			if engine, _, ready, err := s.resolveJobPair(r.Context(), op, p[0], p[1]); err == nil && ready {
+				group := byEngine[engine]
+				group.Pairs = append(group.Pairs, p)
+				byEngine[engine] = group
+			}
+		}
+		if len(byEngine) > 0 {
+			operations[op] = byEngine
+		}
+	}
+	var drawings [][2]string
+	for _, source := range []string{"step", "iges", "stl"} {
+		for _, target := range []string{"pdf", "svg"} {
+			if _, _, ready, err := s.resolveJobPair(r.Context(), workerproto.DrawingOperation, source, target); err == nil && ready {
+				drawings = append(drawings, [2]string{source, target})
+			}
+		}
+	}
+	if len(drawings) > 0 {
+		operations[workerproto.DrawingOperation] = map[string]engineFormats{convert.EngineCAD: {Pairs: drawings}}
+	}
+	var comparisons [][2]string
+	for _, from := range []string{"step", "pdf", "dxf"} {
+		to := workerproto.CompareTarget(from)
+		if _, _, ready, err := s.resolveJobPair(r.Context(), workerproto.CompareOperation, from, to); err == nil && ready {
+			comparisons = append(comparisons, [2]string{from, to})
+		}
+	}
+	if len(comparisons) > 0 {
+		operations[workerproto.CompareOperation] = map[string]engineFormats{convert.EngineCAD: {Pairs: comparisons}}
+	}
+	if _, ready, err := s.pdfTools(r.Context(), "pdf", "pdf"); err == nil && ready {
+		operations[convert.OperationPDF] = map[string]engineFormats{
+			convert.EngineDocument: {Pairs: [][2]string{{"pdf", "pdf"}, {"pdf", "zip"}}},
+		}
+	}
+	if f := s.storyboardFormats(r.Context()); len(f.Pairs) > 0 {
+		operations[convert.OperationStoryboard] = map[string]engineFormats{convert.EngineAV: f}
+	}
 	for engine, f := range s.previewFormats(r.Context()) {
 		operations[convert.OperationRender][engine] = f
 	}
@@ -142,6 +210,14 @@ func (s *Server) handleListFormats(w http.ResponseWriter, r *http.Request) {
 			f := byEngine[convert.EngineImage]
 			f.Pairs = append(f.Pairs, [2]string{"png", "pdf"})
 			byEngine[convert.EngineImage] = f
+		}
+	}
+
+	for _, target := range s.docParseTargets(r.Context()) {
+		for _, view := range []map[string]engineFormats{engines, operations[convert.OperationConvert]} {
+			f := view[convert.EngineDocument]
+			f.Pairs = append(f.Pairs, [2]string{"pdf", target})
+			view[convert.EngineDocument] = f
 		}
 	}
 

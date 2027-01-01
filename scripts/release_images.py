@@ -22,16 +22,21 @@ CORE = {
 RENDERERS = {"image", "document", "av", "html", "ocr", "pandoc", "tectonic"}
 TOOLS = {
     "core": ["octoconv", "standalone", "api", "manage-clients", "curl"],
-    "worker-cad": ["cad-worker", "cad-guard", "cad-mesh", "cad-render", "cad-stl"],
-    "worker-caddraw": ["cad-worker", "cad-guard", "cad-dxf", "cad-dwg", "rsvg-convert"],
+    "worker-cad": ["cad-worker", "cad-guard", "cad-mesh", "cad-diff", "cad-render", "cad-stl"],
+    "worker-caddraw": ["cad-worker", "cad-guard", "cad-dxf", "cad-dwg", "rsvg-convert", "pdfinfo", "pdftoppm"],
     "worker-imagepdf": ["python"],
+    "worker-antivirus": ["antivirus-worker", "clamd", "freshclam"],
+    "worker-docparse": ["python", "tesseract"],
+    "worker-diagram": ["python", "dot", "java", "rsvg-convert", "tini"],
+    "worker-tabular": ["python"],
     "worker-archive": ["archive-worker"],
     "worker-audio": ["audio-worker", "whisper-cli", "ffmpeg"],
     "worker-av": ["av-worker", "ffmpeg", "ffprobe"],
-    "worker-document": ["document-worker", "soffice", "pdfinfo", "pdftoppm"],
+    "worker-document": ["document-worker", "soffice", "pdfinfo", "pdftoppm", "qpdf"],
     "worker-html": ["html-worker", "chromium-headless-shell", "pdftoppm"],
-    "worker-image": ["image-worker", "vips"],
-    "worker-ocr": ["ocr-worker", "tesseract", "pdftoppm"],
+    "worker-image": ["image-worker", "vips", "jpegtran", "optipng", "cwebp"],
+    "worker-image-cutout": ["image-worker", "vips", "python3"],
+    "worker-ocr": ["ocr-worker", "tesseract", "pdftoppm", "python3"],
     "worker-pandoc": ["pandoc-worker", "pandoc", "weasyprint", "pdftoppm"],
     "worker-probe": ["probe-worker", "tini", "gs", "pdfinfo"],
     "worker-tectonic": ["tectonic-worker", "tectonic", "pdfinfo", "pdftoppm"],
@@ -56,9 +61,23 @@ def recipes(services):
         if (set(build) != {"context", "dockerfile"} or Path(build["context"]).resolve() != ROOT
                 or build["dockerfile"] != CORE["core"]):
             raise ValueError(f"{service}: Standalone Core build changed")
-    for role in ("cad-convert", "cad-render", "caddraw-convert", "caddraw-render"):
+    for role in ("cad-drawing", "cad-repair", "caddraw-diff", "cad-diff", "cad-convert", "cad-render", "caddraw-convert", "caddraw-render"):
         if not services.get(role, {}).get("build"):
             raise ValueError(f"{role}: missing CAD build")
+    for role in ("antivirus", "antivirus-daemon", "antivirus-updates"):
+        if not services.get(role, {}).get("build"):
+            raise ValueError(f"missing {role} build")
+    if not services.get("document-template", {}).get("build"):
+        raise ValueError("missing document template build")
+    if not services.get("document-pdf", {}).get("build"):
+        raise ValueError("missing PDF tools build")
+    if not services.get("ocr-searchable", {}).get("build"):
+        raise ValueError("missing searchable PDF build")
+    if not services.get("av-storyboard", {}).get("build"):
+        raise ValueError("missing AV storyboard build")
+    for role in ("image-optimize", "document-optimize", "av-optimize"):
+        if not services.get(role, {}).get("build"):
+            raise ValueError(f"missing {role} build")
     for family in RENDERERS:
         if not services.get(family, {}).get("build") or not services.get(family + "-render", {}).get("build"):
             raise ValueError(f"{family}: missing conversion or preview build")
@@ -70,6 +89,18 @@ def recipes(services):
         if role.endswith("-render") and role.removesuffix("-render") in RENDERERS:
             family = role.removesuffix("-render")
             name = "worker-" + family
+        if role in ("antivirus-daemon", "antivirus-updates"):
+            family, name = "antivirus", "worker-antivirus"
+        if role == "image-optimize":
+            family, name = "image", "worker-image"
+        if role in ("document-pdf","document-template","document-optimize"):
+            family, name = "document", "worker-document"
+        if role == "image-cutout":
+            family = "image"
+        if role == "ocr-searchable":
+            family, name = "ocr", "worker-ocr"
+        if role in ("av-storyboard", "av-optimize"):
+            family, name = "av", "worker-av"
         build = service["build"]
         expected = f"https://github.com/tileforge/octoconv-worker-{family}.git#"
         if (name not in TOOLS or not re.fullmatch(re.escape(expected) + "[0-9a-f]{40}", build["context"])):
@@ -77,7 +108,7 @@ def recipes(services):
         if name in ("worker-html", "worker-tectonic"):
             if not build.get("dockerfile_inline"):
                 raise ValueError(f"{role}: missing inline Dockerfile")
-        elif build.get("dockerfile") != ("Dockerfile.drawing" if name == "worker-caddraw" else "Dockerfile"):
+        elif build.get("dockerfile") != {"worker-caddraw": "Dockerfile.drawing", "worker-image-cutout": "Dockerfile.cutout"}.get(name, "Dockerfile"):
             raise ValueError(f"{role}: unexpected Dockerfile")
         if (set(build) - {"context", "dockerfile", "dockerfile_inline"}
                 or (build.get("dockerfile_inline") and build.get("dockerfile"))):
@@ -99,7 +130,8 @@ def catalog():
 def check_manifests(name, context):
     stem = name.removeprefix("worker-")
     expected = [p for p in MANIFESTS.glob("manifest-*.json")
-                if p.stem.split("-")[1] == stem]
+                if (p.stem.split("-")[1] == stem and p.stem != "manifest-image-cutout")
+                or (stem == "image-cutout" and p.stem == "manifest-image-cutout")]
     if not expected:
         raise ValueError(f"{name}: no approved manifest")
     for path in expected:
@@ -158,6 +190,16 @@ def build(name, arch, version, revision):
         "check", *TOOLS.get(name, [name]))
     if name == "core":
         run(*smoke, "octoconv worker --help")
+    if name == "worker-image-cutout":
+        run(*smoke, "python3 -I -B /opt/cutout/segment.py --check")
+    if name == "worker-diagram":
+        run(*smoke, "test -r /opt/diagram/plantuml.jar && python -c 'import octoconv_worker_diagram, mmdr, defusedxml'")
+    if name == "worker-tabular":
+        run(*smoke, "python -c 'import octoconv_worker_tabular, pyarrow.parquet, openpyxl, defusedxml'")
+    if name == "worker-ocr":
+        run(*smoke, "python3 -I -B -c 'import pikepdf'")
+    if name == "worker-docparse":
+        run(*smoke, "python fetch_models.py && python -c 'import octoconv_worker_docparse, docling'")
     if name == "worker-imagepdf":
         run(*smoke, "python -c 'import octoconv_worker_imagepdf, img2pdf, pypdf, jsonschema'")
 

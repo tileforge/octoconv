@@ -1,0 +1,21 @@
+{
+  "capabilities": [{
+    "id": "octoconv.pdf.document",
+    "version": 1,
+    "legacy": {"operation": "pdf", "engine": "document"},
+    "client_operation": "pdf",
+    "inputs": [{"role": "source", "min": 1, "max": 32}],
+    "outputs": [{"role": "primary", "min": 1, "max": 1}],
+    "parameter_schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action"],
+      "properties": {
+        "action": {"type": "string", "enum": ["merge", "extract", "split", "rotate"]},
+        "pages": {"type": "string", "minLength": 1, "maxLength": 1024},
+        "angle": {"type": "integer", "enum": [90, 180, 270]}
+      }
+    },
+    "formats": [{"from": "pdf", "to": "pdf"}, {"from": "pdf", "to": "zip"}]
+  }]
+}

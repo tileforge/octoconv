@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/tileforge/octoconv/internal/accounts"
 	"github.com/tileforge/octoconv/internal/jobs"
+	"github.com/tileforge/octoconv/internal/storage"
 )
 
 func TestViewSource(t *testing.T) {
@@ -79,4 +80,40 @@ func TestViewSource(t *testing.T) {
 	read(path, "", 404)
 	store.probeErr = errors.New("storage unavailable")
 	read(path, "", 503)
+}
+
+func TestViewSourceRepairSTL(t *testing.T) {
+	t.Parallel()
+	id := uuid.New()
+	data := meshSTL([][3]int{{0, 1, 2}})
+	job := &jobs.Job{ID: id, Status: jobs.StatusDone, Operation: "repair", Engine: "cad", SourceFormat: "stl", TargetFormat: "stl"}
+	in := jobs.Input{Filename: "part.stl", Format: "stl", ObjectKey: storage.InputKey(id, 0, "part.stl"), SizeBytes: int64(len(data))}
+	repo := &repeatRepoFake{fakeRepo: fakeRepo{getJob: job}, inputs: []jobs.Input{in}}
+	store := &repeatStoreFake{available: true, dataByKey: map[string][]byte{in.ObjectKey: data}}
+	srv, resolver := newTestServer(repo, store, &fakeQueue{})
+	job.ClientID = resolver.client.ID
+	router := srv.Routes()
+	check := func(status int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, authed(httptest.NewRequest("GET", "/v1/jobs/"+id.String()+"/source", nil)))
+		if w.Code != status || status == 200 && !bytes.Equal(data, w.Body.Bytes()) {
+			t.Fatalf("unexpected source response %d", w.Code)
+		}
+	}
+	check(200)
+	repo.inputs[0].ObjectKey = "unrelated"
+	check(404)
+	repo.inputs[0] = in
+	repo.inputs[0].SizeBytes = maxViewSourceBytes + 1
+	check(413)
+	repo.inputs[0] = in
+	job.Operation = "convert"
+	check(404)
+	job.Operation = "repair"
+	job.ClientID = uuid.New()
+	check(404)
+	if store.reads != 1 {
+		t.Fatal("unexpected storage reads")
+	}
 }

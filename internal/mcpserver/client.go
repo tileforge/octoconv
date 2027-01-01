@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -112,7 +113,7 @@ type JobOutput struct {
 	Width     int    `json:"width,omitempty"`
 	Height    int    `json:"height,omitempty"`
 	Animated  bool   `json:"animated,omitempty"`
-	Role      string `json:"role" jsonschema:"what this artifact is -- primary is the result itself; report (sanitize) and measurements (cad render) are secondary outputs; preview and thumbnail are optional conversion previews. Never assume the first element is the primary one; select by this field"`
+	Role      string `json:"role" jsonschema:"what this artifact is -- primary is the result itself; compare includes report and preview. Other operations may include report, measurements, preview or thumbnail. Never assume the first element is the primary one; select by this field"`
 	Ordinal   int    `json:"ordinal" jsonschema:"position of this output within the job, assigned by the worker; carries no meaning about which output is the main result"`
 	Format    string `json:"format" jsonschema:"the artifact's format, e.g. webp or json"`
 	SizeBytes int64  `json:"size_bytes" jsonschema:"size of the artifact in bytes"`
@@ -123,7 +124,7 @@ type JobOutput struct {
 // get_job_status MCP tool's output type (tools.go:192), so every field's
 // json tag and jsonschema description doubles as agent-facing documentation.
 type JobStatus struct {
-	Operation string `json:"operation,omitempty" jsonschema:"render identifies a non-CAD PNG preview when supplied by Core"`
+	Operation string `json:"operation,omitempty" jsonschema:"storyboard identifies a video storyboard. render identifies a non-CAD PNG preview when supplied by Core"`
 	JobID     string `json:"job_id"`
 	Status    string `json:"status"`
 	// CorrelationID echoes the Correlation-Id header the job was created
@@ -252,6 +253,8 @@ func (e *TimeoutError) Error() string {
 // positional string: five interchangeable strings in a row is already a
 // signature where a transposed pair compiles and does the wrong thing.
 type CreateRequest struct {
+	TemplateFiles []string
+	RevisionPath  string
 	Preview       map[string]any
 	FilePath      string
 	Operation     string
@@ -271,12 +274,34 @@ func (c *Client) CreateJob(ctx context.Context, req CreateRequest) (string, erro
 
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
-	fw, err := mw.CreateFormFile(formFieldFile, filepath.Base(filePath))
-	if err != nil {
-		return "", fmt.Errorf("build multipart request: %w", err)
-	}
-	if _, err := io.Copy(fw, f); err != nil {
-		return "", fmt.Errorf("build multipart request: %w", err)
+	if operation == "compare" {
+		if req.RevisionPath == "" {
+			return "", errors.New("missing comparison revision")
+		}
+		left, err := writeOrderedFile(mw, f, 63<<20)
+		if err != nil {
+			return "", err
+		}
+		revision, err := os.Open(req.RevisionPath)
+		if err != nil {
+			return "", fmt.Errorf("open revision: %w", err)
+		}
+		defer revision.Close()
+		if _, err = writeOrderedFile(mw, revision, left); err != nil {
+			return "", err
+		}
+	} else if operation == "template" {
+		if err := writeTemplateParts(mw, f, req.TemplateFiles); err != nil {
+			return "", err
+		}
+	} else {
+		fw, err := mw.CreateFormFile(formFieldFile, filepath.Base(filePath))
+		if err != nil {
+			return "", fmt.Errorf("build multipart request: %w", err)
+		}
+		if _, err := io.Copy(fw, f); err != nil {
+			return "", fmt.Errorf("build multipart request: %w", err)
+		}
 	}
 	if req.Preview != nil {
 		data, err := json.Marshal(req.Preview)
@@ -346,7 +371,7 @@ func (c *Client) CreateJob(ctx context.Context, req CreateRequest) (string, erro
 
 // GetJob fetches the current status of jobID via GET /v1/jobs/{id}.
 func (c *Client) GetJob(ctx context.Context, jobID string) (JobStatus, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/v1/jobs/"+jobID, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/v1/jobs/"+jobID+"?include=operation", nil)
 	if err != nil {
 		return JobStatus{}, fmt.Errorf("build request: %w", err)
 	}

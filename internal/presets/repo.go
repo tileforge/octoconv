@@ -55,7 +55,7 @@ func (r *Repo) Resolve(ctx context.Context, clientID uuid.UUID, name string) (*P
 	err := r.pool.QueryRow(ctx, `
 		SELECT id, name, version, scope, client_id, operation, target_format, options
 		FROM presets
-		WHERE name = $2 AND is_active AND operation IN ('convert','render','sanitize')
+		WHERE name = $2 AND is_active AND operation IN ('convert','render','sanitize','storyboard','pdf')
 		  AND ((scope='system' AND client_id IS NULL) OR (scope='user' AND client_id = $1))
 		ORDER BY (scope='user') DESC, version DESC
 		LIMIT 1`,
@@ -279,7 +279,7 @@ func (r *Repo) GetForClient(ctx context.Context, clientID *uuid.UUID, name strin
 	err := r.pool.QueryRow(ctx, `
 		SELECT id, name, version, scope, client_id, operation, target_format, options, description, is_active, created_at, updated_at
 		FROM presets
-		WHERE name = $2 AND is_active AND operation IN ('convert','render','sanitize')
+		WHERE name = $2 AND is_active AND operation IN ('convert','render','sanitize','storyboard','pdf')
 		  AND ((scope='system' AND client_id IS NULL) OR (scope='user' AND client_id = $1))
 		ORDER BY (scope='user') DESC, version DESC
 		LIMIT 1`,

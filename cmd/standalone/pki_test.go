@@ -210,11 +210,13 @@ func TestProfileSelection(t *testing.T) {
 		count    int
 	}{
 		{"", 1}, {"archive", 1}, {"image,cad,image", 6},
-		{"image-render", 2}, {"image,image-render", 3},
+		{"caddraw-diff", 2}, {"cad-diff,caddraw-diff", 3}, {"cad-drawing", 2}, {"cad,cad-drawing", 6}, {"cad-repair", 2}, {"cad,cad-repair", 6}, {"cad-diff", 2}, {"cad,cad-diff", 6}, {"document-template", 2}, {"document,document-template", 3}, {"document-pdf", 2}, {"document,document-render,document-pdf", 4}, {"av-storyboard", 2}, {"av,av-render,av-storyboard", 4}, {"image-render", 2}, {"image,image-render", 3},
+		{"av-optimize", 2}, {"av,av-render,av-storyboard,av-optimize", 5},
 		{"image-render,av-render,document-render,html-render,ocr-render,pandoc-render,tectonic-render", 8},
 		{"ui", 1}, {"ui,image,cad,audio", 7}, {"ui,unknown", 0},
 		{"html,av,ocr,image,audio,probe,pandoc,tectonic,cad", 13},
 		{"untrusted", 0}, {"../cad", 0}, {"document", 2}, {"imagepdf", 2},
+		{"antivirus", 2}, {"image-optimize", 2}, {"document-optimize", 2}, {"image-optimize,document-optimize", 3}, {"image-cutout", 2}, {"image,image-render,image-cutout", 4}, {"diagram", 2}, {"diagram,tabular", 3}, {"tabular", 2}, {"ocr-searchable", 2}, {"ocr,ocr-searchable,ocr-render,tabular", 5}, {"docparse", 2}, {"ui,docparse,ocr,document", 4},
 		{"document,imagepdf", 3}, {"ui,document,imagepdf", 3},
 	} {
 		t.Run("profiles="+tc.profiles, func(t *testing.T) {

@@ -1349,7 +1349,7 @@ func callArchiveCreate(t *testing.T, srv *Server, headers []*multipart.FileHeade
 		File:  map[string][]*multipart.FileHeader{formFieldFile: headers},
 	}
 	rec := httptest.NewRecorder()
-	srv.createArchiveJob(rec, req, "corr-archive-ceiling")
+	srv.createArchiveJob(rec, req, &admittedJob{}, "corr-archive-ceiling")
 	return rec
 }
 

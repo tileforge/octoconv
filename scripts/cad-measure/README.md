@@ -1,11 +1,15 @@
 # CAD dependency updates
 
-This directory preserves the historical benchmark dependencies. Production
+This directory pins the CAD benchmark dependencies. Production
 lockfiles now live in [the CAD worker](https://github.com/tileforge/octoconv-worker-cad).
 The offline `locks` commands reconstruct the benchmark subsets in a temporary
-directory and compare them with the hashes of the corresponding files at
+directory and verify them against `measurement-locks.sha256`. The mesh subset
+matches the worker lock at
 [`7ac3877f`](https://github.com/tileforge/octoconv/tree/7ac3877f99b52cdb2417fb085ff61310bde04dc5/cmd/cad-worker).
-Use the historical checkout for probe modes requiring the old worker tree.
+The DXF subset differs from that baseline only in the FontTools block
+(`4.68.0` → `4.69.1`). For probes requiring the old worker tree, use a
+disposable checkout at that commit with the updated common lock and the
+corresponding DXF subset in `cmd/cad-worker/requirements-dxf.txt`.
 
 The default measurement image uses OCP **8.0.1.1.0**. The engine
 and proxy packages must have the same version. The `7.9.3.1.1` and `8.0.1.0.0`

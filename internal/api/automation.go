@@ -112,7 +112,7 @@ func (s *Server) automationAction(ctx context.Context, client uuid.UUID, rule li
 	var deadline time.Time
 	if rule.Workflow == "" {
 		switch rule.Operation {
-		case convert.OperationConvert, convert.OperationRender, convert.OperationSanitize:
+		case convert.OperationConvert, convert.OperationRender, convert.OperationSanitize, convert.OperationStoryboard:
 		default:
 			return "", deadline, library.ErrInvalid
 		}

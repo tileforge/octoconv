@@ -14,9 +14,8 @@ CAD_CORPUS_GROUPS="public synthetic"
 
 cad_log() { echo "$*" >&2; }
 
-# Reproduce the historical measurement inputs offline. Core no longer owns
-# the production worker's lockfiles. The independent hashes are from the
-# matching worker files in commit 7ac3877f, before the worker was extracted.
+# Rebuild the benchmark subsets offline. See README.md for the historical
+# baseline and how to verify updates to measurement-locks.sha256.
 cad_measurement_locks() {
   local dir=$1 source="$CAD_REPO_ROOT/scripts/cad-measure"
   awk '/^[A-Za-z0-9_.-]+==/{keep = ($0 !~ /^numpy==/)} keep' \

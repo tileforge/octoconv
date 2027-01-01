@@ -10,11 +10,12 @@ Only the login endpoint can start a session without a credential.
 | Route | Purpose |
 |---|---|
 | `POST /v1/jobs` | Create a conversion job from a multipart upload |
+| `POST /v1/jobs/sync` | [Wait briefly for a result](#short-waits-for-job-results) |
 | `GET /v1/jobs` | List the caller's jobs, paginated |
 | `GET /v1/jobs/{id}` | Job status, and a presigned download URL once `done` |
 | `GET /v1/jobs/{id}/events` | Server-sent progress and optional [CAD draft events](CAD.md#optional-progressive-preview) for one job |
 | `POST /v1/jobs/{id}/cancel` | Cancel a `queued` or `active` job |
-| `POST /v1/inspect` | Inspect a file synchronously — no job, no storage write |
+| `POST /v1/inspect` | Inspect a file synchronously after any applicable antivirus check |
 | `POST /v1/diagnostics/ui` | Optional authenticated workspace error report |
 | `GET /v1/formats` | Supported operations and format pairs, from the live registry |
 | `GET /v1/capabilities` | Format availability and operator-only worker links |
@@ -35,6 +36,40 @@ Only the login endpoint can start a session without a credential.
 | `POST /v1/system/workers/{worker_id}/disable` | Pause new assignments for every replica |
 | `POST /v1/system/workers/{worker_id}/enable` | Resume a paused worker |
 | `POST /v1/system/workers/{worker_id}/drain` | Drain sessions that are currently open |
+
+## Short waits for job results
+
+Check for `X-Octoconv-Sync-Jobs: v1` on authenticated `GET /v1/formats`
+before offering direct downloads. This indicates that the caller can submit
+jobs and Core supports streaming results. Normal admission checks still apply.
+If the header is absent, use the asynchronous route from the start. Never
+replay an uncertain synchronous submission as an asynchronous upload.
+
+`POST /v1/jobs/sync` accepts the same multipart form as `POST /v1/jobs`.
+The usual workers, quotas, callbacks, history and retention rules apply.
+The optional `wait` query parameter gives the worker 0 to 30 seconds after
+admission (default 5). Upload and download time are separate.
+
+```sh
+curl -sS -D headers.txt -o response.bin -w '%{http_code}\n' \
+  -H "Authorization: ApiKey $API_KEY" -F file=@photo.jpg -F target=webp \
+  "$BASE_URL/v1/jobs/sync?wait=5"
+```
+
+Check the status before treating the body as a file. The `Location` header
+points to the admitted job. Fetch that path with the same credentials to
+get all outputs, including optional previews.
+
+| HTTP | Response |
+|---|---|
+| 200 | Primary output bytes as an attachment |
+| 202 | JSON with `job_id`. Poll `Location` after `Retry-After`. Also used for zero wait or when all 16 waiting or streaming slots are busy |
+| 409 | JSON with `job_id` and terminal status `failed` or `canceled` |
+| 503 | Admission paused or result unavailable. If `Location` is present the job already exists |
+
+Disconnecting after admission leaves the job running. Repeating the POST
+would create another job. Use the asynchronous endpoint for long tasks or
+jobs without a primary output.
 
 ## Format availability
 
@@ -113,6 +148,7 @@ a client ID or storage key.
 | `POST /v1/library/folders` | Create a top-level folder with `name`. Names are unique regardless of case. |
 | `POST /v1/library/upload` | Send raw bytes with Content-Length, Content-Type `application/octet-stream` and `X-Octoconv-Filename` containing a percent-encoded UTF-8 basename. Optional `folder` query parameter. |
 | `POST /v1/library/files` | Copy one existing job artifact. Send `job_id`, `side` (source or result), zero-based `ordinal` and `folder_id`. The server resolves the key for the owned job. |
+| `GET /v1/files/{file_id}/preview` | [Render a private image at the requested width](#dynamic-file-previews) |
 | `GET /v1/library/{file_id}/content` | Download the selected file as an opaque, uncached attachment. |
 | `PUT /v1/library/{file_id}` | Supply the current `version`, new `name`, `folder_id` and `favorite` boolean. File extensions cannot be changed. A folder has an empty parent and cannot be starred. |
 | `DELETE /v1/library/{file_id}?version=…` | Delete the selected copy or an empty folder. Does not delete job files. |
@@ -142,6 +178,66 @@ and restore both prefixes together. A failed object removal can leave
 bytes in storage after the index hides the file. Subsequent saves, uploads
 and folder creation retry removal of up to four pending objects. Abandoned
 write reservations become eligible after ten minutes.
+
+## Dynamic file previews
+
+Before requesting thumbnails automatically, check both permissions and
+[format availability](#format-availability).
+
+1. Look for `X-Octoconv-Library-Previews: v1` on `GET /v1/formats` and a
+   `render` pair from the source format to PNG. The header indicates access
+   to the endpoint. Viewers and older servers omit it.
+2. With `X-Octoconv-Capabilities: v1`, check `GET /v1/capabilities` for
+   `accept_jobs: true` and `status: ready` on the matching `render` pair.
+   The optional `gallery` object supplies `enabled`, `width`, `format` and
+   `cad_mode`. Skip preview requests when `enabled` is false. Older Core
+   versions omit this object and use the original gallery defaults.
+   The static CAD registry can include STEP to PNG without an approved
+   worker. Skip automatic requests for any pair whose availability cannot
+   be confirmed. Other ready formats can still generate thumbnails.
+
+`X-Octoconv-Previews` describes the separate option to generate previews
+during conversion.
+
+Use a file ID from the authenticated client's library. The endpoint requires
+the usual authorization header and write access because it can create a
+render job. Keep API keys out of URLs. External source URLs are unsupported.
+
+```sh
+curl -sS -i -H "Authorization: ApiKey $API_KEY" \
+  "$BASE_URL/v1/files/$FILE_ID/preview?width=300&format=webp&wait=0" -o response.http
+
+curl -sS -D headers.txt -o response.bin -w '%{http_code}\n' \
+  -H "Authorization: ApiKey $API_KEY" \
+  "$BASE_URL/v1/files/$STEP_ID/preview?view=front&mode=realistic&width=1200"
+```
+
+- `width` accepts 64–1280 pixels (default 640). The aspect ratio is preserved.
+- `format` accepts `png` (default) or lossless `webp`.
+- For STEP, IGES and STL, `mode` accepts `technical` (default) or `realistic`.
+  Choose `view=iso` (default), `auto`, `front`, `back`, `left`, `right`, `top` or `bottom`.
+- `wait` accepts 0–30 seconds after admission (default 5). Use zero to poll.
+
+A 200 response contains the requested image. After a 202, repeat the same GET
+after `Retry-After`. The job at `Location` tracks the worker's original PNG.
+A failed or canceled job returns 409. Unsupported formats return 422.
+Retry a 429 after the server has capacity.
+
+Each Core process admits up to twelve simultaneous library preview requests.
+Four can read files or deliver images at once. Waiting for a worker releases
+that capacity. Brief contention can wait up to one second per slot acquisition.
+A saturated intake returns 429 with Retry-After. If a job is already admitted
+and delivery is busy, expect 202 and retry the same preview GET.
+
+On a cache miss Core submits a normal `render` job with the existing library
+repeat limits (at most 100 MiB), quotas and history. A single worker PNG can
+supply several sizes and encodings. By default each Core process keeps up to 128 completed
+render references and 32 MiB of images for ten minutes, keyed by client,
+file version, view and mode. Concurrent requests on one process share a job.
+Restarts, eviction and routing to another replica can cause a fresh render.
+Use sticky routing when polling across replicas. Responses are private and
+uncached by browsers. Deleting the library entry blocks future preview reads
+and leaves previously admitted jobs under the normal retention rules.
 
 ## Library automation
 
@@ -218,7 +314,8 @@ their existing result access. Other clients and unavailable or expired
 inputs return the same 404. A storage outage returns 503.
 
 The response is an untrusted, uncached binary attachment. JPEG, PNG,
-WebP, BMP, GIF, AVIF and PDF inputs up to 64 MiB are eligible.
+WebP, BMP, GIF, AVIF and PDF inputs up to 64 MiB are eligible. The same
+limit applies to retained STL originals of `repair` jobs.
 When `X-Octoconv-Text-Source: v1` is also present, the same endpoint can
 return retained TXT, JSON, SRT, VTT, Markdown, reStructuredText, Org and LaTeX
 inputs up to 4 MiB. Treat Markdown and other text as untrusted data.
@@ -422,7 +519,7 @@ closed or draining sessions and paused, disabled or revoked roles. A worker
 reporting `stopped` for cancellation, termination or a lost lease is excluded.
 
 Events use `component=worker`, a fixed engine label and the reason.
-The native PNG-to-PDF worker uses `imagepdf`. Other offline roles without
+The native PNG-to-PDF worker uses `imagepdf` and PDF parsing uses `docparse`. Other offline roles without
 a standard engine mapping share the `custom` label and its rate limit.
 Each Core process sends at most one event per engine and
 reason per minute, after the corresponding database commit. Retries keep
@@ -518,7 +615,7 @@ A delivery uses `Content-Type: application/json`. An example opening follows.
 An `incident.closed` event has the same incident ID, a newer decimal version
 and a reason of `recovered`, `inactive`, `rule` or `no_data`. Only `recovered`
 confirms recovery. The threshold uses the rule's units. Storage has an empty
-engine. Native image-to-PDF uses `imagepdf` and unmapped roles use `custom`.
+engine. Native image-to-PDF uses `imagepdf`, PDF parsing uses `docparse` and unmapped roles use `custom`.
 The payload excludes worker IDs, capability names, operator identities, job
 and file data, links, raw errors and secrets.
 
@@ -595,6 +692,50 @@ access available. Requests that already passed the admission check may
 finish. Keep all Core replicas on a compatible version and use matching
 startup settings. Each replica reads the committed policy on demand and
 clamps overrides to its own ceilings. Older versions ignore the policy.
+
+### Library preview settings
+
+Administrators with `X-Octoconv-Preview-Settings: v1` on `GET /v1/formats`
+can manage library previews for the installation. The regular `render` job,
+optional conversion previews and CAD geometry cache remain independent.
+
+| Request | Effect |
+|---|---|
+| `GET /v1/system/settings/previews` | Read the shared `policy` and the responding process's `cache` snapshot |
+| `PUT /v1/system/settings/previews` | Replace the full policy using its current revision |
+| `POST /v1/system/settings/previews/clear` | Send only the current revision, e.g. `{"revision":"3"}`, to invalidate completed renders, images and counters |
+
+| Policy field | Default | Accepted values |
+|---|---|---|
+| `revision` | Returned by Core | Current positive decimal string |
+| `enabled` | true | Boolean. Disabled library preview requests return 404 |
+| `width` | 384 | 128–768 px for gallery tiles |
+| `format` | webp | webp or png |
+| `cad_mode` | technical | technical or realistic for 3D CAD |
+| `cache_minutes` | 10 | 1–1440 minutes since the render request |
+| `cache_mib` | 32 | 0–256 MiB for encoded images per Core process |
+| `cache_entries` | 128 | 1–1024 completed render references per Core process |
+
+Gallery defaults affect the workspace. Explicit image requests retain their
+own defaults. Lower memory limits evict images in order of render use.
+Setting memory to zero skips encoded image retention while allowing Core
+to reuse a worker job. Expiration and eviction run on access. Each process
+also tracks up to 128 pending render references for ten minutes after last use
+to avoid resubmitting work on a 202. Active requests may temporarily exceed
+these limits until they release their buffers.
+
+`cache.entries` counts completed references and `pending` counts renders
+awaiting a result. `variants` counts encoded images. `bytes` measures their
+allocated buffers. `hits` and `misses` count image lookups since startup or
+the last clear. Statistics exclude keys and filenames.
+
+Settings persist in PostgreSQL. Saving changes or clearing records a
+`settings.changed` audit event in the same transaction. A stale revision
+returns 409. Each replica observes the new policy and any invalidation on
+its next preview or preview settings request. Disabling previews also clears
+cached images. In-flight responses can finish. Clearing does not remove
+files, delete jobs or cancel pending work. Reopening tiles can create new
+jobs and consume quota.
 
 ## Operator queue
 
@@ -972,7 +1113,7 @@ curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
   three distinct square sizes from 64 to 1280 pixels.
 - `animated` defaults to false. Only AV video conversions can request the
   additional silent WebP clip (320 pixels, up to 2 seconds).
-- Image, ImagePDF, AV, Document, HTML, OCR, Pandoc, Tectonic and CAD
+- Image, ImagePDF, AV, Document, DocParse, HTML, OCR, Pandoc, Tectonic and CAD
   conversion workers generate previews of the source within the same
   attempt. A separate `render` profile is not needed. Unsupported requests
   (including transcription, extraction, archives, workflows, sanitize
@@ -1064,7 +1205,7 @@ materialised beside it under their own names, so `\input{preamble}`, `\bibliogra
 and `\includegraphics{fig.png}` resolve:
 
 ```bash
-curl -H "Authorization: ApiKey <raw-key>" -F target=pdf -F source=latex \
+curl -H "Authorization: ApiKey <raw-key>" -F target=pdf \
   -F file=@paper.tex -F file=@preamble.tex -F file=@refs.bib -F file=@fig.png \
   http://localhost:8090/v1/jobs
 ```
@@ -1076,3 +1217,772 @@ silently renamed, and every name is flattened to its base, so `../../etc/passwd`
 anything outside the job.
 
 </details>
+
+## Video storyboards
+
+Enable the `av-storyboard` profile on a compatible Core. It runs the AV
+image under a separate identity and shares the AV quota. Check
+`operations.storyboard.av.pairs` in `GET /v1/formats` before submission.
+Poll `GET /v1/jobs/{id}?include=operation` to receive `operation: "storyboard"`.
+The default status response omits that field for storyboard jobs so older
+clients that only recognize `render` can keep polling.
+
+```sh
+curl --fail-with-body -H "Authorization: ApiKey $API_KEY" \
+  -F file=@clip.mp4 -F operation=storyboard -F target=webp \
+  -F 'opts={"selection":"scene","columns":4,"rows":4,"width":1600,"timestamps":true}' \
+  http://127.0.0.1:8090/v1/jobs
+```
+
+Choose `png` or `webp` for a contact sheet and `json` for the matching
+timeline. Each job produces one primary artifact.
+
+| Field | Default | Accepted values |
+|---|---|---|
+| `selection` | `scene` | `scene`, `interval` or `auto` |
+| `columns` and `rows` | 4 each | Integers from 1 to 6 |
+| `width` | 1600 | 640 to 2560 pixels |
+| `timestamps` | true | Boolean |
+
+Scene mode detects changes, prefers clear frames and skips similar samples.
+The grid sets an upper bound. A static clip can produce just one tile.
+Interval mode selects the middle of each time bin. Auto returns a single
+unlabelled representative frame. Timestamps are relative to the playback
+start. The worker samples at up to eight frames per second with up to
+1,440 analysis frames per clip. Quick cuts can fall between samples.
+Coordinates refer to the top left of a tile. Sheet height is capped at
+4,096 pixels. The JSON result records `duration_ms`, `selection`, `width`,
+`height`, `tile_width`, `tile_height`, `columns`, `rows` and ordered `frames`.
+Each frame has `time_ms`, `x` and `y`. These are sample times, not exact cut
+boundaries. Existing `convert` timecodes and `render` requests are unchanged.
+
+## PDF tools
+
+Enable the `document-pdf` profile. Check `operations.pdf.document.pairs`
+in `GET /v1/formats`. One request creates one job with one primary result.
+Repeat the multipart `file` field in the desired order for a merge. The
+worker reads the original parts by ordinal, so file names may repeat.
+
+```sh
+curl -H "Authorization: ApiKey $API_KEY" "$BASE_URL/v1/jobs" \
+  -F operation=pdf -F target=pdf -F 'opts={"action":"merge"}' \
+  -F file=@cover.pdf -F file=@report.pdf
+```
+
+| Action | Inputs | Target | Example opts |
+|---|---|---|---|
+| Merge | 2–32 PDFs | pdf | `{"action":"merge"}` |
+| Extract into one PDF | 1 PDF | pdf | `{"action":"extract","pages":"1,3-5"}` |
+| One file per page | 1 PDF | zip | `{"action":"split"}` |
+| Rotate clockwise | 1 PDF | pdf | `{"action":"rotate","angle":90,"pages":"2-3"}` |
+
+Page numbers start at 1. Use ascending, disjoint ranges with no spaces
+(up to 1,024 characters). Omit `pages` to split or rotate all pages.
+Angles are relative to each page's current orientation and allow 90,
+180 or 270 degrees. A ZIP contains up to 200 entries named `page-0001.pdf`
+and so on, using the original page numbers. Use smaller ranges for large
+documents. The worker accepts up to 5,000 source pages and 100 MiB combined
+input, subject to lower server limits. Core verifies input signatures and
+options before storage. The worker verifies page counts during processing.
+
+Poll `GET /v1/jobs/{id}?include=operation` to see `operation: "pdf"`.
+Keep original documents. Rewriting a PDF invalidates digital signatures,
+and page assembly can omit bookmarks and interactive form data.
+
+## Antivirus
+
+Enable the `antivirus` Standalone profile or connect an approved
+[antivirus worker](https://github.com/tileforge/octoconv-worker-antivirus).
+Each managed client starts with checks disabled. An operator reads
+`GET /v1/system/clients/{client_id}/antivirus` and sends the previously
+observed mode and new value in one update. A stale change returns 409.
+
+```sh
+curl -X PUT -H "Authorization: ApiKey $OPERATOR_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"expected_mode":"disabled","mode":"required"}' \
+  "$BASE_URL/v1/system/clients/$CLIENT_ID/antivirus"
+```
+
+The policy applies to all keys and local users of that client.
+
+| Mode | New uploads | Standalone report |
+|---|---|---|
+| `disabled` | Existing behavior. Explicit scan requests return 422. | Disabled |
+| `optional` | Opt in with `scan=true` on the job or upload. | Available |
+| `required` | Check every input, including attachments. A client cannot opt out. | Available |
+
+Read your own policy with `GET /v1/scan` or the `X-Octoconv-Antivirus`
+header of `GET /v1/formats`. To check one file without conversion, submit
+a multipart `file` to `POST /v1/scan`. Inspect the report's `verdict` even on
+HTTP 200. A completed scan can report a detection.
+
+```sh
+curl -H "Authorization: ApiKey $API_KEY" -F file=@order.zip "$BASE_URL/v1/scan"
+curl -H "Authorization: ApiKey $API_KEY" -F scan=true -F file=@plan.pdf \
+  -F operation=pdf -F target=pdf -F 'opts={"action":"rotate","angle":90}' "$BASE_URL/v1/jobs"
+```
+
+The same intake check covers synchronous jobs, workflows, archives, the
+`inspect` endpoint and stored inputs resubmitted for work. For raw library
+uploads and copies use the `?scan=true` query parameter. Every member of
+an ordered submission must pass before the first normal upload. This policy
+does not retroactively scan old downloads or inspect browser-local previews.
+
+| Verdict | Meaning | Submission when scanning applies |
+|---|---|---|
+| `no_detection` | Current database and matching input digest, no detection | Continue normal validation |
+| `detected` | Scanner reported a threat | 422 `threat_detected` |
+| `incomplete` | Encryption, configured limit, stale or changing database | 422 `scan_incomplete` |
+| `error` | Worker, transfer or scanner error | 503 `scan_unavailable` |
+
+The maximum checked input is 100 MiB, subject to lower upload limits. The
+request deadline covers all parts. On 503, check worker availability and use
+bounded retries. Normal file checks and worker isolation still apply.
+
+Core sets `X-Octoconv-Scan-Id` for each available submission report in input
+order. `GET /v1/scan/{id}` returns only the authenticated client's report
+for seven days. The input is staged under a private key for Worker Protocol
+v2. It is removed after the scan, including after a rejection or timeout.
+A durable cleanup task retries interrupted deletions. There is no quarantine
+or customer link to the staged bytes. Only admitted files proceed to normal
+storage. Internal job metadata follows the server's normal retention policy.
+
+## STEP hole recognition
+
+Use `operation=convert` with a STEP or STP file and `target=glb`. The
+`cad-convert` worker includes an optional hole inventory in the GLB JSON
+chunk at `asset.extras.features`. CAD Diff includes this inventory in its
+GLB and in the `features` field of the JSON report. Both paths use the
+existing STEP import. No extra job or request parameter is required.
+
+Use the CAD worker pinned by this checkout (`git-212deeab78f3`) or a later
+build with feature support. On Standalone, check the [worker packages](#local-worker-packages)
+for `cad` (one model) and `cad-diff` (two revisions). Older workers, older
+files and outputs near the size limit may omit the inventory.
+
+`features.version` is 1. A `status` of `limit` or `unavailable` means no
+inventory was produced. Recognition runs in a separate process and can
+stop after two seconds or earlier to leave time for the main export. For `ok`, `holes` lists recognized cylindrical bores
+in the single model or the aligned new revision. All positions use the
+Z-up CAD frame in millimetres. To overlay these on raw GLB vertex data,
+subtract `asset.extras.mesh_origin_mm` from points, then convert to
+Y-up metres. The node translation restores the offset in world space.
+
+| Hole field | Meaning |
+|---|---|
+| `body` | One-based solid occurrence within the corresponding STEP file |
+| `type` | `through` or `blind`. A blind hole can end in a flat disk or drill point. |
+| `diameter_mm`, `depth_mm` | Diameter and length of the cylindrical wall |
+| `start_mm`, `end_mm` | XYZ endpoints of the pilot cylinder. Blind holes start on the entrance side. For through holes the dominant axis component is positive before alignment. |
+| `axis` | Unit direction vector from start to end |
+
+When alignment is enabled, the worker rotates the new revision's axis and
+transforms both endpoints with the model. A through hole can therefore have
+a negative dominant axis component in the comparison. Reversing a through
+hole's axis alone does not count as a change.
+
+Comparisons include `features.before` and `features.changes`. Each change
+references zero-based indexes `before` and `after` in `before` and `holes`,
+respectively. A missing counterpart is `null`. The `fields` array lists
+`diameter`, `depth`, `type`, `direction`, `position`, `added` or `removed`.
+A new hole removes material. This makes the hole list and the coloured
+material layers complementary.
+
+Matching is geometric. Like-sized parallel holes within one diameter
+can be paired as a move. Ambiguous matches appear as separate removals
+and additions. Two unrelated cuts can look like a move. Review changes
+against the highlighted model.
+
+### Countersinks, counterbores and drill points
+
+A compound hole has one entry in `holes`. Its `diameter_mm`, `depth_mm`
+and endpoints describe the pilot cylinder as before. The optional `profile`
+array lists extra sections, in order from the cylinder outwards on each
+`side` (`start` or `end`). `total_depth_mm` is the axial distance including
+the extra sections. Use `depth_mm` as the total when no profile is present.
+A cylindrical section 10 mm deep with a 2.4 mm drill point therefore has
+a total depth of 12.4 mm.
+
+| `kind` | Dimensions |
+|---|---|
+| `counterbore` | `diameter_mm` of the wider recess and its cylindrical `depth_mm` above a flat annular shoulder |
+| `countersink` | `diameter_mm` at the mouth, axial `depth_mm` and full included `angle_deg`. This also describes a hole entrance chamfer. |
+| `drill_point` | `diameter_mm` of zero at the apex, axial `depth_mm` and full included `angle_deg` |
+
+The same conical entrance can serve as a countersink or an edge break.
+Its shape cannot establish the intended machining operation. A countersink
+can sit above or below a counterbore. Up to four additional sections are
+recognized on each end. More deeply nested bores may be omitted. The optional `profile_changes` array
+contains matched `before` and `after` hole indexes with changed end sections.
+A pair can also occur in `changes` if its pilot dimensions changed.
+Check both lists to catch an angle change with an unchanged pilot.
+
+### Straight edge chamfers
+
+`chamfers` describes candidate bevels on convex right-angle edges. Each
+entry has a one-based `body`, four ordered `corners_mm` and two `edge_mm`
+endpoints of the reconstructed sharp edge. `length_mm` runs along that
+edge. `setbacks_mm` contains the two leg lengths in increasing order.
+`angle_deg` is the smaller angle between the strip and its adjacent planes.
+This angle differs from a cone's included angle.
+
+In comparisons, `before_chamfers` and `chamfers` use the same frame as the
+hole lists. `chamfer_changes` indexes them with `before` and `after` and
+lists `geometry`, `added` or `removed` in `fields`. Matching uses both
+endpoints of the untrimmed edge. Shortened or moved edges may appear
+separately as removals and additions.
+
+Profiles and edge data are optional additions to version 1. Recognition
+requires complete circular rims or rectangular planar strips at least twice
+as long as their sloping width. Interrupted surfaces, threads, intersecting
+cuts and free-form shapes may be omitted. Each input supports up to 256
+holes and 256 chamfers subject to the shared time and size limits. An empty
+inventory does not rule out features.
+
+### Pockets, slots and fillets
+
+The same STEP to GLB export and CAD Diff report can include a second
+inventory in `features`. Check `machining_status` before interpreting counts.
+When it is `ok`, `pockets`, `slots` and `fillets` are arrays. An absent status
+means an older report. A `limit` or `unavailable` status means these arrays
+are unavailable. The worker keeps the existing hole and chamfer data when
+the additional inventory exceeds its own budget.
+
+| Array | Geometry | Dimensions |
+|---|---|---|
+| `pockets` | Blind, flat-bottom rectangular cuts with straight walls and optional equal corner radii | `length_mm`, `width_mm`, `depth_mm` and `radius_mm` (zero for sharp corners) |
+| `slots` | Round-ended `blind` or `through` slots, or straight rectangular channels `open` at both ends | Overall length including the ends, width, axial depth and end radius, with the same field names as a pocket |
+| `fillets` | Constant-radius cylindrical strips tangent to two planes, `convex` for an outside round and `concave` for an inside blend | `radius_mm`, axial `length_mm` and arc sweep `angle_deg` in degrees |
+
+All items include the one-based solid occurrence `body`. Pocket and slot
+`center_mm` is at half depth, `direction` runs along the length and `axis`
+runs into the cut. Either end can be the reference for a through slot.
+The sketch centre on the entrance plane is `center_mm - axis * depth_mm / 2`.
+Fillet `start_mm` and `end_mm` locate the two arc centres. `radials` gives
+two unit directions from the centre to the tangencies. Pocket corner radii
+and slot ends are counted with their cut.
+
+CAD Diff supplies `before_pockets`, `before_slots`, `before_fillets` and
+`pocket_changes`, `slot_changes`, `fillet_changes`. Changes use the same
+zero-based `before` and `after` references and nullable counterparts as hole
+changes. `fields` can contain `added`, `removed`, `length`, `width`, `depth`,
+`radius`, `angle`, `type`, `direction` and `position`. The worker compares
+nearby cuts using the centres of their openings. It compares fillets by
+reconstructing the sharp edge between the two tangent planes. Large moves,
+ambiguous pairings and changes of feature family may appear as separate
+additions and removals.
+
+Up to 128 of these features per input share the optional analysis budget.
+Recognition is conservative. Tapered or interrupted cuts, open-ended cuts
+of other shapes, nonuniform blends and non-analytic surfaces can be missed.
+Measurements describe the model geometry. They do not determine the
+machining process, tool or design intent.
+
+## STEP bill of materials
+
+Send a self-contained STEP or STP with `operation=convert` and `target=glb`.
+The model can carry a bill of materials in `asset.extras.bom`, independent
+of the feature inventory. Use `operation=compare` for two ordered revisions.
+The comparison includes the same BOM object in its JSON report at `bom`.
+Both operations use the [pinned CAD worker](../deploy/standalone/compose.yaml).
+Update the `cad` and `cad-diff` packages on an older installation.
+
+Version 1 uses `status=ok` for a complete inventory of solid parts. `limit`
+or `unavailable` means no inventory is available. Older jobs and exports
+near the size limit may omit this optional field. The reader is bounded
+to 512 solid occurrences, 1,024 assembly and part occurrences together,
+32 levels and 256 KiB of metadata. Points, curves and surface-only items
+are excluded from the parts list.
+
+### Reading the tree
+
+`current.nodes` is a list in parent-first order. Each node has a nullable
+instance `name` and a `parent` index, or `null` for a root. An assembly node
+has the `assembly` title and product `number`. A leaf has a `part` index into
+`current.parts` and a list of `bodies`. All indexes are zero-based except
+for the one-based body numbers, which identify `Body N` nodes in a single
+STEP export. One part can own multiple solids. For example, two instances
+of an assembly holding two pins each contribute four pins to the parts list.
+
+| Part field | Meaning |
+|---|---|
+| `number` and `name` | Product identifier as text and part name. Preserve leading zeros. |
+| `quantity` | Occurrences across all subassemblies, including repeated placements |
+| `material` | Explicit material label from the model, when available |
+| `density_kg_m3` | Positive density from STEP material data, in kg/m³ |
+| `mass_kg` | Mass of **one** part, in kg, derived from density and a validated closed single solid |
+| `geometry_key` | Non-null for approximate matching of anonymous single solids using geometric measurements |
+
+Missing values are `null`. `current.total_mass_kg` sums unit masses times
+quantities only when every row has a known mass. Material is never inferred
+from colour. A multi-solid part counts once and its mass remains unknown.
+Rows normally group references to one XDE definition with the same material
+and density. When product identifiers and names are absent or generated by
+OCCT, the worker can estimate equivalence from volume, inertia and per-face
+measurements. This can group distinct parts, including mirror images. Review
+these rows before using them for procurement.
+
+### Comparing parts lists
+
+`before` describes the original and `current` the revision. `changes` entries
+use nullable `before` and `after` indexes into the corresponding part lists.
+Each `fields` array reports `added`, `removed` or changed `quantity`, `name`,
+`material`, `density_kg_m3` and `mass_kg`. Pairing uses the product number,
+then a name when there is no number, then a geometric estimate for anonymous
+parts. Ambiguous matches may appear as independent removals and additions.
+
+Moving an unchanged component can change the geometric layers while the
+parts list stays unchanged. Changing a material can affect only the BOM.
+The body numbers in these two inventories belong to their source revisions.
+They cannot select individual solids on the fused comparison layers.
+
+## File optimization
+
+Check `GET /v1/formats` for available pairs. Each Standalone profile can
+run independently and shares the quota of its engine.
+
+| Profile | Files | Available pairs |
+|---|---|---|
+| `image-optimize` | Still JPEG, PNG and WebP | `operations.optimize.image.pairs` |
+| `document-optimize` | PDF | `operations.optimize.document.pairs` |
+| `av-optimize` | MP4, MOV, MKV, WebM, MP3, M4A and OGG | `operations.optimize.av.pairs` |
+
+Use `POST /v1/jobs` with `operation=optimize`, one `file` and a matching
+`target`. Use `jpg` for both .jpeg and .jpg. Omit `opts` for lossless
+optimization. The operation keeps the format and does not resize images.
+
+```sh
+curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
+  -F operation=optimize -F target=pdf -F file=@manual.pdf "$OCTOCONV_URL/v1/jobs"
+
+curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
+  -F operation=optimize -F target=webp -F file=@photo.webp \
+  -F 'opts={"mode":"lossy","quality":80}' "$OCTOCONV_URL/v1/jobs"
+
+curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
+  -F operation=optimize -F target=mp4 -F file=@clip.mp4 \
+  -F 'opts={"mode":"lossy","level":"light"}' "$OCTOCONV_URL/v1/jobs"
+```
+
+| Input and output | Default (`mode=lossless`) | Explicit `mode=lossy` |
+|---|---|---|
+| JPEG | Optimize entropy coding | Re-encode at the selected quality |
+| PNG | Lossless recompression | Unsupported |
+| WebP | Lossless encoding | Re-encode at the selected quality |
+| PDF | Recompress streams and object structure | Also apply JPEG compression to eligible embedded images |
+| MP4, MOV, MKV, WebM | Repackage streams without re-encoding | Re-encode video at the original resolution and copy audio and subtitles |
+| MP3, M4A, OGG | Repackage streams without re-encoding | Re-encode audio and copy any supported cover art |
+
+Only lossy JPEG and WebP accept `quality`, an integer from 1 through 100
+(default 80). Only lossy audio and video accept `level`. Choose `light`,
+`balanced` (default) or `strong`. Stronger compression can reduce quality.
+Both options require explicit `mode=lossy`. Core rejects mismatched targets,
+invalid options and custom FFmpeg flags before scheduling.
+
+Images and PDFs have a 100 MiB ceiling. Existing page, pixel, time and
+output limits apply. The worker rejects animated images, encrypted and
+signed PDFs and malformed files.
+
+Audio and video have a 2 GiB ceiling per input and output. Media must have
+a known positive duration of at most four hours. Video files must contain
+exactly one playable video track. Attached covers count separately. The
+maximum source height is 4320 pixels. Lossy video accepts up to 1920 × 1080
+pixels. Audio files must have at least one audio track and no playable
+video. OGG supports Opus and Vorbis. Lower deployment limits apply to all
+formats. The Core upload limit (`MAX_UPLOAD_BYTES`, default 2 GiB) includes
+multipart overhead.
+
+The AV worker checks duration, dimensions, audio tracks, subtitles, chapters,
+cover art and metadata before returning a result. Container-generated tags
+may change. Unsupported layouts, such as multiple playable video tracks or
+OGG with embedded cover art, fail with
+`cannot preserve media tracks, chapters or cover art`. For a video stream
+with an alpha channel or an alpha-mode marker, use lossless mode. A lossy
+request fails with `cannot preserve video transparency in lossy mode`.
+This restriction does not apply to attached cover images.
+
+When a valid candidate is the same size or larger, the primary output
+contains the original bytes. Processing failures and cancellations never
+trigger this fallback.
+
+Read `GET /v1/jobs/{id}?include=operation` for the primary `download_url`
+and the following additional fields on a successful job.
+
+```json
+{
+  "operation": "optimize",
+  "optimization": {
+    "input_bytes": 24000,
+    "output_bytes": 18000,
+    "saved_bytes": 6000,
+    "unchanged": false
+  }
+}
+```
+
+`unchanged=true` means zero savings. Use the existing repeat endpoint to
+start a new job with different settings. Workflows, additional uploads,
+extraction and optional conversion previews are outside this operation.
+
+## Background removal
+
+Enable `image-cutout` in Standalone to run [IS-Net](https://github.com/xuebinqin/DIS)
+locally. This optional profile uses the image quota. Check
+`operations.cutout.image.pairs` in `GET /v1/formats` for availability.
+Submit one still JPEG (`jpg` or `jpeg`), PNG or WebP per job. Select
+`target=png` or `target=webp`, including same-format pairs.
+
+```sh
+curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
+  -F operation=cutout -F target=png -F file=@photo.jpg \
+  -F 'opts={"background":"#15918b"}' "$OCTOCONV_URL/v1/jobs"
+```
+
+Omit `opts` for transparency. The only option, `background`, accepts
+`transparent`, `white` or an RGB color in `#RRGGBB` notation. Read
+`GET /v1/jobs/{id}?include=operation` and download the primary result.
+Use direct uploads. Extraction, workflows and optional conversion previews
+are unavailable for this operation.
+
+Inputs are limited to 16 MiB. The isolated worker rejects animation, more
+than 12 million pixels or a side longer than 8192 pixels. It corrects EXIF
+orientation, preserves displayed dimensions, removes metadata and limits
+alpha by the original opacity. The PNG or lossless WebP result must fit in
+64 MiB and any smaller installation limit. Check fine edges and shadows
+before using an automated cutout.
+
+## Diagram rendering
+
+Enable the optional [`diagram` profile](https://github.com/tileforge/octoconv-worker-diagram).
+It shares the document quota. Check `operations.diagram.document.pairs`
+in `GET /v1/formats`. Submit one UTF-8 source file of up to 256 KiB.
+
+| Source | File extension | Canonical format |
+|---|---|---|
+| Mermaid | `.mmd` or `.mermaid` | `mmd` |
+| PlantUML | `.puml` or `.plantuml` | `puml` |
+| Graphviz DOT | `.dot` or `.gv` | `dot` |
+
+```sh
+printf 'flowchart LR\n A[Order] --> B[Review] --> C[Ship]\n' > order.mmd
+curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
+  -F operation=diagram -F target=png -F file=@order.mmd \
+  -F 'opts={"background":"transparent","scale":2}' "$OCTOCONV_URL/v1/jobs"
+```
+
+The output is a single `svg` or `png`. For either format, `opts.background`
+accepts `white` (default) or `transparent`. Only PNG supports `opts.scale`,
+an integer multiplier of 1 (default), 2 or 3. The output limit is 4096 pixels
+per side, 8 MiB for SVG and 16 MiB for PNG. Choose a smaller scale or split
+large diagrams. Use `GET /v1/jobs/{id}?include=operation` to see the operation
+name and fetch the result from `download_url`.
+
+Use a single diagram with a recognized header, such as `flowchart`,
+`sequenceDiagram`, `@startuml`, `graph` or `digraph`. PlantUML also needs
+`@enduml`. The native Mermaid parser can differ from Mermaid.js. Keep inputs
+self-contained. The profile does not support linked assets, external resources,
+interactive scripts, PlantUML preprocessing or multiple pages. Validation of
+the diagram syntax happens in the worker. This operation accepts direct
+uploads and repeated jobs. It is unavailable for ZIP extraction and workflows.
+
+## Table conversion
+
+Enable the optional `tabular` profile. Check `operations.tabular.document.pairs`
+in `GET /v1/formats`. The profile uses the document quota. Send one CSV, XLSX,
+JSON or Parquet input and choose any of the other three formats.
+
+```sh
+curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
+  -F operation=tabular -F target=parquet -F file=@parts.xlsx \
+  -F 'opts={"sheet":"Parts"}' "$OCTOCONV_URL/v1/jobs"
+```
+
+| Option | Applies to | Meaning |
+|---|---|---|
+| `sheet` | XLSX input | Exact worksheet name, 1–31 characters. Default is the first worksheet. |
+| `delimiter` | CSV input or output | `comma`, `semicolon` or `tab`. Automatically detected on input, comma on output. |
+
+Use a header row with unique, nonempty column names. CSV is UTF-8 with
+optional input BOM. Columns of booleans and simple numbers are inferred.
+Leading zeroes, identifiers longer than 15 digits and simple Excel masks
+like `00000` preserve codes as strings. Empty CSV fields become null.
+Formula-like text is escaped on CSV export. XLSX export writes one sheet
+of values. Replace Excel formulas and errors with values before import.
+
+JSON must be a nonempty array of flat objects with unique keys. Missing
+fields become null. Parquet accepts a single file with scalar columns.
+Incompatible types within a column cannot be exported to Parquet.
+Dates use ISO strings in text formats. CSV cannot store type metadata.
+
+Limits per input are 16 MiB, 100,000 data rows, 256 columns, one million
+data cells and 32,767 characters per text value. Output limit is 32 MiB.
+Core checks the file signature and options before upload. The isolated
+worker validates the full table, including compressed contents.
+
+## Searchable PDF
+
+Enable `ocr-searchable`. Check `operations.searchable.ocr.pairs`. This
+operation shares the OCR quota. Send one PDF, JPEG, PNG, TIFF or WebP and
+choose `target=pdf`. Use `opts.language` for `eng`, `rus`, `eng+rus` (default)
+or `rus+eng`. The existing text extraction targets remain available through
+`convert` with the `ocr` profile.
+
+```sh
+curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
+  -F operation=searchable -F target=pdf -F file=@scan.pdf \
+  -F 'opts={"language":"rus+eng"}' "$OCTOCONV_URL/v1/jobs"
+```
+
+The worker keeps PDF page artwork and overlays invisible recognized text
+on pages without extractable text. A page with even a short digital label
+is skipped. PDFs with text on every page pass through unchanged. Image
+inputs are embedded in a PDF. Accuracy depends on the original scan.
+Blank pages may have no text. Keep originals of signed documents.
+
+For both operations, follow the job ID with `GET /v1/jobs/{id}?include=operation`
+and download the primary result from `download_url`. Supply one file directly.
+Archive extraction and automatic conversion previews are unsupported.
+
+## Create a drawing sheet
+
+Enable the optional `cad-drawing` profile. Check `operations.drawing.cad.pairs`
+in `GET /v1/formats`. Submit one STEP/STP, IGES/IGS or STL file directly.
+Choose `pdf` for a printable vector sheet or `svg` for further editing.
+
+```sh
+curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
+  -F operation=drawing -F target=pdf -F file=@bracket.step \
+  -F 'opts={"sheet":"a3","projection":"first_angle","hidden_lines":true}' \
+  "$OCTOCONV_URL/v1/jobs"
+```
+
+| Option | Meaning |
+|---|---|
+| `sheet` | Landscape `a3` (default, 420 × 297 mm) or `a4` (297 × 210 mm). Print at 100%. |
+| `projection` | `first_angle` (default) places the right view to the left of the front and the top view below. `third_angle` places the right view on the right and the top view above. |
+| `hidden_lines` | Boolean, default `false`. Show hidden edges as dashes in the three orthographic views. |
+| `assume_unit` | STL only. Interpret coordinates as `mm` (default), `cm`, `m`, `inch`, `foot` or `micrometre`. |
+
+The `primary` output shows front (XZ), right (YZ), top (XY) and isometric
+views at the same scale. Overall dimensions are in millimetres. OCCT
+normalizes STEP and IGES coordinates. Declared units are preserved in
+the report. Unrecognized declarations use `source_unit=unspecified` and
+`unit_source=none`. Assumed and unknown units are marked on the sheet.
+The primary output is limited to 16 MiB and the JSON report to 1 MiB.
+The `report` output is JSON with `sheet`, `paper_mm`, `scale`, `projection`,
+`dimensions_mm` in X, Y, Z order, `source_unit`, `unit_source`, `hidden_lines`
+and each view's center in paper millimetres and visible and hidden segment counts.
+Request `?include=operation` for the operation name in job details.
+
+The sheet is for reference. Outlines are approximated from mesh edges and
+curves may be faceted. No tolerances, feature dimensions or manufacturing
+approval are implied. The worker limits inputs to 250,000 triangles or
+150,000 wire segments and caps vector paths at 150,000 segments per sheet.
+Very dense visibility checks may also return `cad_too_complex`.
+
+## Repair an STL mesh
+
+Enable the optional `cad-repair` profile. Check for `["stl","stl"]` under
+`operations.repair.cad.pairs` in `GET /v1/formats`. Send one binary or ASCII STL.
+
+```sh
+curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
+  -F operation=repair -F target=stl -F file=@part.stl \
+  "$OCTOCONV_URL/v1/jobs"
+```
+
+The worker removes exact duplicate and zero-area triangles, propagates
+consistent winding across paired edges, orients a single closed shell
+outward and recalculates normals. Where the winding is ambiguous, the
+worker leaves the affected component for review. It preserves the source
+file under the usual retention policy. Repeat jobs read the original.
+
+Holes stay open by default. Set `opts={"fill_holes":true}` to cap isolated
+three-edge boundary loops. Use it only when a missing triangle is a defect.
+This may close a designed opening. Larger loops and branched boundaries
+stay open. No caps are added to a mesh with edges shared by more than two faces.
+
+Read `outputs` by role on the completed job. Request `?include=operation`
+to include the operation name.
+
+| Role | Contents |
+|---|---|
+| `primary` | New binary STL with float32 coordinates and recomputed normals. Custom attributes and labels are omitted. |
+| `report` | JSON schema version 1. `before` and `after` include `triangles`, `degenerate_faces`, `duplicate_faces`, `open_edges`, `non_manifold_edges`, `inconsistent_edges`, `bbox`, `volume`, `area` and `null_reason`. |
+
+`removed_degenerate`, `removed_duplicates`, `flipped_faces` and `filled_holes`
+count edits. `fill_holes` records the request, and `rounded_to_float32`
+indicates coordinate rounding. A successful job can have `review_required=true`.
+Inspect the remaining defects. Volumes and areas use the source coordinate
+system, with no assumed physical unit. No self-intersection or printability
+test is performed.
+
+The STL size ceiling applies. Input and output are limited to 1,000,000
+triangles each. A mesh without surviving faces fails with `cad_empty_result`.
+The worker rejects coordinates that would merge distinct vertices or
+collapse a face at binary STL precision.
+
+## Compare drawings
+
+Enable the optional `caddraw-diff` profile. Check `operations.compare.cad.pairs`
+in `GET /v1/formats`. Send exactly two `file` parts of the same format, original
+first. Their combined size may be up to 50 MiB, subject to deployment limits.
+
+```sh
+curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
+  -F operation=compare -F target=png \
+  -F file=@original.pdf -F file=@revision.pdf \
+  -F 'opts={"page":2,"revision_page":3,"align":true}' \
+  "$OCTOCONV_URL/v1/jobs"
+```
+
+PDF compares one visible sheet from each file at a shared DPI, anchored
+at the upper left. `page` defaults to 1. `revision_page` defaults to `page`.
+Both accept integers from 1 to 1000. Encrypted files are unsupported.
+DXF uses model space and one frame covering both drawings. Supply matching
+drawing units and omit the page options.
+
+By default, moving a feature shows both its old and new position. Optional
+`align=true` estimates a whole-pixel translation by correlating the ink
+along each axis. It only applies a shift if overlap improves and all ink
+fits. It tolerates a one-pixel edge difference. Inspect the recorded shift
+when a pattern repeats. There is no rotation or scaling during alignment.
+
+Read `outputs` by role from `GET /v1/jobs/{id}`.
+
+| Role | Content |
+|---|---|
+| `primary` | PNG overlay. Green marks added ink, red marks removed ink and gray marks common ink. |
+| `preview` | Gray PNG with two equal halves. The original is on the left and the positioned revision on the right. |
+| `report` | JSON with `format`, `width`, `height`, `changed`, `added_pixels`, `removed_pixels`, `common_pixels`, `align` and applied `dx` and `dy` in pixels, positive right and down. PDF includes both page numbers and `dpi`. DXF includes `frame` as min X, min Y, max X, max Y and `unit` when known. |
+
+The longest side is at most 1920 pixels per drawing. The comparison counts
+ink below grayscale level 235. Color-only edits, small features and fine
+changes in line weight can go undetected. Scans can introduce noise.
+Use the overlays for visual review. Pixel counts do not measure physical area.
+
+## Compare STEP revisions
+
+Enable the optional `cad-diff` worker and check `operations.compare.cad.pairs`
+in `GET /v1/formats`. Older workers also advertise this pair but accept
+only single-solid parts. For assemblies, use the CAD worker pinned by this
+checkout or a build with assembly support (introduced in `git-9c2eecd10447`).
+
+On Standalone, an administrator can open the [local worker catalog](#local-worker-packages)
+with `GET /v1/system/worker-packages`. For the `cad-diff` profile, check that
+`current` matches `target` on the updated checkout. Update the worker if it
+still runs the earlier build. For remote workers, verify the deployed image
+against the [pinned CAD revision](../deploy/standalone/compose.yaml).
+
+Submit exactly two STEP or STP files, original first.
+Filenames can match. Both files together must fit the STEP limit of 63 MiB
+and any lower limit configured for this installation.
+
+```sh
+curl -H "Authorization: ApiKey $OCTOCONV_API_KEY" \
+  -F operation=compare -F target=glb \
+  -F file=@original.step -F file=@revision.stp "$OCTOCONV_URL/v1/jobs"
+```
+
+Each file can contain a part or a self-contained assembly with up to 512
+placed solids and 25,000 faces. Include all geometry in the STEP file.
+Open shells and loose surfaces are unsupported. Standalone curves and
+points have no volume and are excluded from the comparison.
+
+Original coordinates are preserved by default. For automatic rigid alignment,
+add `-F 'opts={"align":true}'`. This applies one transform to the entire
+revision and preserves relative positions within the assembly. Check the
+reported matrix for symmetric parts and major changes. Several positions
+can be plausible.
+
+Poll `GET /v1/jobs/{id}?include=operation`. Select results in `outputs` by role.
+All three files belong to the same successful comparison.
+
+| Role | File | Contents |
+|---|---|---|
+| `primary` | GLB | Common material in grey, additions in green and removals in red. Empty layers are omitted. |
+| `preview` | PNG | A 1440 × 1440 projection with the same colours. |
+| `report` | JSON | Version 1, original volumes and bounds, alignment, volumes by region and net change. |
+
+`added_mm3` measures the revision outside the original. `removed_mm3` measures
+the original outside the revision. `net_mm3` is their difference. A moved
+hole can have zero net change while `changed` is true. `common_mm3` is
+the intersection. Each region in `added` and `removed` has `volume_mm3` and
+`bounds_mm` in minimum and maximum XYZ order. `before` and `after` describe
+the input files.
+
+For each revision, `solid_count` counts placed solid occurrences, including
+repeated components. `solids` lists their individual `bounds_mm` and
+`volume_mm3` in input coordinates. List positions are local to each file.
+The revision's `volume_mm3` is the volume of the union. `overlap_mm3` is
+the excess of the individual volume sum over that union, with numerical
+noise suppressed. `ignored_curves_or_points` indicates auxiliary geometry
+excluded from the calculation. These fields are absent from older reports.
+
+The three layers compare occupied space. Splitting a body, changing the
+order of components or adding a coincident duplicate can leave `changed`
+false even when the solid counts differ. The three geometric layers and
+`changed` flag ignore product metadata. Read the optional
+[bill of materials](#step-bill-of-materials) for part numbers, names,
+assembly trees and the independent `bom.changes` list.
+
+`after_to_before` is a row-major 3 × 4 matrix applied to
+the revision in millimetres. `aligned_after_bounds_mm` describes the result.
+To preserve fine details far from the world origin, vertices are stored
+relative to `mesh_origin_mm`. Each GLB node translates its vertices back into
+world space in metres with Y up. Both input bounds and all region bounds
+remain in millimetres. An incomplete import or unsupported solid geometry
+fails the comparison with `cad_unreadable`.
+
+## Word templates
+
+Enable the `document-template` profile. Check `operations.template.document.pairs`
+in `GET /v1/formats` before submitting. A request creates one job and produces
+either an editable Word document or a PDF.
+
+```sh
+curl -H "Authorization: ApiKey $API_KEY" "$BASE_URL/v1/jobs" \
+  -F operation=template -F target=pdf \
+  -F file=@quotation.docx -F file=@order.json -F file=@holder.png
+```
+
+Send the DOCX first, a UTF-8 JSON object second, then up to 12 PNG or JPEG
+images. Image basenames must be unique and match JSON string values exactly.
+Maximum 50 MiB total, 2 MiB for JSON and 8 MiB per image. Server limits can be
+lower. All inputs pass through the client's antivirus policy. No separate opts,
+automatic preview or preset is needed. Use `target=docx` for Word.
+
+```json
+{
+  "number": "Q-1042",
+  "customer": {"name": "Workshop"},
+  "date": "2026-12-29",
+  "items": [{"name": "Bracket", "quantity": 10, "price": 12.5}],
+  "total": 125,
+  "delivery": true,
+  "photo": "holder.png"
+}
+```
+
+Write `{{ customer.name }}` for a nested value. Use `{{ date | date }}` for
+day.month.year, `{{ price | number:2 }}` for decimals and
+`{{ total | currency:EUR }}` for a monetary amount. Append `:en` to a
+formatter to use English presentation. Send amounts as JSON numbers and
+calculate totals before submission. OctoConv does not calculate taxes or totals.
+
+In a table row, put `{{#each items}}{{name}}` in the first cell,
+`{{quantity}}` in the next, and `{{price | number:2}}{{/each}}` in the last.
+An empty array removes the data row. Inside a row `{{root.number}}` accesses
+the top level. Each loop accepts up to 1,000 objects. Nested loops are unsupported.
+
+Use `{{#if delivery}}`, `{{else}}` and `{{/if}}` in separate paragraphs at
+the same level. The condition must be a JSON boolean. The else branch is
+optional. Give `{{ image photo 180 }}` or `{{ qr number 96 }}` a separate
+paragraph. The optional width is in pixels. QR content must be a string.
+
+Missing fields, invalid expressions and unsupported packages fail the job.
+Use standard macro-free WordprocessingML with embedded resources. External
+relationships, embedded objects, active fields and remote image URLs are
+unsupported. Template data never executes as a program. Use
+`GET /v1/jobs/{id}?include=operation` for an explicit operation in status.

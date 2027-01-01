@@ -2,9 +2,9 @@
 // endpoint that returns the truth about an uploaded file's content -- format,
 // applicable characteristics, typed findings, a full closed-vocabulary
 // checks section, honest coverage, and the operations this service could
-// run on it -- WITHOUT ever writing to S3 or Postgres, and without pinning
-// anything a later POST /v1/jobs could rely on to skip its own fail-closed
-// checks (D-09/T-58-37).
+// run on it. Content analysis is read-only. If antivirus is requested
+// or mandatory, the preceding scan uses private staging and a persisted
+// report. No inspection request can bypass later job validation.
 //
 // Everything this handler DOES was already built by earlier plans in this
 // phase: format detection reuses the SAME magic-byte sniffers
@@ -400,6 +400,9 @@ func (s *Server) handleInspect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !s.scanIntake(w, r) {
+		return
+	}
 	file, header, err := r.FormFile(formFieldFile)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, errcode.MissingFile, "missing file")
@@ -735,12 +738,29 @@ func detectInspectFormat(file multipart.File, size int64, declaredFormat string,
 			// upload", never "the read failed" -- it does no I/O at all.
 			if prefix, textShaped := convert.ValidateSniffPrefix(window, size); textShaped {
 				switch {
+				case diagramText(declaredFormat, prefix):
+					detected = declaredFormat
+				case tableText(declaredFormat, prefix, int64(len(window)) < size):
+					detected = declaredFormat
 				case declaredFormat == "html" && convert.LooksLikeHTMLFromPrefix(prefix):
 					detected = "html"
 				case declaredFormat == "latex" && convert.LooksLikeLaTeXFromPrefix(prefix):
 					detected = "latex"
 				case (declaredFormat == "md" || declaredFormat == "rst" || declaredFormat == "org") && convert.LooksLikeTextFromPrefix(prefix):
 					detected = declaredFormat
+				}
+			}
+			if detected == "" && declaredFormat == "parquet" && len(window) >= 4 && string(window[:4]) == "PAR1" && size >= 12 {
+				if int64(len(window)) == size {
+					if parquetFile(bytes.NewReader(window), size) {
+						detected = declaredFormat
+					}
+				} else if tr.Consume(8) {
+					if valid, err := parquetFooter(file, size); err != nil {
+						sniffReadFailed = true
+					} else if valid {
+						detected = declaredFormat
+					}
 				}
 			}
 			if detected == "" && convert.IsCADDeclared(declaredFormat) {

@@ -8,6 +8,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/tileforge/octoconv/internal/convert"
 	"github.com/tileforge/octoconv/internal/errcode"
 	"github.com/tileforge/octoconv/internal/jobs"
+	"github.com/tileforge/octoconv/internal/workerproto"
 )
 
 var repeatSlots = make(chan struct{}, 2)
@@ -29,6 +31,7 @@ type repeatStorage interface {
 }
 
 type repeatSource struct {
+	version  string
 	job      *jobs.Job
 	inputs   []jobs.Input
 	store    repeatStorage
@@ -172,7 +175,7 @@ func (s *Server) handleRepeat(w http.ResponseWriter, r *http.Request) {
 	if chi.URLParam(r, "file_id") != "" && request.Operation == convert.OperationArchive {
 		format = archiveSourceFormat
 	}
-	engine, _, ok, err := s.resolveJobPair(ctx, request.Operation, format, target)
+	engine, match, ok, err := s.resolveJobPair(ctx, request.Operation, format, target)
 	if err != nil {
 		writeError(w, 500, errcode.InternalError, "failed to check conversion")
 		return
@@ -194,7 +197,7 @@ func (s *Server) handleRepeat(w http.ResponseWriter, r *http.Request) {
 		}
 		source.paths = paths
 		forwardOpts = nil
-	} else if len(source.inputs) > 1 && !convert.EngineTakesMultipleInputs(engine) {
+	} else if _, ordered := match.OrderedInputs(); len(source.inputs) > 1 && !ordered && !convert.EngineTakesMultipleInputs(engine) {
 		writeError(w, 422, errcode.InvalidRequest, "conversion cannot consume original attachments")
 		return
 	}
@@ -204,10 +207,18 @@ func (s *Server) handleRepeat(w http.ResponseWriter, r *http.Request) {
 // Both manual and automatic submissions stage through the ordinary intake.
 // This keeps signature checks, current quotas and task ownership identical.
 func (s *Server) submitStored(w http.ResponseWriter, r *http.Request, source repeatSource, engine string, uploadLimit int64, operation, target string, opts, preview json.RawMessage) {
+	s.admitStored(w, r, nil, source, engine, uploadLimit, operation, target, opts, preview)
+}
+
+func (s *Server) admitStored(w http.ResponseWriter, r *http.Request, accepted *admittedJob, source repeatSource, engine string, uploadLimit int64, operation, target string, opts, preview json.RawMessage) {
 	ctx := r.Context()
+	limit := min(uploadLimit, 100<<20)
+	if operation == workerproto.OptimizeOperation {
+		limit = s.optimizeLimit(source.job.SourceFormat, uploadLimit)
+	}
 	var total int64
 	for index, in := range source.inputs {
-		if in.Ordinal != index || in.SizeBytes < 0 || in.SizeBytes > min(uploadLimit, 100<<20)-total || len(in.Filename) > maxInputFilenameBytes || strings.ContainsAny(in.Filename, "\r\n") {
+		if in.Ordinal != index || in.SizeBytes < 0 || in.SizeBytes > limit-total || len(in.Filename) > maxInputFilenameBytes || strings.ContainsAny(in.Filename, "\r\n") {
 			writeError(w, 413, errcode.PayloadTooLarge, "original inputs exceed repeat limits; upload replacements")
 			return
 		}
@@ -281,9 +292,18 @@ func (s *Server) submitStored(w http.ResponseWriter, r *http.Request, source rep
 		writeError(w, 500, errcode.InternalError, "failed to prepare request")
 		return
 	}
+	// Forward only the scan opt-in. Preserve duplicates for rejection by
+	// the common admission gate, without inheriting unrelated URL fields.
+	if flags, ok := r.URL.Query()["scan"]; ok {
+		created.URL.RawQuery = url.Values{"scan": flags}.Encode()
+	}
 	created.Header.Set("Content-Type", contentType)
 	// Fresh request inherits caller context but no notification/correlation headers or fields.
-	s.handleCreateJob(w, created)
+	if accepted == nil {
+		s.handleCreateJob(w, created)
+		return
+	}
+	s.admitJob(w, created, accepted)
 }
 
 // Both lazy object-open and streaming-read failures can race lifecycle deletion.

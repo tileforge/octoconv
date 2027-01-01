@@ -328,3 +328,42 @@ func walkBoxes(buf []byte, fn func(boxType string, payload []byte) bool) {
 		i += size
 	}
 }
+
+// TIFFSearchableDimensions supports scans with an IFD after the image data.
+// Read the header and one bounded directory using ReaderAt, never the gap.
+// The OCR worker also checks every TIFF frame before invoking Tesseract.
+func TIFFSearchableDimensions(r io.ReaderAt, size int64) (uint32, uint32, error) {
+	var header [8]byte
+	if _, err := r.ReadAt(header[:], 0); err != nil || !matchTIFF(header[:]) {
+		return 0, 0, ErrDimensionsUnknown
+	}
+	var order binary.ByteOrder = binary.LittleEndian
+	if header[0] == 'M' {
+		order = binary.BigEndian
+	}
+	offset := int64(order.Uint32(header[4:]))
+	if offset < 8 || offset > size-2 {
+		return 0, 0, ErrDimensionsUnknown
+	}
+	var count [2]byte
+	if _, err := r.ReadAt(count[:], offset); err != nil {
+		return 0, 0, ErrDimensionsUnknown
+	}
+	n := int64(order.Uint16(count[:])) * 12
+	if n < 24 || n > DimensionPeekBytes-10 || offset+2+n > size {
+		return 0, 0, ErrDimensionsUnknown
+	}
+	// Present the relocated directory to the shared tag parser.
+	window := make([]byte, n+10)
+	copy(window, header[:])
+	order.PutUint32(window[4:8], 8)
+	copy(window[8:10], count[:])
+	if _, err := r.ReadAt(window[10:], offset+2); err != nil {
+		return 0, 0, ErrDimensionsUnknown
+	}
+	w, h, ok := tiffDimensions(window)
+	if !ok || w == 0 || h == 0 {
+		return 0, 0, ErrDimensionsUnknown
+	}
+	return w, h, nil
+}

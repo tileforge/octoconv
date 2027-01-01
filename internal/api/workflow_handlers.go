@@ -20,7 +20,7 @@ import (
 	"github.com/tileforge/octoconv/internal/workflow"
 )
 
-func (s *Server) admitWorkflow(w http.ResponseWriter, r *http.Request, operation, correlationID string) {
+func (s *Server) admitWorkflow(w http.ResponseWriter, r *http.Request, accepted *admittedJob, operation, correlationID string) {
 	if operation != operationConv || r.Form.Get(formFieldPreset) != "" || r.Form.Get(formFieldTarget) != "" {
 		writeError(w, http.StatusUnprocessableEntity, errcode.InvalidRequest, "workflow cannot be combined with preset or target")
 		return
@@ -139,10 +139,11 @@ func (s *Server) admitWorkflow(w http.ResponseWriter, r *http.Request, operation
 		writeError(w, http.StatusInternalServerError, errcode.InternalError, "failed to create job")
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{
+	accepted.id, accepted.workflow = jobID, true
+	accepted.response = map[string]any{
 		"job_id": jobID,
 		"status": jobs.StatusQueued,
-	})
+	}
 }
 
 func parseWorkflowRef(raw string) (string, int, bool) {

@@ -151,7 +151,8 @@ func TestLibrary(t *testing.T) {
 		}
 		return result
 	}
-	if send("GET", "formats", nil, 200).Header().Get("X-Octoconv-Library") != "write" {
+	features := send("GET", "formats", nil, 200).Header()
+	if features.Get("X-Octoconv-Library") != "write" || features.Get("X-Octoconv-Library-Previews") != "v1" {
 		t.Fatal("missing capability")
 	}
 	folder := create("folders", map[string]string{"name": "Проект"})
@@ -209,7 +210,8 @@ func TestLibrary(t *testing.T) {
 	send("DELETE", "library/"+result.ID+"?version="+result.Version, nil, 404)
 	resolver.client.ID = job.ClientID
 	viewer = true
-	if send("GET", "formats", nil, 200).Header().Get("X-Octoconv-Library") != "read" {
+	features = send("GET", "formats", nil, 200).Header()
+	if features.Get("X-Octoconv-Library") != "read" || features.Get("X-Octoconv-Library-Previews") != "" {
 		t.Fatal("expected read only")
 	}
 	list := send("GET", "library", nil, 200).Body.String()

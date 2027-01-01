@@ -196,9 +196,12 @@ var formatAliases = map[string]string{
 	// registered pair, so every real LaTeX upload 422'd as unsupported and
 	// handlers.go's `source == "latex"` content-detection branch was
 	// unreachable. Same alias discipline as jpeg->jpg / tif->tiff / htm->html.
-	"tex": "latex",
-	"stp": "step",
-	"igs": "iges",
+	"tex":      "latex",
+	"stp":      "step",
+	"igs":      "iges",
+	"mermaid":  "mmd",
+	"plantuml": "puml",
+	"gv":       "dot",
 }
 
 // NormalizeFormat lowercases a format/extension and folds common aliases so the

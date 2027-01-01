@@ -13,8 +13,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 # Only profiles in the bundled Compose file may reach the installer.
 PROFILES = frozenset("""
-image image-render imagepdf document document-render cad audio av av-render html html-render
-ocr ocr-render pandoc pandoc-render probe tectonic tectonic-render
+image image-render image-optimize image-cutout imagepdf antivirus docparse document document-render document-optimize document-pdf document-template cad cad-diff cad-drawing cad-repair caddraw-diff audio av av-render av-storyboard av-optimize html html-render
+ocr ocr-render ocr-searchable diagram tabular pandoc pandoc-render probe tectonic tectonic-render
 """.split())
 ASSETS = {"/": ("index.html", "text/html"), "/setup.js": ("setup.js", "text/javascript"),
           "/setup.css": ("setup.css", "text/css")}

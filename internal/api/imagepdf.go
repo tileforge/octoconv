@@ -22,6 +22,51 @@ func (s *Server) imagePDF(ctx context.Context) (workerproto.Match, bool, error) 
 // A known static pair may be returned without a pin. Each engine's
 // admission policy decides whether it requires a protocol owner.
 func (s *Server) resolveJobPair(ctx context.Context, op, source, target string) (string, workerproto.Match, bool, error) {
+	if workerproto.IsDataOperation(op) {
+		engine := workerproto.DataRoute(op, source, target)
+		if s.catalog == nil || engine == "" || !s.previewBudgetFits(engine) {
+			return "", workerproto.Match{}, false, nil
+		}
+		m, ok, err := s.catalog.Lookup(ctx, op, source, target)
+		return engine, m, ok && m.MatchesDataPair(op, source, target), err
+	}
+	if op == workerproto.DrawingOperation {
+		if s.catalog == nil || !workerproto.DrawingPair(source, target) || !s.previewBudgetFits(convert.EngineCAD) {
+			return "", workerproto.Match{}, false, nil
+		}
+		m, ok, err := s.catalog.Lookup(ctx, op, source, target)
+		return convert.EngineCAD, m, ok && m.MatchesDrawing(), err
+	}
+	if op == workerproto.RepairOperation {
+		if s.catalog == nil || !workerproto.RepairPair(source, target) || !s.previewBudgetFits(convert.EngineCAD) {
+			return "", workerproto.Match{}, false, nil
+		}
+		m, ok, err := s.catalog.Lookup(ctx, op, source, target)
+		return convert.EngineCAD, m, ok && m.MatchesRepair(), err
+	}
+	if op == workerproto.CompareOperation {
+		if s.catalog == nil || !workerproto.ComparePair(source, target) || !s.previewBudgetFits(convert.EngineCAD) {
+			return "", workerproto.Match{}, false, nil
+		}
+		m, ok, err := s.catalog.Lookup(ctx, op, source, target)
+		return convert.EngineCAD, m, ok && m.MatchesComparePair(source, target), err
+	}
+	if op == workerproto.TemplateOperation {
+		match, ok, err := s.templateWorker(ctx, source, target)
+		return convert.EngineDocument, match, ok, err
+	}
+	if op == convert.OperationPDF {
+		m, ok, err := s.pdfTools(ctx, source, target)
+		return convert.EngineDocument, m, ok, err
+	}
+	if op == convert.OperationStoryboard {
+		m, ok, err := s.storyboard(ctx, source, target)
+		return convert.EngineAV, m, ok, err
+	}
+	if workerproto.DocParsePair(op, source, target) {
+		match, ok, err := s.docParse(ctx, target)
+		return convert.EngineDocument, match, ok, err
+	}
 	if workerproto.ImagePDFPair(op, source, target) {
 		m, ok, err := s.imagePDF(ctx)
 		return convert.EngineImage, m, ok, err

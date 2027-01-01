@@ -40,6 +40,15 @@ var catalog = []worker{
 	{"image", "image", "manifest-image-convert.json"},
 	{"document", "document", "manifest-document-convert.json"},
 	{"imagepdf", "imagepdf", "manifest-imagepdf.json"},
+	{"antivirus", "antivirus", "manifest-antivirus.json"},
+	{"diagram", "diagram", "manifest-diagram.json"},
+	{"tabular", "tabular", "manifest-tabular.json"},
+	{"ocr-searchable", "ocr", "manifest-ocr-searchable.json"},
+	{"docparse", "docparse", "manifest-docparse.json"},
+	{"caddraw-diff", "cad", "manifest-caddraw-diff.json"},
+	{"cad-drawing", "cad", "manifest-cad-drawing.json"},
+	{"cad-repair", "cad", "manifest-cad-repair.json"},
+	{"cad-diff", "cad", "manifest-cad-diff.json"},
 	{"cad-convert", "cad", "manifest-cad-convert.json"},
 	{"cad-render", "cad", "manifest-cad-render.json"},
 	{"caddraw-convert", "cad", "manifest-caddraw-convert.json"},
@@ -51,9 +60,16 @@ var catalog = []worker{
 	{"pandoc", "pandoc", "manifest-pandoc-convert.json"},
 	{"probe", "probe", "manifest-probe-sanitize.json"},
 	{"tectonic", "tectonic", "manifest-tectonic-convert.json"},
+	{"image-cutout", "image", "manifest-image-cutout.json"},
+	{"image-optimize", "image", "manifest-image-optimize.json"},
 	{"image-render", "image", "manifest-image-render.json"},
+	{"av-optimize", "av", "manifest-av-optimize.json"},
 	{"av-render", "av", "manifest-av-render.json"},
+	{"av-storyboard", "av", "manifest-av-storyboard.json"},
+	{"document-optimize", "document", "manifest-document-optimize.json"},
 	{"document-render", "document", "manifest-document-render.json"},
+	{"document-template", "document", "manifest-document-template.json"},
+	{"document-pdf", "document", "manifest-document-pdf.json"},
 	{"html-render", "html", "manifest-html-render.json"},
 	{"ocr-render", "ocr", "manifest-ocr-render-standalone.json"},
 	{"pandoc-render", "pandoc", "manifest-pandoc-render-standalone.json"},
@@ -63,7 +79,7 @@ var catalog = []worker{
 // Only CAD's model and drawing stacks share a profile. Other preview
 // profiles have independent identities and are enabled by role name.
 func (w worker) profile() string {
-	if w.family == "cad" {
+	if w.family == "cad" && w.role != "cad-drawing" && w.role != "cad-repair" && w.role != "cad-diff" && w.role != "caddraw-diff" {
 		return w.family
 	}
 	return w.role

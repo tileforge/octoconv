@@ -41,6 +41,11 @@ func supportsPreview(engine, source, operation string, animated bool) bool {
 		case "docx", "html", "latex":
 			return true
 		}
+	case convert.EngineDocument:
+		if source == "pdf" {
+			// The DocParse worker renders the first page of its own source.
+			return true
+		}
 	case convert.EngineOCR:
 		if source == "png" || source == "jpg" || source == "tiff" || source == "webp" {
 			return true
