@@ -1,4 +1,5 @@
 /.env
+/deploy/standalone/.env
 /bin/
 *.test
 .DS_Store
@@ -15,16 +16,12 @@ deploy/worker-tls/*.key
 # this list must follow; the test says so before git does.
 # cmd-binaries-begin
 /api
-/audio-worker
-/av-worker
-/chromium-worker
 /manage-clients
 /manage-presets
 /mcp-http
 /mcp-server
 /migrate
-/ocr-worker
-/pandoc-worker
+/standalone
 /webhook-worker
-/worker
 # cmd-binaries-end
+/mise.local.toml

@@ -152,6 +152,85 @@ func TestDrainAssignsNothing(t *testing.T) {
 	}
 }
 
+func TestOperatorPause(t *testing.T) {
+	live := openHello(t)
+	repo := NewRepo(live.pool)
+	ctx := t.Context()
+	setPaused := func(paused bool) {
+		t.Helper()
+		if err := repo.SetWorkerPaused(ctx, live.workerID, paused); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkState := func(want string) {
+		t.Helper()
+		views, err := repo.ListWorkers(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := findWorker(views, live.workerID).Dispatch; got != want {
+			t.Fatalf("dispatch = %s, want %s", got, want)
+		}
+		_, found, err := repo.Lookup(ctx, "convert", "png", "jpg")
+		if err != nil || found != (want == "enabled") {
+			t.Fatalf("lookup when %s: found=%t, err=%v", want, found, err)
+		}
+	}
+	checkState("enabled")
+	clientID := insertClient(t, live.pool)
+	jobID := insertPullJob(t, live.pool, pullJob{clientID: &clientID})
+	setPaused(true)
+	setPaused(true)
+	checkState("disabled")
+	if err := repo.SetDispatch(ctx, live.workerID, false); err != nil {
+		t.Fatal(err)
+	}
+	checkState("inactive")
+	if err := repo.SetWorkerPaused(ctx, live.workerID, false); err == nil {
+		t.Fatal("enabled a removed profile")
+	}
+	if err := repo.SetDispatch(ctx, live.workerID, true); err != nil {
+		t.Fatal(err)
+	}
+	checkState("disabled")
+	status, resp := pullOnce(t, live, 1)
+	if status != http.StatusOK {
+		t.Fatalf("paused pull status %d", status)
+	}
+	if n, drain, terminate := decodePullControl(t, resp); n != 0 || drain || terminate || countHolds(t, live.pool, jobID) != 0 {
+		t.Fatalf("paused pull: assignments %d drain %v terminate %v", n, drain, terminate)
+	}
+	setPaused(false)
+	checkState("enabled")
+	status, resp = pullOnce(t, live, 1)
+	if status != http.StatusOK {
+		t.Fatalf("resumed pull status %d", status)
+	}
+	assignment := decodeOneAssignment(t, resp)
+	attemptID, err := jsonUUID(assignment["attempt_id"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := jsonString(assignment["attempt_token"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	setPaused(true)
+	payload := []byte("primary-bytes")
+	live.store.put(storage.AttemptOutputKey(attemptID, 0), payload)
+	status, _, resp = postAttempt(t, live, attemptPaths(live.addr, attemptID)[3], token, completeBody(t, "jpg", "image/jpeg", payload))
+	if status != http.StatusOK || jobStatusOf(t, live.pool, jobID) != "done" {
+		t.Fatalf("complete while paused: %d %s", status, resp)
+	}
+	if err := repo.RevokeWorker(ctx, live.workerID); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SetWorkerPaused(ctx, live.workerID, false); err == nil {
+		t.Fatal("enabled a revoked worker")
+	}
+	checkState("revoked")
+}
+
 func TestDrainAllowsInFlightComplete(t *testing.T) {
 	if os.Getenv("DATABASE_URL") == "" {
 		t.Fatal("DATABASE_URL must be set")

@@ -87,6 +87,7 @@ var httpStatusConstants = map[string]int{
 	"StatusOK":                    200,
 	"StatusCreated":               201,
 	"StatusAccepted":              202,
+	"StatusNoContent":             204,
 	"StatusBadRequest":            400,
 	"StatusUnauthorized":          401,
 	"StatusForbidden":             403,

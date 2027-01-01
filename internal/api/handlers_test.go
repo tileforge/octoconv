@@ -10,6 +10,8 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -192,17 +194,20 @@ type fakeStorage struct {
 	// tests can assert byte-for-byte integrity (T-31-02: the SniffAudio
 	// truncation trap must never drop the leading bytes of an audio upload).
 	uploadedBytes []byte
+	// uploadKeys records object keys in call order.
+	uploadKeys []string
 	// uploadCalls counts Upload invocations so a quota test can assert "never
 	// called" with an exact integer rather than inferring it from the boolean
 	// (52-04).
 	uploadCalls int
 }
 
-func (f *fakeStorage) Upload(_ context.Context, _ string, r io.Reader, _ int64, contentType string) error {
+func (f *fakeStorage) Upload(_ context.Context, key string, r io.Reader, _ int64, contentType string) error {
 	b, _ := io.ReadAll(r)
 	f.uploadedBytes = b
 	f.uploaded = true
 	f.uploadCalls++
+	f.uploadKeys = append(f.uploadKeys, key)
 	f.contentType = contentType
 	return nil
 }
@@ -927,14 +932,15 @@ func TestCreateJob_OperationExplicitConvertIdenticalToAbsent(t *testing.T) {
 // all must be rejected 422 unsupported_operation strictly before
 // s.storage.Upload and s.repo.Create, with the queue untouched.
 //
-// "sanitize" left this list in Phase 60 and "render" in Phase 74: both now
-// have registered triples, so using them here would test the pair gate rather
-// than the operation gate. The three replacements are the values still reserved in the jobs.operation
-// CHECK constraint with no converter behind them, plus "bogus", which no
-// build will ever register -- keeping both kinds means the test still
-// distinguishes "reserved but unimplemented" from "not a value at all".
+// "sanitize" left this list in Phase 60, "render" in Phase 74, and
+// "archive" in Phase 129: each now has a registered triple, so using it
+// here would test the pair gate rather than the operation gate. extract
+// and inspect are still reserved in the jobs.operation CHECK constraint
+// with no converter behind them, plus "bogus", which no build will ever
+// register -- keeping both kinds means the test still distinguishes
+// "reserved but unimplemented" from "not a value at all".
 func TestCreateJob_UnknownOperationRejectedBeforeStorageAndCreate(t *testing.T) {
-	for _, operation := range []string{"extract", "archive", "inspect", "bogus"} {
+	for _, operation := range []string{"extract", "inspect", "bogus"} {
 		t.Run(operation, func(t *testing.T) {
 			repo := &fakeRepo{}
 			store := &fakeStorage{}
@@ -964,6 +970,479 @@ func TestCreateJob_UnknownOperationRejectedBeforeStorageAndCreate(t *testing.T) 
 			if q.enqueueCalls != 0 {
 				t.Errorf("queue enqueue called %d times, want 0", q.enqueueCalls)
 			}
+		})
+	}
+}
+
+type archiveUpload struct {
+	name string
+	body []byte
+}
+
+func archiveMultipart(
+	t *testing.T,
+	target, opts, preset string,
+	paths []string,
+	sendPaths bool,
+	files []archiveUpload,
+) (*bytes.Buffer, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+	if err := writer.WriteField("operation", convert.OperationArchive); err != nil {
+		t.Fatal(err)
+	}
+	if target != "" {
+		if err := writer.WriteField("target", target); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if opts != "" {
+		if err := writer.WriteField("opts", opts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if preset != "" {
+		if err := writer.WriteField("preset", preset); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if sendPaths {
+		for _, pathValue := range paths {
+			if err := writer.WriteField("path", pathValue); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, file := range files {
+		part, err := writer.CreateFormFile("file", file.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := part.Write(file.body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return &buf, writer.FormDataContentType()
+}
+
+func archiveMatch() workerproto.Match {
+	return workerproto.Match{
+		CapabilityID:      "octoconv.archive.zip",
+		CapabilityVersion: 1,
+		ClientOperation:   convert.OperationArchive,
+		LegacyOperation:   convert.OperationArchive,
+		LegacyEngine:      convert.EngineArchive,
+		ParameterSchema: []byte(`{"type":"object","required":["paths"],` +
+			`"properties":{"paths":{"type":"array","items":{"type":"string"}}},` +
+			`"additionalProperties":false}`),
+	}
+}
+
+func postArchive(
+	t *testing.T,
+	srv *Server,
+	target, opts, preset string,
+	paths []string,
+	sendPaths bool,
+	files []archiveUpload,
+) *httptest.ResponseRecorder {
+	t.Helper()
+	body, contentType := archiveMultipart(t, target, opts, preset, paths, sendPaths, files)
+	req := authed(httptest.NewRequest(http.MethodPost, "/v1/jobs", body))
+	req.Header.Set("Content-Type", contentType)
+	rec := httptest.NewRecorder()
+	srv.Routes().ServeHTTP(rec, req)
+	return rec
+}
+
+func assertArchiveRefused(
+	t *testing.T,
+	rec *httptest.ResponseRecorder,
+	repo *fakeRepo,
+	store *fakeStorage,
+	q *fakeQueue,
+	code string,
+) {
+	t.Helper()
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422; body=%s", rec.Code, rec.Body.String())
+	}
+	assertErrorCode(t, rec.Body.Bytes(), code)
+	if store.uploadCalls != 0 || repo.created != nil || q.enqueueCalls != 0 {
+		t.Fatalf("uploads=%d created=%v enqueue=%d", store.uploadCalls, repo.created != nil, q.enqueueCalls)
+	}
+}
+
+func storedPaths(t *testing.T, opts map[string]any) []string {
+	t.Helper()
+	raw, ok := opts["paths"].([]string)
+	if !ok {
+		t.Fatalf("paths = %#v", opts["paths"])
+	}
+	return raw
+}
+
+func TestCreateJob_ArchivePacksRelativePaths(t *testing.T) {
+	zipBody := bareZipFixture(t)
+	files := []archiveUpload{{name: "other/a.txt", body: zipBody}, {name: "b.txt", body: []byte("beta")}}
+	paths := []string{"docs/a.txt", ""}
+
+	t.Run("without a catalog", func(t *testing.T) {
+		repo := &fakeRepo{}
+		store := &fakeStorage{}
+		q := &fakeQueue{}
+		srv, _ := newTestServer(repo, store, q)
+		rec := postArchive(t, srv, "zip", "", "", paths, true, files)
+		assertArchiveRefused(t, rec, repo, store, q, errcode.UnsupportedConversion)
+	})
+
+	repo := &fakeRepo{}
+	store := &fakeStorage{}
+	q := &fakeQueue{}
+	srv, _ := newTestServer(repo, store, q)
+	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch()})
+	rec := postArchive(t, srv, "zip", "", "", paths, true, files)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202; body=%s", rec.Code, rec.Body.String())
+	}
+	if repo.created == nil {
+		t.Fatal("repo.Create was never called")
+	}
+	if repo.created.Operation != convert.OperationArchive || repo.created.Engine != convert.EngineArchive {
+		t.Fatalf("operation/engine = %s/%s", repo.created.Operation, repo.created.Engine)
+	}
+	if repo.created.SourceFormat != "files" || repo.created.TargetFormat != "zip" {
+		t.Fatalf("formats = %s -> %s", repo.created.SourceFormat, repo.created.TargetFormat)
+	}
+	if repo.created.DispatchOwner != "protocol" || repo.created.ProtocolAttemptBudget != 120*time.Second {
+		t.Fatalf("dispatch = %q budget = %s", repo.created.DispatchOwner, repo.created.ProtocolAttemptBudget)
+	}
+	if q.enqueueCalls != 0 {
+		t.Fatalf("enqueueCalls = %d, want 0", q.enqueueCalls)
+	}
+	gotPaths := storedPaths(t, repo.created.Opts)
+	if len(gotPaths) != 2 || gotPaths[0] != "docs/a.txt" || gotPaths[1] != "b.txt" {
+		t.Fatalf("paths = %#v", gotPaths)
+	}
+	if len(repo.created.Inputs) != 2 || len(store.uploadKeys) != 2 {
+		t.Fatalf("inputs %d uploads %d", len(repo.created.Inputs), len(store.uploadKeys))
+	}
+	for i, want := range []struct{ base, format string }{{"a.txt", "txt"}, {"b.txt", "txt"}} {
+		in := repo.created.Inputs[i]
+		if in.Ordinal != i || in.Filename != want.base || in.Format != want.format {
+			t.Fatalf("input %d = %+v", i, in)
+		}
+		if in.ObjectKey != store.uploadKeys[i] || !strings.HasSuffix(in.ObjectKey, "/"+strconv.Itoa(i)+"-"+want.base) {
+			t.Fatalf("key %q", in.ObjectKey)
+		}
+		if strings.Contains(in.ObjectKey, "docs") || strings.Contains(in.ObjectKey, "other") {
+			t.Fatalf("key uses a directory: %s", in.ObjectKey)
+		}
+	}
+
+	t.Run("leading dot segment", func(t *testing.T) {
+		repo := &fakeRepo{}
+		store := &fakeStorage{}
+		q := &fakeQueue{}
+		srv, _ := newTestServer(repo, store, q)
+		srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch()})
+		rec := postArchive(
+			t,
+			srv,
+			"zip",
+			"",
+			"",
+			[]string{".github/workflows/a.txt"},
+			true,
+			[]archiveUpload{{name: "a.txt", body: []byte("a")}},
+		)
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("status = %d, want 202; body=%s", rec.Code, rec.Body.String())
+		}
+		got := storedPaths(t, repo.created.Opts)
+		if len(got) != 1 || got[0] != ".github/workflows/a.txt" ||
+			repo.created.Inputs[0].Filename != "a.txt" {
+			t.Fatalf("paths %#v input %+v", got, repo.created.Inputs[0])
+		}
+	})
+}
+
+func TestCreateJob_ArchiveZipDoesNotEnterExtraction(t *testing.T) {
+	buf := new(bytes.Buffer)
+	zw := zip.NewWriter(buf)
+	mustWriteZipEntry(t, zw, "secret.txt", "hidden")
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	zipBody := buf.Bytes()
+
+	repo := &fakeRepo{}
+	store := &fakeStorage{}
+	q := &fakeQueue{}
+	srv, _ := newTestServer(repo, store, q)
+	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch()})
+	rec := postArchive(t, srv, "zip", "", "", []string{"docs/bundle.zip"}, true, []archiveUpload{
+		{name: "bundle.zip", body: zipBody},
+	})
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202; body=%s", rec.Code, rec.Body.String())
+	}
+	if repo.created == nil {
+		t.Fatal("repo.Create was never called")
+	}
+	if repo.created.Operation != convert.OperationArchive || repo.created.Engine != convert.EngineArchive {
+		t.Fatalf("operation/engine = %s/%s", repo.created.Operation, repo.created.Engine)
+	}
+	if repo.created.SourceFormat != "files" || repo.created.TargetFormat != "zip" {
+		t.Fatalf("formats = %s -> %s", repo.created.SourceFormat, repo.created.TargetFormat)
+	}
+	if _, ok := repo.created.Opts["archive_extraction"]; ok {
+		t.Fatalf("opts %#v", repo.created.Opts)
+	}
+	got := storedPaths(t, repo.created.Opts)
+	if len(got) != 1 || got[0] != "docs/bundle.zip" {
+		t.Fatalf("paths %#v", got)
+	}
+	if len(repo.created.Inputs) != 1 || store.uploadCalls != 1 {
+		t.Fatalf("inputs %d uploads %d", len(repo.created.Inputs), store.uploadCalls)
+	}
+	in := repo.created.Inputs[0]
+	if in.Ordinal != 0 || in.Filename != "bundle.zip" || in.Format != "zip" || in.SizeBytes != int64(len(zipBody)) {
+		t.Fatalf("input %+v", in)
+	}
+	if in.Filename == "secret.txt" || strings.Contains(got[0], "secret.txt") {
+		t.Fatal("inner name stored as a member")
+	}
+	if !bytes.Equal(store.uploadedBytes, zipBody) {
+		t.Fatal("stored bytes are not the uploaded zip")
+	}
+	reader, err := zip.NewReader(bytes.NewReader(store.uploadedBytes), int64(len(store.uploadedBytes)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reader.File) != 1 || reader.File[0].Name != "secret.txt" {
+		t.Fatalf("inner members %d", len(reader.File))
+	}
+}
+
+func TestCreateJob_ArchiveZeroPathsStoresRootNames(t *testing.T) {
+	repo := &fakeRepo{}
+	store := &fakeStorage{}
+	q := &fakeQueue{}
+	srv, _ := newTestServer(repo, store, q)
+	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch()})
+	rec := postArchive(t, srv, "zip", "", "", nil, false, []archiveUpload{
+		{name: "nested/a.txt", body: []byte("alpha")},
+		{name: "b.txt", body: []byte("beta")},
+	})
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202; body=%s", rec.Code, rec.Body.String())
+	}
+	if repo.created == nil || store.uploadCalls != 2 {
+		t.Fatalf("created=%v uploads=%d", repo.created != nil, store.uploadCalls)
+	}
+	got := storedPaths(t, repo.created.Opts)
+	if len(got) != 2 || got[0] != "a.txt" || got[1] != "b.txt" {
+		t.Fatalf("paths = %#v", got)
+	}
+	if repo.created.Inputs[0].Filename != "a.txt" || repo.created.Inputs[1].Filename != "b.txt" {
+		t.Fatalf("filenames = %s %s", repo.created.Inputs[0].Filename, repo.created.Inputs[1].Filename)
+	}
+
+	t.Run("one file", func(t *testing.T) {
+		repo := &fakeRepo{}
+		store := &fakeStorage{}
+		q := &fakeQueue{}
+		srv, _ := newTestServer(repo, store, q)
+		srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch()})
+		rec := postArchive(t, srv, "zip", "", "", nil, false, []archiveUpload{{name: "notes.txt", body: []byte("n")}})
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("status = %d, want 202; body=%s", rec.Code, rec.Body.String())
+		}
+		got := storedPaths(t, repo.created.Opts)
+		if len(got) != 1 || got[0] != "notes.txt" || store.uploadCalls != 1 || repo.created == nil {
+			t.Fatalf("paths %#v uploads %d created %v", got, store.uploadCalls, repo.created != nil)
+		}
+	})
+}
+
+func TestCreateJob_ArchiveTooManyFilesRefusesBeforeUpload(t *testing.T) {
+	repo := &fakeRepo{}
+	store := &fakeStorage{}
+	q := &fakeQueue{}
+	srv, _ := newTestServer(repo, store, q)
+	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch()})
+	rec := postArchive(t, srv, "zip", "", "", nil, false, archiveNamedUploads(jobs.MaxInputParts+1))
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422; body=%s", rec.Code, rec.Body.String())
+	}
+	assertErrorCode(t, rec.Body.Bytes(), errcode.InvalidRequest)
+	if store.uploadCalls != 0 || repo.created != nil {
+		t.Fatalf("uploads=%d created=%v", store.uploadCalls, repo.created != nil)
+	}
+
+	repo = &fakeRepo{}
+	store = &fakeStorage{}
+	q = &fakeQueue{}
+	srv, _ = newTestServer(repo, store, q)
+	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch()})
+	rec = postArchive(t, srv, "zip", "", "", nil, false, archiveNamedUploads(jobs.MaxInputParts))
+	if rec.Code != http.StatusAccepted || store.uploadCalls != jobs.MaxInputParts || repo.created == nil {
+		t.Fatalf("status=%d uploads=%d created=%v body=%s", rec.Code, store.uploadCalls, repo.created != nil, rec.Body.String())
+	}
+}
+
+func TestCreateJob_ArchiveByteCeilingRefusesBeforeUpload(t *testing.T) {
+	cases := []struct {
+		name  string
+		sizes []int64
+	}{
+		{name: "sum", sizes: []int64{60 << 20, (40 << 20) + 1}},
+		{name: "negative", sizes: []int64{-1}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &fakeRepo{}
+			store := &fakeStorage{}
+			q := &fakeQueue{}
+			srv, _ := newTestServer(repo, store, q)
+			srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch()})
+			headers := make([]*multipart.FileHeader, len(tc.sizes))
+			for i, size := range tc.sizes {
+				headers[i] = &multipart.FileHeader{
+					Filename: "f" + strconv.Itoa(i) + ".txt",
+					Header:   textproto.MIMEHeader{},
+					Size:     size,
+				}
+			}
+			rec := callArchiveCreate(t, srv, headers)
+			if rec.Code != http.StatusRequestEntityTooLarge {
+				t.Fatalf("status = %d, want 413; body=%s", rec.Code, rec.Body.String())
+			}
+			assertErrorCode(t, rec.Body.Bytes(), errcode.PayloadTooLarge)
+			if store.uploadCalls != 0 || repo.created != nil {
+				t.Fatalf("uploads=%d created=%v", store.uploadCalls, repo.created != nil)
+			}
+		})
+	}
+}
+
+func archiveNamedUploads(n int) []archiveUpload {
+	files := make([]archiveUpload, n)
+	for i := range files {
+		files[i] = archiveUpload{name: "f" + strconv.Itoa(i) + ".txt", body: []byte("x")}
+	}
+	return files
+}
+
+func callArchiveCreate(t *testing.T, srv *Server, headers []*multipart.FileHeader) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/v1/jobs", nil)
+	req = req.WithContext(auth.WithClient(req.Context(), &clients.Client{ID: uuid.New(), Name: "archive"}))
+	req.Form = url.Values{formFieldTarget: {"zip"}}
+	req.MultipartForm = &multipart.Form{
+		Value: map[string][]string{},
+		File:  map[string][]*multipart.FileHeader{formFieldFile: headers},
+	}
+	rec := httptest.NewRecorder()
+	srv.createArchiveJob(rec, req, &admittedJob{}, "corr-archive-ceiling")
+	return rec
+}
+
+func TestCreateJob_ArchiveRefusesPathRulesBeforeUpload(t *testing.T) {
+	two := []archiveUpload{{name: "a.txt", body: []byte("a")}, {name: "b.txt", body: []byte("b")}}
+	cases := []struct {
+		name      string
+		files     []archiveUpload
+		paths     []string
+		sendPaths bool
+		target    string
+		opts      string
+		preset    string
+		catalog   bool
+		code      string
+	}{
+		{
+			name: "last segment mismatch", files: two, paths: []string{"docs/b.txt", "b.txt"},
+			sendPaths: true, target: "zip", catalog: true, code: errcode.InvalidRequest,
+		},
+		{
+			name: "short path list", files: two, paths: []string{"docs/a.txt"},
+			sendPaths: true, target: "zip", catalog: true, code: errcode.InvalidRequest,
+		},
+		{
+			name: "long path list", files: two, paths: []string{"docs/a.txt", "", "extra/c.txt"},
+			sendPaths: true, target: "zip", catalog: true, code: errcode.InvalidRequest,
+		},
+		{
+			name: "duplicate member",
+			files: []archiveUpload{
+				{name: "a.txt", body: []byte("a")},
+				{name: "a.txt", body: []byte("b")},
+			},
+			paths:     []string{"docs/a.txt", "docs/a.txt"},
+			sendPaths: true, target: "zip", catalog: true, code: errcode.InvalidRequest,
+		},
+		{
+			name: "dotdot", files: two, paths: []string{"docs/../a.txt", "b.txt"},
+			sendPaths: true, target: "zip", catalog: true, code: errcode.InvalidRequest,
+		},
+		{
+			name: "absolute", files: two, paths: []string{"/a.txt", "b.txt"},
+			sendPaths: true, target: "zip", catalog: true, code: errcode.InvalidRequest,
+		},
+		{
+			name: "backslash", files: two, paths: []string{`docs\a.txt`, "b.txt"},
+			sendPaths: true, target: "zip", catalog: true, code: errcode.InvalidRequest,
+		},
+		{
+			name: "empty segment", files: two, paths: []string{"docs//a.txt", "b.txt"},
+			sendPaths: true, target: "zip", catalog: true, code: errcode.InvalidRequest,
+		},
+		{
+			name: "drive prefix", files: two, paths: []string{"C:/a.txt", "b.txt"},
+			sendPaths: true, target: "zip", catalog: true, code: errcode.InvalidRequest,
+		},
+		{
+			name: "reserved name", files: []archiveUpload{{name: "in.txt", body: []byte("a")}},
+			sendPaths: false, target: "zip", catalog: true, code: errcode.InvalidRequest,
+		},
+		{
+			name: "target tar.gz", files: two, sendPaths: false, target: "tar.gz",
+			catalog: true, code: errcode.UnsupportedConversion,
+		},
+		{
+			name: "target 7z", files: two, sendPaths: false, target: "7z",
+			catalog: true, code: errcode.UnsupportedConversion,
+		},
+		{
+			name: "missing catalog", files: two, paths: []string{"docs/a.txt", ""},
+			sendPaths: true, target: "zip", catalog: false, code: errcode.UnsupportedConversion,
+		},
+		{
+			name: "preset", files: two, sendPaths: false, target: "zip", preset: "pack",
+			catalog: true, code: errcode.InvalidRequest,
+		},
+		{
+			name: "client opts", files: two, sendPaths: false, target: "zip",
+			opts: `{"paths":["a.txt","b.txt"]}`, catalog: true, code: errcode.InvalidRequest,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &fakeRepo{}
+			store := &fakeStorage{}
+			q := &fakeQueue{}
+			srv, _ := newTestServer(repo, store, q)
+			if tc.catalog {
+				srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch()})
+			}
+			rec := postArchive(t, srv, tc.target, tc.opts, tc.preset, tc.paths, tc.sendPaths, tc.files)
+			assertArchiveRefused(t, rec, repo, store, q, tc.code)
 		})
 	}
 }
@@ -4065,18 +4544,9 @@ func TestCreateJob_PreambleBeyondTheWindowIsAdmitted(t *testing.T) {
 	}
 }
 
-// TestEveryEngineHasAnEnqueueRoute walks convert.AllEngines() -- the one list
-// that grows with every engine class -- and asserts each value is KNOWN to
-// handleCreateJob's routing table. It exists because the table below can only
-// cover an engine someone wrote a multipart fixture for: tectonic was
-// registered in 64-02, advertised on GET /formats, and missing from the
-// enqueue switch, so every real .tex upload got a fail-closed 500 with no
-// test able to see it. This one needs no fixture, so the tenth engine cannot
-// repeat it silently.
-//
-// It asserts ROUTING only (routed == true), never the enqueue error: the
-// table below is what proves each engine reaches its OWN queue rather than
-// merely some queue.
+// TestEveryEngineHasAnEnqueueRoute walks convert.AllEngines() and asserts
+// none is routed to an asynq queue. A new class that grows the list is
+// covered without a fixture.
 func TestEveryEngineHasAnEnqueueRoute(t *testing.T) {
 	engines := convert.AllEngines()
 	if len(engines) == 0 {
@@ -4085,27 +4555,15 @@ func TestEveryEngineHasAnEnqueueRoute(t *testing.T) {
 	srv, _ := newTestServer(&fakeRepo{}, &fakeStorage{}, &fakeQueue{})
 	for _, engine := range engines {
 		routed, err := srv.enqueueForEngine(context.Background(), engine, uuid.New())
-		if engine == convert.EngineImage || engine == convert.EngineHTML || engine == convert.EngineAudio || engine == convert.EngineAV || engine == convert.EngineOCR || engine == convert.EnginePandoc || engine == convert.EngineTectonic || engine == convert.EngineProbe {
-			if routed {
-				t.Errorf("engine %s is still routed to an asynq queue", engine)
-			}
-			if err != nil {
-				t.Errorf("engine %s: %v", engine, err)
-			}
-			continue
-		}
-		if !routed {
-			t.Errorf("engine %q has no case in handleCreateJob's enqueue switch: every job for it would 500 with \"failed to enqueue job\"", engine)
+		if routed {
+			t.Errorf("engine %s is still routed to an asynq queue", engine)
 		}
 		if err != nil {
-			t.Errorf("engine %q: unexpected enqueue error from the fake queue: %v", engine, err)
+			t.Errorf("engine %s: %v", engine, err)
 		}
 	}
-
-	// The fail-closed branch still fails closed -- otherwise the assertion
-	// above would hold for a switch that routed everything.
 	if routed, _ := srv.enqueueForEngine(context.Background(), "nonsense", uuid.New()); routed {
-		t.Error("engine \"nonsense\" was routed -- the default branch no longer fails closed")
+		t.Error("engine \"nonsense\" was routed")
 	}
 }
 
@@ -5214,6 +5672,531 @@ func TestCreateJob_MacroPackageReachesSanitizeButNothingElse(t *testing.T) {
 		}
 		if !bytes.Contains(rec.Body.Bytes(), []byte("does not match detected content")) {
 			t.Errorf("body does not report a declared/detected mismatch: %s", rec.Body.String())
+		}
+	})
+}
+
+func TestSniffDeclared_MacroAndCeilingMatchDirect(t *testing.T) {
+	macro := macroDocxFixture(t)
+	plain := docxFixture(t)
+	bomb := zipBombDocxFixture(t, 2<<20)
+	cr, err := convert.SniffContainer(bytes.NewReader(bomb), int64(len(bomb)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	total := cr.TotalUncompressed
+	if total <= 1<<20 {
+		t.Fatalf("TotalUncompressed = %d, want above 1<<20", total)
+	}
+
+	post := func(data []byte, ceiling uint64) (*fakeStorage, *httptest.ResponseRecorder) {
+		t.Helper()
+		repo := &fakeRepo{}
+		store := &fakeStorage{}
+		resolver := newFakeResolver()
+		srv := NewServer(repo, store, &fakeQueue{}, defaultFakePresetRepo(), defaultFakePresetAdmin(), &fakeUsageRepo{}, &fakeLimitsRepo{}, resolver, healthyDeps(), Config{
+			MaxUploadBytes:               1 << 20,
+			MaxDocumentUncompressedBytes: ceiling,
+		})
+		srv.SetCapabilityCatalog(documentCatalog())
+		body, ct := multipartBody(t, "in.docx", "pdf", data)
+		req := authed(httptest.NewRequest(http.MethodPost, "/v1/jobs", body))
+		req.Header.Set("Content-Type", ct)
+		rec := httptest.NewRecorder()
+		srv.Routes().ServeHTTP(rec, req)
+		return store, rec
+	}
+
+	t.Run("convert macro", func(t *testing.T) {
+		for _, op := range []string{convert.OperationConvert, convert.OperationRender, ""} {
+			got, sniffErr := convert.SniffDeclared(bytes.NewReader(macro), int64(len(macro)), "docx", op, 500<<20)
+			if got == "docx" || !errors.Is(sniffErr, convert.ErrMacroCarryingDocument) {
+				t.Fatalf("op %q got %q err %v", op, got, sniffErr)
+			}
+		}
+		store, rec := post(macro, 500<<20)
+		if rec.Code != http.StatusUnprocessableEntity || !bytes.Contains(rec.Body.Bytes(), []byte("macro-carrying documents are not accepted")) {
+			t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+		}
+		if store.uploadCalls != 0 {
+			t.Fatalf("storage.Upload called %d times", store.uploadCalls)
+		}
+	})
+
+	t.Run("sanitize", func(t *testing.T) {
+		got, sniffErr := convert.SniffDeclared(bytes.NewReader(macro), int64(len(macro)), "docm", convert.OperationSanitize, 500<<20)
+		if sniffErr != nil || got != "docm" {
+			t.Fatalf("declared docm got %q err %v", got, sniffErr)
+		}
+		got, sniffErr = convert.SniffDeclared(bytes.NewReader(macro), int64(len(macro)), "docx", convert.OperationSanitize, 500<<20)
+		if sniffErr != nil || got != "docm" {
+			t.Fatalf("declared docx got %q err %v", got, sniffErr)
+		}
+	})
+
+	t.Run("ceiling", func(t *testing.T) {
+		got, sniffErr := convert.SniffDeclared(bytes.NewReader(bomb), int64(len(bomb)), "docx", convert.OperationConvert, total)
+		if sniffErr != nil || got != "docx" {
+			t.Fatalf("at ceiling got %q err %v", got, sniffErr)
+		}
+		_, rec := post(bomb, total)
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("at ceiling status = %d, body=%s", rec.Code, rec.Body.String())
+		}
+
+		got, sniffErr = convert.SniffDeclared(bytes.NewReader(bomb), int64(len(bomb)), "docx", convert.OperationConvert, total-1)
+		if !errors.Is(sniffErr, convert.ErrDeclaredUncompressedLimit) {
+			t.Fatalf("one under got %q err %v", got, sniffErr)
+		}
+		_, rec = post(bomb, total-1)
+		if rec.Code != http.StatusUnprocessableEntity || !bytes.Contains(rec.Body.Bytes(), []byte("declared uncompressed size exceeds configured limit")) {
+			t.Fatalf("one under status = %d, body=%s", rec.Code, rec.Body.String())
+		}
+
+		got, sniffErr = convert.SniffDeclared(bytes.NewReader(bomb), int64(len(bomb)), "docx", convert.OperationConvert, 1<<20)
+		if !errors.Is(sniffErr, convert.ErrDeclaredUncompressedLimit) {
+			t.Fatalf("1<<20 got %q err %v", got, sniffErr)
+		}
+		_, rec = post(bomb, 1<<20)
+		if rec.Code != http.StatusUnprocessableEntity || !bytes.Contains(rec.Body.Bytes(), []byte("declared uncompressed size exceeds configured limit")) {
+			t.Fatalf("1<<20 status = %d, body=%s", rec.Code, rec.Body.String())
+		}
+
+		got, sniffErr = convert.SniffDeclared(bytes.NewReader(plain), int64(len(plain)), "docx", convert.OperationConvert, 0)
+		if !errors.Is(sniffErr, convert.ErrDeclaredUncompressedLimit) {
+			t.Fatalf("zero ceiling got %q err %v", got, sniffErr)
+		}
+	})
+
+	t.Run("plain docx", func(t *testing.T) {
+		got, sniffErr := convert.SniffDeclared(bytes.NewReader(plain), int64(len(plain)), "docx", convert.OperationConvert, 500<<20)
+		if sniffErr != nil || got != "docx" {
+			t.Fatalf("got %q err %v", got, sniffErr)
+		}
+	})
+}
+
+func TestCreateJob_ExtractionStoresPairUnderArchiveCapability(t *testing.T) {
+	repo := &fakeRepo{}
+	store := &fakeStorage{}
+	q := &fakeQueue{}
+	srv, _ := newTestServer(repo, store, q)
+	srv.SetCapabilityCatalog(&fakeCatalog{
+		allow: func(operation, source, target string) (workerproto.Match, bool) {
+			if operation == convert.OperationArchive && source == "files" && target == "zip" {
+				return archiveMatch(), true
+			}
+			if operation == convert.OperationConvert && source == "png" && target == "webp" {
+				return workerproto.Match{
+					CapabilityID:      "octoconv.convert.image",
+					CapabilityVersion: 1,
+					ClientOperation:   convert.OperationConvert,
+					LegacyOperation:   convert.OperationConvert,
+					LegacyEngine:      convert.EngineImage,
+					ParameterSchema:   []byte(`{}`),
+				}, true
+			}
+			return workerproto.Match{}, false
+		},
+	})
+	body, ct := multipartExtraction(t, "docs/photo.zip", "png", "webp", bareZipFixture(t))
+	req := authed(httptest.NewRequest(http.MethodPost, "/v1/jobs", body))
+	req.Header.Set("Content-Type", ct)
+	rec := httptest.NewRecorder()
+	srv.Routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202; body=%s", rec.Code, rec.Body.String())
+	}
+	if store.uploadCalls != 1 {
+		t.Fatalf("uploadCalls = %d", store.uploadCalls)
+	}
+	if repo.created == nil {
+		t.Fatal("repo.Create was never called")
+	}
+	if repo.created.Operation != convert.OperationConvert || repo.created.Engine != convert.EngineArchive {
+		t.Fatalf("operation/engine = %s/%s", repo.created.Operation, repo.created.Engine)
+	}
+	if repo.created.SourceFormat != "png" || repo.created.TargetFormat != "webp" {
+		t.Fatalf("formats = %s -> %s", repo.created.SourceFormat, repo.created.TargetFormat)
+	}
+	if repo.created.CapabilityID != "octoconv.archive.zip" || repo.created.DispatchOwner != "protocol" {
+		t.Fatalf("capability %q dispatch %q", repo.created.CapabilityID, repo.created.DispatchOwner)
+	}
+	if repo.created.ProtocolAttemptBudget != 240*time.Second {
+		t.Fatalf("budget = %s", repo.created.ProtocolAttemptBudget)
+	}
+	if _, ok := repo.created.Opts["paths"]; ok {
+		t.Fatalf("paths stored: %#v", repo.created.Opts)
+	}
+	ex, ok := repo.created.Opts["archive_extraction"].(map[string]any)
+	if !ok {
+		t.Fatalf("options %#v", repo.created.Opts)
+	}
+	if ex["phase"] != "unpack" || ex["source"] != "png" || ex["target"] != "webp" || ex["operation"] != convert.OperationConvert {
+		t.Fatalf("extraction %#v", ex)
+	}
+	if ex["pair_capability_id"] != "octoconv.convert.image" || ex["pair_engine"] != convert.EngineImage {
+		t.Fatalf("pair %#v", ex)
+	}
+}
+
+func TestCreateJob_ExtractionRejectsArchiveEngineCeiling(t *testing.T) {
+	repo := &fakeRepo{}
+	store := &fakeStorage{}
+	srv := NewServer(repo, store, &fakeQueue{}, defaultFakePresetRepo(), defaultFakePresetAdmin(), &fakeUsageRepo{}, &fakeLimitsRepo{}, newFakeResolver(), healthyDeps(), Config{
+		MaxUploadBytes: 1 << 20,
+		MaxEngineBytes: map[string]int64{convert.EngineArchive: 8},
+	})
+	srv.SetCapabilityCatalog(&fakeCatalog{
+		allow: func(operation, source, target string) (workerproto.Match, bool) {
+			if operation == convert.OperationArchive && source == "files" && target == "zip" {
+				return archiveMatch(), true
+			}
+			if operation == convert.OperationConvert && source == "png" && target == "webp" {
+				return workerproto.Match{
+					CapabilityID:      "octoconv.convert.image",
+					CapabilityVersion: 1,
+					ClientOperation:   convert.OperationConvert,
+					LegacyOperation:   convert.OperationConvert,
+					LegacyEngine:      convert.EngineImage,
+					ParameterSchema:   []byte(`{}`),
+				}, true
+			}
+			return workerproto.Match{}, false
+		},
+	})
+	body, ct := multipartExtraction(t, "docs/photo.zip", "png", "webp", bareZipFixture(t))
+	req := authed(httptest.NewRequest(http.MethodPost, "/v1/jobs", body))
+	req.Header.Set("Content-Type", ct)
+	rec := httptest.NewRecorder()
+	srv.Routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d, want 413; body=%s", rec.Code, rec.Body.String())
+	}
+	if store.uploadCalls != 0 || repo.created != nil {
+		t.Fatalf("uploadCalls %d created %#v", store.uploadCalls, repo.created)
+	}
+}
+
+func multipartExtraction(t *testing.T, filename, source, target string, data []byte) (*bytes.Buffer, string) {
+	t.Helper()
+	var b bytes.Buffer
+	w := multipart.NewWriter(&b)
+	fw, err := w.CreateFormFile("file", filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.WriteField("operation", "convert"); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.WriteField("source", source); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.WriteField("target", target); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return &b, w.FormDataContentType()
+}
+
+func extractionPairCatalog() *fakeCatalog {
+	return &fakeCatalog{
+		allow: func(operation, source, target string) (workerproto.Match, bool) {
+			switch {
+			case operation == convert.OperationArchive && source == "files" && target == "zip":
+				return archiveMatch(), true
+			case operation == convert.OperationConvert && source == "png" && target == "webp":
+				return workerproto.Match{
+					CapabilityID:      "octoconv.convert.image",
+					CapabilityVersion: 1,
+					ClientOperation:   convert.OperationConvert,
+					LegacyOperation:   convert.OperationConvert,
+					LegacyEngine:      convert.EngineImage,
+					ParameterSchema:   []byte(`{"type":"object","additionalProperties":false}`),
+				}, true
+			case operation == convert.OperationConvert && source == "docx" && target == "pdf":
+				return workerproto.Match{
+					CapabilityID:      "octoconv.convert.document",
+					CapabilityVersion: 1,
+					ClientOperation:   convert.OperationConvert,
+					LegacyOperation:   convert.OperationConvert,
+					LegacyEngine:      convert.EngineDocument,
+					ParameterSchema:   []byte(`{"type":"object","additionalProperties":false}`),
+				}, true
+			case operation == convert.OperationConvert && source == "step" && target == "stl":
+				return workerproto.Match{
+					CapabilityID:      "octoconv.convert.cad",
+					CapabilityVersion: 1,
+					ClientOperation:   convert.OperationConvert,
+					LegacyOperation:   convert.OperationConvert,
+					LegacyEngine:      convert.EngineCAD,
+					ParameterSchema:   []byte(`{"type":"object","additionalProperties":false}`),
+				}, true
+			default:
+				return workerproto.Match{}, false
+			}
+		},
+	}
+}
+
+func postExtraction(t *testing.T, srv *Server, filename, source, target string, data []byte, fields map[string]string, files int) *httptest.ResponseRecorder {
+	t.Helper()
+	var b bytes.Buffer
+	w := multipart.NewWriter(&b)
+	for i := 0; i < files; i++ {
+		name := filename
+		if i > 0 {
+			name = "extra-" + strconv.Itoa(i) + ".bin"
+		}
+		fw, err := w.CreateFormFile("file", name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fw.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.WriteField("operation", "convert"); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.WriteField("source", source); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.WriteField("target", target); err != nil {
+		t.Fatal(err)
+	}
+	for key, value := range fields {
+		if err := w.WriteField(key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := authed(httptest.NewRequest(http.MethodPost, "/v1/jobs", &b))
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	rec := httptest.NewRecorder()
+	srv.Routes().ServeHTTP(rec, req)
+	return rec
+}
+
+func assertNoExtractionUpload(t *testing.T, rec *httptest.ResponseRecorder, repo *fakeRepo, store *fakeStorage, code string) {
+	t.Helper()
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422; body=%s", rec.Code, rec.Body.String())
+	}
+	assertErrorCode(t, rec.Body.Bytes(), code)
+	if store.uploadCalls != 0 || repo.created != nil {
+		t.Fatalf("uploads=%d created=%v", store.uploadCalls, repo.created != nil)
+	}
+}
+
+func TestCreateJob_ExtractionRefusesPresetOptsExtraFileAndNonZip(t *testing.T) {
+	zipBody := bareZipFixture(t)
+
+	t.Run("preset", func(t *testing.T) {
+		repo := &fakeRepo{}
+		store := &fakeStorage{}
+		srv, _ := newTestServer(repo, store, &fakeQueue{})
+		srv.SetCapabilityCatalog(extractionPairCatalog())
+		rec := postExtraction(t, srv, "in.zip", "png", "webp", zipBody, map[string]string{"preset": "web"}, 1)
+		assertNoExtractionUpload(t, rec, repo, store, errcode.InvalidRequest)
+	})
+
+	t.Run("image opts", func(t *testing.T) {
+		repo := &fakeRepo{}
+		store := &fakeStorage{}
+		srv, _ := newTestServer(repo, store, &fakeQueue{})
+		srv.SetCapabilityCatalog(extractionPairCatalog())
+		rec := postExtraction(t, srv, "in.zip", "png", "webp", zipBody, map[string]string{"opts": `{"pdf_profile":"pdf/a-2b"}`}, 1)
+		assertNoExtractionUpload(t, rec, repo, store, errcode.OptsNotApplicable)
+		if !bytes.Contains(rec.Body.Bytes(), []byte("opts not applicable to this conversion")) {
+			t.Fatalf("body %s", rec.Body.String())
+		}
+		if bytes.Contains(rec.Body.Bytes(), []byte("pdf_profile")) {
+			t.Fatalf("echoed parser error: %s", rec.Body.String())
+		}
+	})
+
+	t.Run("pair schema", func(t *testing.T) {
+		repo := &fakeRepo{}
+		store := &fakeStorage{}
+		srv, _ := newTestServer(repo, store, &fakeQueue{})
+		srv.SetCapabilityCatalog(extractionPairCatalog())
+		rec := postExtraction(t, srv, "in.zip", "docx", "pdf", zipBody, map[string]string{"opts": `{"pdf_profile":"pdf/a-2b"}`}, 1)
+		assertNoExtractionUpload(t, rec, repo, store, errcode.InvalidOptions)
+		if !bytes.Contains(rec.Body.Bytes(), []byte("invalid opts")) {
+			t.Fatalf("body %s", rec.Body.String())
+		}
+	})
+
+	t.Run("empty opts", func(t *testing.T) {
+		for _, opts := range []string{"", "{}"} {
+			repo := &fakeRepo{}
+			store := &fakeStorage{}
+			srv, _ := newTestServer(repo, store, &fakeQueue{})
+			srv.SetCapabilityCatalog(extractionPairCatalog())
+			fields := map[string]string{}
+			if opts != "" {
+				fields["opts"] = opts
+			}
+			rec := postExtraction(t, srv, "in.zip", "png", "webp", zipBody, fields, 1)
+			if rec.Code != http.StatusAccepted {
+				t.Fatalf("opts %q status %d body %s", opts, rec.Code, rec.Body.String())
+			}
+			if store.uploadCalls != 1 || repo.created == nil {
+				t.Fatalf("opts %q uploads %d created %v", opts, store.uploadCalls, repo.created != nil)
+			}
+			ex, ok := repo.created.Opts["archive_extraction"].(map[string]any)
+			if !ok {
+				t.Fatalf("opts %q options %#v", opts, repo.created.Opts)
+			}
+			stored, ok := ex["opts"].(map[string]any)
+			if !ok || len(stored) != 0 {
+				t.Fatalf("opts %q stored %#v", opts, ex["opts"])
+			}
+		}
+	})
+
+	t.Run("two files", func(t *testing.T) {
+		repo := &fakeRepo{}
+		store := &fakeStorage{}
+		srv, _ := newTestServer(repo, store, &fakeQueue{})
+		srv.SetCapabilityCatalog(extractionPairCatalog())
+		rec := postExtraction(t, srv, "in.zip", "png", "webp", zipBody, nil, 2)
+		assertNoExtractionUpload(t, rec, repo, store, errcode.InvalidRequest)
+	})
+
+	t.Run("not a zip", func(t *testing.T) {
+		repo := &fakeRepo{}
+		store := &fakeStorage{}
+		srv, _ := newTestServer(repo, store, &fakeQueue{})
+		srv.SetCapabilityCatalog(extractionPairCatalog())
+		rec := postExtraction(t, srv, "in.png", "png", "webp", pngBytesFixture(), nil, 1)
+		assertNoExtractionUpload(t, rec, repo, store, errcode.InvalidRequest)
+	})
+}
+
+func TestCreateJob_ArchiveRefusesSource(t *testing.T) {
+	repo := &fakeRepo{}
+	store := &fakeStorage{}
+	srv, _ := newTestServer(repo, store, &fakeQueue{})
+	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch()})
+	var b bytes.Buffer
+	w := multipart.NewWriter(&b)
+	if err := w.WriteField("operation", "archive"); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.WriteField("target", "zip"); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.WriteField("source", "png"); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.WriteField("path", "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	fw, err := w.CreateFormFile("file", "a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write([]byte("a")); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := authed(httptest.NewRequest(http.MethodPost, "/v1/jobs", &b))
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	rec := httptest.NewRecorder()
+	srv.Routes().ServeHTTP(rec, req)
+	assertNoExtractionUpload(t, rec, repo, store, errcode.InvalidRequest)
+	if bytes.Contains(rec.Body.Bytes(), []byte("archive_extraction")) {
+		t.Fatalf("body %s", rec.Body.String())
+	}
+}
+
+func TestCreateJob_ExtractionDeadlineSumRefusesOverLinkCap(t *testing.T) {
+	t.Run("two image members", func(t *testing.T) {
+		var buf bytes.Buffer
+		zw := zip.NewWriter(&buf)
+		for _, name := range []string{"a.png", "b.png"} {
+			entry, err := zw.Create(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := entry.Write(pngBytesFixture()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		repo := &fakeRepo{}
+		store := &fakeStorage{}
+		srv, _ := newTestServer(repo, store, &fakeQueue{})
+		srv.SetCapabilityCatalog(extractionPairCatalog())
+		rec := postExtraction(t, srv, "in.zip", "png", "webp", buf.Bytes(), nil, 1)
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+		}
+		if repo.created == nil || repo.created.ProtocolAttemptBudget != 240*time.Second {
+			t.Fatalf("budget %v", repo.created)
+		}
+	})
+
+	t.Run("sum over the link cap", func(t *testing.T) {
+		repo := &fakeRepo{}
+		store := &fakeStorage{}
+		srv, _ := newTestServer(repo, store, &fakeQueue{})
+		srv.SetCapabilityCatalog(extractionPairCatalog())
+		srv.engineTimeouts[convert.EngineImage] = time.Duration(workerproto.FileLinkMaxTTLSeconds)*time.Second - 119*time.Second
+		rec := postExtraction(t, srv, "in.zip", "png", "webp", bareZipFixture(t), nil, 1)
+		assertNoExtractionUpload(t, rec, repo, store, errcode.UnsupportedConversion)
+	})
+
+	t.Run("sum equal to the link cap", func(t *testing.T) {
+		repo := &fakeRepo{}
+		store := &fakeStorage{}
+		srv, _ := newTestServer(repo, store, &fakeQueue{})
+		srv.SetCapabilityCatalog(extractionPairCatalog())
+		srv.engineTimeouts[convert.EngineImage] = time.Duration(workerproto.FileLinkMaxTTLSeconds)*time.Second - 120*time.Second
+		rec := postExtraction(t, srv, "in.zip", "png", "webp", bareZipFixture(t), nil, 1)
+		if rec.Code != http.StatusAccepted || repo.created == nil {
+			t.Fatalf("status %d created %v body %s", rec.Code, repo.created != nil, rec.Body.String())
+		}
+		want := time.Duration(workerproto.FileLinkMaxTTLSeconds) * time.Second
+		if repo.created.ProtocolAttemptBudget != want {
+			t.Fatalf("budget %s want %s", repo.created.ProtocolAttemptBudget, want)
+		}
+	})
+
+	t.Run("cad pair over the cap", func(t *testing.T) {
+		repo := &fakeRepo{}
+		store := &fakeStorage{}
+		srv, _ := newTestServer(repo, store, &fakeQueue{})
+		srv.SetCapabilityCatalog(extractionPairCatalog())
+		rec := postExtraction(t, srv, "in.zip", "step", "stl", bareZipFixture(t), nil, 1)
+		assertNoExtractionUpload(t, rec, repo, store, errcode.UnsupportedConversion)
+	})
+
+	t.Run("cad pair under the cap", func(t *testing.T) {
+		repo := &fakeRepo{}
+		store := &fakeStorage{}
+		srv, _ := newTestServer(repo, store, &fakeQueue{})
+		srv.SetCapabilityCatalog(extractionPairCatalog())
+		srv.engineTimeouts[convert.EngineCAD] = 100 * time.Second
+		rec := postExtraction(t, srv, "in.zip", "step", "stl", bareZipFixture(t), nil, 1)
+		if rec.Code != http.StatusAccepted || repo.created == nil {
+			t.Fatalf("status %d created %v body %s", rec.Code, repo.created != nil, rec.Body.String())
+		}
+		if repo.created.ProtocolAttemptBudget != 220*time.Second || repo.created.Engine != convert.EngineArchive {
+			t.Fatalf("created %+v", repo.created)
 		}
 	})
 }

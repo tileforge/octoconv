@@ -1,0 +1,89 @@
+[tools]
+go = "1.27.5"
+python = "3.14.11"
+
+[tasks.setup]
+description = "Set up a fresh Standalone installation in the browser"
+run = "./octoconv setup"
+
+[tasks.up]
+description = "Start Standalone with the existing installer"
+run = "./octoconv install"
+
+[tasks."up:ui"]
+description = "Start Standalone with the pinned operator UI built from source"
+run = "./octoconv install --ui-source"
+
+[tasks."test:k6"]
+description = "Exercise a disposable Standalone project with k6 and Prometheus"
+run = "python3 -I scripts/standalone_k6.py"
+
+[tasks."test:load"]
+description = "Measure end-to-end jobs in a disposable local Standalone installation"
+run = "python3 -I scripts/standalone_load.py"
+
+[tasks."release:check"]
+description = "Verify the committed Standalone Core and UI on an isolated installation"
+run = "bash scripts/standalone-release-check.sh"
+
+[tasks."release:pin-ui"]
+description = "Verify an existing GHCR UI index and update only the local Compose pin"
+run = "python3 -I scripts/standalone_ui_image.py"
+
+[tasks."smoke:ui"]
+description = "Check UI, API proxy and a ZIP conversion on a disposable installation"
+run = "cd deploy/standalone && bash smoke.sh --ui"
+
+[tasks.update]
+description = "Fast-forward the dedicated main checkout and update Standalone"
+run = "./octoconv update"
+
+[tasks."workers:manage"]
+description = "Run the host process for worker installation and updates from the workspace"
+run = "./octoconv manage-workers"
+
+[tasks.status]
+description = "Show containers and worker sessions"
+run = "./octoconv status"
+
+[tasks."backup:manage"]
+description = "Manage local encrypted backups and scheduling from the administrator workspace"
+run = "python3 -I scripts/standalone_backup_manager.py"
+
+[tasks.backup]
+description = "Create an encrypted cold backup and restart Standalone"
+run = "python3 -I scripts/standalone_backup.py create"
+
+[tasks."backup:list"]
+description = "List local encrypted backups"
+run = "python3 -I scripts/standalone_backup.py list"
+
+[tasks."backup:verify"]
+description = "Authenticate and validate a backup without writing to Docker"
+run = "python3 -I scripts/standalone_backup.py verify"
+
+[tasks.restore]
+description = "Restore a verified snapshot into a fresh Standalone project"
+run = "python3 -I scripts/standalone_backup.py restore"
+
+[tasks.build]
+description = "Build the Core commands into bin/"
+run = "go build -o ./bin/ ./cmd/..."
+
+[tasks.lint]
+description = "Run Go vet"
+# Let Go track target and build-flag changes across calls.
+run = ["go vet ./...", "go -C workertelemetry vet ./...", "go -C workerpreview vet ./..."]
+
+# External tools and services can change between runs.
+[tasks.test]
+description = "Run the installer, image and Go tests with disposable PostgreSQL"
+run = "bash scripts/mise-test.sh"
+
+[tasks."lint:large-files"]
+description = "Check staged files for more than 100 added lines"
+# Linked worktrees keep their index outside .git. Always read the staged diff.
+run = '''
+changes=$(git diff --cached --numstat) || exit 1
+printf '%s\n' "$changes" | awk -F '\t' '$1 ~ /^[0-9]+$/ && $1 > 100 { print $3 ": " $1 " staged additions"; bad=1 } END { exit bad }'
+'''

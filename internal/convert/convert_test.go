@@ -215,14 +215,15 @@ func TestAllEnginesCoversEveryEngineClass(t *testing.T) {
 		EngineProbe:    true,
 		EngineTectonic: true,
 		EngineCAD:      true,
+		EngineArchive:  true,
 	}
 
 	got := AllEngines()
 	// Spelled out rather than derived from want: deriving it would make the
 	// assertion vacuous, and the point is that adding an engine class is a
-	// decision taken in two places at once. Ten as of Phase 73 (cad).
-	if len(got) != 10 {
-		t.Fatalf("len(AllEngines()) = %d, want exactly 10", len(got))
+	// decision taken in two places at once. Eleven as of Phase 129 (archive).
+	if len(got) != 11 {
+		t.Fatalf("len(AllEngines()) = %d, want exactly 11", len(got))
 	}
 
 	seen := make(map[string]int, len(got))
@@ -290,6 +291,22 @@ func TestAllEnginesCoversEveryEngineClass(t *testing.T) {
 	}
 }
 
+func TestEngineTakesMultipleInputsStaysTectonicOnly(t *testing.T) {
+	if !EngineTakesMultipleInputs(EngineTectonic) {
+		t.Fatal("EngineTakesMultipleInputs(tectonic) = false, want true")
+	}
+	if EngineTakesMultipleInputs(EngineArchive) {
+		t.Fatal("EngineTakesMultipleInputs(archive) = true, want false")
+	}
+	for _, engine := range AllEngines() {
+		got := EngineTakesMultipleInputs(engine)
+		want := engine == EngineTectonic
+		if got != want {
+			t.Errorf("EngineTakesMultipleInputs(%q) = %v, want %v", engine, got, want)
+		}
+	}
+}
+
 // TestRunCommandTimeout verifies the hardened exec kills a long-running child
 // when the context deadline fires, and returns the context error.
 func TestRunCommandTimeout(t *testing.T) {
@@ -331,6 +348,9 @@ func TestDefaultRegistersOnlyAllowlistedCADPairs(t *testing.T) {
 	}
 	allowed := map[string]bool{
 		OperationConvert + " step>stl": true,
+		OperationConvert + " step>glb": true,
+		OperationConvert + " iges>glb": true,
+		OperationConvert + " stl>glb":  true,
 		OperationConvert + " iges>stl": true,
 		OperationConvert + " dxf>svg":  true,
 		OperationConvert + " dxf>pdf":  true,
@@ -355,7 +375,7 @@ func TestDefaultRegistersOnlyAllowlistedCADPairs(t *testing.T) {
 			}
 			key := op + " " + p.From + ">" + p.To
 			if class != EngineCAD || !allowed[key] {
-				t.Errorf("%s registers CAD pair %s -> %s under operation %q class %q, want only (convert, step, stl), (convert, iges, stl), (convert, dxf, svg), (convert, dxf, pdf), (convert, dwg, svg), (convert, dwg, pdf), (convert, dwg, png), (render, step, png), (render, iges, png), (render, stl, png), (render, dxf, png) and (render, dwg, png) under cad", where, p.From, p.To, op, class)
+				t.Errorf("%s registers CAD pair %s -> %s under operation %q class %q, want only (convert, step, stl), (convert, iges, stl), (convert, step/iges/stl, glb), (convert, dxf, svg), (convert, dxf, pdf), (convert, dwg, svg), (convert, dwg, pdf), (convert, dwg, png), (render, step, png), (render, iges, png), (render, stl, png), (render, dxf, png) and (render, dwg, png) under cad", where, p.From, p.To, op, class)
 				continue
 			}
 			found[key] = true

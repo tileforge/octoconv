@@ -2,6 +2,10 @@
 
 [Back to OctoConv](../README.md) · [Documentation](README.md)
 
+For a self-contained local installation with automatic worker enrollment, see
+[Standalone](../deploy/standalone/README.md). The following instructions describe
+the development environment.
+
 **Requires** Go 1.27.3+, Docker and Docker Compose, with Landlock available in
 the Linux Docker host or VM. Run commands from the repository root.
 
@@ -130,6 +134,10 @@ SHA-256 hash lives in Postgres. Rotate without downtime through a second active 
 go run ./cmd/manage-clients add-key <client-id>
 go run ./cmd/manage-clients revoke <client-id> <primary|secondary>
 ```
+
+Operators can also [manage clients and named integration keys](API.md#clients-and-api-keys).
+The CLI still manages the original primary and secondary slots. Use a separate
+client for each tenant. A new key for an existing client shares its job history.
 
 ### 5. Convert something
 

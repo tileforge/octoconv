@@ -70,6 +70,12 @@ var cadCodesSync = map[string]bool{
 	"rate_limited":           false,
 	"inspect_busy":           false,
 	"intake_busy":            false,
+	// Antivirus codes apply to intake across all engines.
+	"scan_unavailable":       false,
+	"scan_incomplete":        false,
+	"threat_detected":        false,
+	"scan_disabled":          false,
+	"admission_paused":       false,
 	"unsupported_package":    false,
 	"truncated_cad_file":     true,
 	"ambiguous_stl":          true,
@@ -364,13 +370,16 @@ func TestCADCodesDocMatchesTheMapping(t *testing.T) {
 	}
 
 	outputs := cadCodesOutputs(t, doc)
-	for _, role := range []string{jobs.OutputRolePrimary, jobs.OutputRoleMeasurements} {
+	// The protocol-only STEP comparison adds a JSON report and PNG preview.
+	roles := map[string]bool{jobs.OutputRolePrimary: true, jobs.OutputRoleMeasurements: true,
+		jobs.OutputRoleReport: true, jobs.OutputRolePreview: true}
+	for role := range roles {
 		if !outputs[role] {
 			t.Errorf("the Outputs table of docs/CAD.md has no row for role %q", role)
 		}
 	}
 	for role := range outputs {
-		if role != jobs.OutputRolePrimary && role != jobs.OutputRoleMeasurements {
+		if !roles[role] {
 			t.Errorf("the Outputs table of docs/CAD.md lists role %q, which a cad job does not write", role)
 		}
 	}

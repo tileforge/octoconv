@@ -406,6 +406,8 @@ func createZipVerdict(t *testing.T, res rawResult, repo *fakeRepo) string {
 	switch {
 	case res.status == http.StatusAccepted && repo.created != nil:
 		return "format " + repo.created.SourceFormat
+	case res.status == http.StatusUnprocessableEntity && res.payload["code"] == "unsupported_conversion" && res.payload["error"] == "unsupported conversion: docx -> pdf":
+		return "pair refused"
 	case res.status != http.StatusUnprocessableEntity || res.payload["code"] != "invalid_request":
 	case res.payload["error"] == createZipDirectoryTooLargeMessage:
 		return "directory too large"
@@ -456,10 +458,19 @@ func TestCreateAndInspectAgreeOnZipDirectories(t *testing.T) {
 	inspectSrv, _ := newIntakeServer(t, createIntakeConfig(64<<20), 30*time.Second, 32<<10)
 	for _, in := range zipVerdictCorpus(t) {
 		t.Run(in.name, func(t *testing.T) {
-			res, repo, _ := postCreateZip(t, in.data)
+			res, repo, store := postCreateZip(t, in.data)
 			created := createZipVerdict(t, res, repo)
 			inspected := inspectZipVerdict(t, inspectSrv, in.data)
 			t.Logf("%d B: create %q (status %d), inspect %q", len(in.data), created, res.status, inspected)
+			if created == "pair refused" {
+				if inspected != "format docx" {
+					t.Errorf("create refused docx -> pdf, inspect says %q, want format docx", inspected)
+				}
+				if store.uploaded || repo.created != nil {
+					t.Errorf("refused docx reached storage or created a job")
+				}
+				return
+			}
 			if created != inspected {
 				t.Errorf("create says %q, inspect says %q: one file, two verdicts", created, inspected)
 			}
@@ -986,14 +997,19 @@ func TestCreateSniffInventoryCoversEveryCall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var body *ast.BlockStmt
-	for _, d := range file.Decls {
-		if fn, ok := d.(*ast.FuncDecl); ok && fn.Name.Name == "handleCreateJob" {
-			body = fn.Body
+	// The async reply is part of the same intake budget, including its JSON allocation.
+	body := &ast.BlockStmt{}
+	for _, name := range []string{"handleCreateJob", "admitJob", "respondAdmission"} {
+		var found bool
+		for _, d := range file.Decls {
+			if fn, ok := d.(*ast.FuncDecl); ok && fn.Name.Name == name {
+				body.List = append(body.List, fn.Body.List...)
+				found = true
+			}
 		}
-	}
-	if body == nil {
-		t.Fatal("handlers.go has no handleCreateJob")
+		if !found {
+			t.Fatalf("handlers.go has no %s", name)
+		}
 	}
 	called := map[string]int{}
 	ast.Inspect(body, func(n ast.Node) bool {
@@ -1025,7 +1041,7 @@ func TestCreateSniffInventoryCoversEveryCall(t *testing.T) {
 	}
 	for c, line := range called {
 		if _, ok := listed[c]; !ok {
-			t.Errorf("handleCreateJob calls %s at handlers.go:%d and no inventory row names it", c, line)
+			t.Errorf("job admission calls %s at handlers.go:%d and no inventory row names it", c, line)
 		}
 	}
 	for c, row := range listed {
@@ -1033,10 +1049,10 @@ func TestCreateSniffInventoryCoversEveryCall(t *testing.T) {
 			continue
 		}
 		if _, ok := called[c]; !ok {
-			t.Errorf("row %s names %s, which handleCreateJob does not call", row, c)
+			t.Errorf("row %s names %s, which job admission does not call", row, c)
 		}
 	}
-	t.Logf("%d sniffer calls in handleCreateJob, every one in a row", len(called))
+	t.Logf("%d sniffer calls in job admission, every one in a row", len(called))
 
 	for _, c := range []struct{ file, decl string }{
 		{"../convert/avsniff.go", "const avPeekLen = 4 * 1024"},

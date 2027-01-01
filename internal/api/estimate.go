@@ -29,6 +29,7 @@ import (
 	"github.com/tileforge/octoconv/internal/convert"
 	"github.com/tileforge/octoconv/internal/errcode"
 	"github.com/tileforge/octoconv/internal/jobs"
+	"github.com/tileforge/octoconv/internal/workerproto"
 )
 
 // EstimateSource is a closed, two-value classification of WHERE an engine's
@@ -133,6 +134,7 @@ var engineEstimateSource = map[string]EstimateSource{
 	// flipped in the same commit as the number, never before.
 	convert.EngineTectonic: EstimateSourceMeasured,
 	convert.EngineCAD:      EstimateSourceMeasured,
+	convert.EngineArchive:  EstimateSourceUnmeasured,
 }
 
 // engineMeasuredDefaultSeconds records the EXACT upper-bound value each
@@ -315,6 +317,7 @@ func (s *Server) availableOperations(ctx context.Context, clientID uuid.UUID, de
 	}
 
 	type pendingOffer struct {
+		orderedLimit              int64
 		operation, target, engine string
 	}
 	var pending []pendingOffer
@@ -326,9 +329,113 @@ func (s *Server) availableOperations(ctx context.Context, clientID uuid.UUID, de
 				if p.From != detected {
 					continue
 				}
+				if engine == convert.EngineCAD && p.To == "glb" {
+					if _, _, ok, err := s.resolveJobPair(ctx, operation, detected, p.To); err != nil || !ok {
+						continue
+					}
+				}
 				pending = append(pending, pendingOffer{operation: operation, target: p.To, engine: engine})
 				engines[engine] = true
 			}
+		}
+	}
+	if engine := workerproto.PreviewEngine(convert.OperationRender, detected, "png"); engine != "" {
+		for _, pair := range s.previewFormats(ctx)[engine].Pairs {
+			if pair[0] != detected {
+				continue
+			}
+			pending = append(pending, pendingOffer{operation: convert.OperationRender, target: "png", engine: engine})
+			engines[engine] = true
+			break
+		}
+	}
+	if workerproto.StoryboardPair(detected, "png") {
+		for _, p := range s.storyboardFormats(ctx).Pairs {
+			if p[0] == detected {
+				pending = append(pending, pendingOffer{operation: convert.OperationStoryboard, target: p[1], engine: convert.EngineAV})
+				engines[convert.EngineAV] = true
+			}
+		}
+	}
+	if detected == "stl" {
+		if _, _, ready, err := s.resolveJobPair(ctx, workerproto.RepairOperation, detected, "stl"); err == nil && ready {
+			pending = append(pending, pendingOffer{operation: workerproto.RepairOperation, target: "stl", engine: convert.EngineCAD})
+			engines[convert.EngineCAD] = true
+		}
+	}
+	for _, to := range []string{"pdf", "svg"} {
+		if _, _, ready, err := s.resolveJobPair(ctx, workerproto.DrawingOperation, detected, to); err == nil && ready {
+			pending = append(pending, pendingOffer{operation: workerproto.DrawingOperation, target: to, engine: convert.EngineCAD})
+			engines[convert.EngineCAD] = true
+		}
+	}
+	for _, op := range []string{workerproto.TabularOperation, workerproto.SearchableOperation, workerproto.DiagramOperation, workerproto.CutoutOperation, workerproto.OptimizeOperation} {
+		for _, p := range workerproto.DataPairs(op) {
+			if p[0] != detected {
+				continue
+			}
+			if engine, _, ready, err := s.resolveJobPair(ctx, op, detected, p[1]); err == nil && ready {
+				offer := pendingOffer{operation: op, target: p[1], engine: engine}
+				if op == workerproto.OptimizeOperation {
+					policy, err := s.serverPolicy(ctx)
+					if err != nil {
+						continue
+					}
+					offer.orderedLimit = s.optimizeLimit(detected, s.uploadLimit(policy))
+				}
+				if op == workerproto.CutoutOperation {
+					offer.orderedLimit = workerproto.MaxCutoutBytes
+				}
+				if op == workerproto.DiagramOperation {
+					offer.orderedLimit = workerproto.MaxDiagramBytes
+				}
+				if op == workerproto.TabularOperation {
+					offer.orderedLimit = workerproto.MaxTableBytes
+				}
+				pending = append(pending, offer)
+				engines[engine] = true
+			}
+		}
+	}
+	if to := workerproto.CompareTarget(detected); to != "" {
+		if _, match, ready, err := s.resolveJobPair(ctx, workerproto.CompareOperation, detected, to); err == nil && ready {
+			policy, _ := match.OrderedInputs()
+			pending = append(pending, pendingOffer{operation: workerproto.CompareOperation, target: to, engine: convert.EngineCAD, orderedLimit: policy.MaxBytes})
+			engines[convert.EngineCAD] = true
+		}
+	}
+	if detected == "docx" {
+		if match, ready, err := s.templateWorker(ctx, detected, "pdf"); err == nil && ready {
+			policy, _ := match.OrderedInputs()
+			for _, target := range []string{"docx", "pdf"} {
+				pending = append(pending, pendingOffer{operation: workerproto.TemplateOperation, target: target,
+					engine: convert.EngineDocument, orderedLimit: policy.MaxBytes})
+			}
+			engines[convert.EngineDocument] = true
+		}
+	}
+	if detected == "pdf" {
+		if match, ready, err := s.pdfTools(ctx, detected, "pdf"); err == nil && ready {
+			policy, _ := match.OrderedInputs()
+			for _, target := range []string{"pdf", "zip"} {
+				pending = append(pending, pendingOffer{operation: convert.OperationPDF, target: target,
+					engine: convert.EngineDocument, orderedLimit: policy.MaxBytes})
+			}
+			engines[convert.EngineDocument] = true
+		}
+		for _, target := range s.docParseTargets(ctx) {
+			pending = append(pending, pendingOffer{
+				operation: convert.OperationConvert,
+				target:    target,
+				engine:    convert.EngineDocument,
+			})
+			engines[convert.EngineDocument] = true
+		}
+	}
+	if detected == "png" {
+		if _, ok, err := s.imagePDF(ctx); err == nil && ok {
+			pending = append(pending, pendingOffer{operation: convert.OperationConvert, target: "pdf", engine: convert.EngineImage})
+			engines[convert.EngineImage] = true
 		}
 	}
 	if len(pending) == 0 {
@@ -353,6 +460,9 @@ func (s *Server) availableOperations(ctx context.Context, clientID uuid.UUID, de
 		// vocabulary. The comparison is `>` here because it is `>` there:
 		// a file exactly at the limit is accepted by both.
 		limit, _, gated := s.sizeLimit(p.engine, detected)
+		if p.orderedLimit > 0 && (!gated || p.orderedLimit < limit) {
+			limit, gated = p.orderedLimit, true
+		}
 		available := true
 		unavailableReason := ""
 		if gated && sizeBytes > limit {
@@ -362,6 +472,11 @@ func (s *Server) availableOperations(ctx context.Context, clientID uuid.UUID, de
 		maxBytes := int64(0)
 		if gated {
 			maxBytes = limit
+		}
+		estimateSource := estimateSourceFor(p.engine, secs)
+		if workerproto.IsDataOperation(p.operation) || p.operation == workerproto.DrawingOperation || p.operation == workerproto.RepairOperation || p.operation == workerproto.CompareOperation || p.operation == workerproto.TemplateOperation || p.operation == convert.OperationPDF || p.operation == convert.OperationStoryboard || (p.operation == convert.OperationRender && p.engine != convert.EngineCAD) {
+			// Timing measurements for conversions do not cover the preview path.
+			estimateSource = EstimateSourceUnmeasured
 		}
 		offers = append(offers, operationOffer{
 			Operation:           p.operation,
@@ -377,7 +492,7 @@ func (s *Server) availableOperations(ctx context.Context, clientID uuid.UUID, de
 			// the documented run measured, closing PR #9's finding that an
 			// operator-overridden timeout could otherwise masquerade as
 			// measured.
-			EstimateSource: estimateSourceFor(p.engine, secs),
+			EstimateSource: estimateSource,
 			Quota:          quotaByEngine[p.engine],
 		})
 	}

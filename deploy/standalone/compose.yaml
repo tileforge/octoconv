@@ -1,0 +1,864 @@
+name: octoconv-standalone
+
+x-core-build: &core-build
+  context: ../..
+  dockerfile: deploy/standalone/Dockerfile
+x-profile-env: &profile-env
+  WORKER_PROFILES: "${COMPOSE_PROFILES:-}"
+x-core-env: &core-env
+  <<: *profile-env
+  S3_ENDPOINT: files.localhost:${FILES_PORT:-19100}
+  S3_ACCESS_KEY: octoconv
+  S3_USE_SSL: "true"
+  S3_BUCKET: octoconv
+x-worker-metrics: &worker-metrics
+  OCTOCONV_WORKER_METRICS: "${OCTOCONV_WORKER_METRICS:-1}"
+x-worker: &worker
+  cgroup: private
+  depends_on:
+    core: { condition: service_healthy }
+  init: true
+  restart: unless-stopped
+  networks: [workers]
+  configs: [launcher]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  stop_grace_period: 60s
+
+services:
+  bootstrap:
+    build: *core-build
+    command: ["init"]
+    user: "0:0"
+    network_mode: none
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    environment: *profile-env
+    volumes:
+      - db-secret:/provision/db
+      - object-secret:/provision/object
+      - api-secret:/provision/api
+      - authority:/provision/authority
+      - ui-ca:/provision/ui-ca
+      - tls-core:/provision/core
+      - tls-storage:/provision/storage
+      - tls-archive:/provision/archive
+      - tls-image:/provision/image
+      - tls-image-render:/provision/image-render
+      - tls-image-optimize:/provision/image-optimize
+      - tls-image-cutout:/provision/image-cutout
+      - tls-document:/provision/document
+      - tls-document-render:/provision/document-render
+      - tls-document-optimize:/provision/document-optimize
+      - tls-document-pdf:/provision/document-pdf
+      - tls-document-template:/provision/document-template
+      - tls-imagepdf:/provision/imagepdf
+      - tls-docparse:/provision/docparse
+      - tls-tabular:/provision/tabular
+      - tls-diagram:/provision/diagram
+      - tls-ocr-searchable:/provision/ocr-searchable
+      - tls-antivirus:/provision/antivirus
+      - tls-cad-convert:/provision/cad-convert
+      - tls-cad-diff:/provision/cad-diff
+      - tls-cad-repair:/provision/cad-repair
+      - tls-cad-drawing:/provision/cad-drawing
+      - tls-caddraw-diff:/provision/caddraw-diff
+      - tls-cad-render:/provision/cad-render
+      - tls-caddraw-convert:/provision/caddraw-convert
+      - tls-caddraw-render:/provision/caddraw-render
+      - tls-audio:/provision/audio
+      - tls-av:/provision/av
+      - tls-av-render:/provision/av-render
+      - tls-av-optimize:/provision/av-optimize
+      - tls-av-storyboard:/provision/av-storyboard
+      - tls-html:/provision/html
+      - tls-html-render:/provision/html-render
+      - tls-ocr:/provision/ocr
+      - tls-ocr-render:/provision/ocr-render
+      - tls-pandoc:/provision/pandoc
+      - tls-pandoc-render:/provision/pandoc-render
+      - tls-probe:/provision/probe
+      - tls-tectonic:/provision/tectonic
+      - tls-tectonic-render:/provision/tectonic-render
+
+  renew:
+    build: *core-build
+    command: ["renew"]
+    user: "0:0"
+    network_mode: none
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    restart: unless-stopped
+    depends_on:
+      bootstrap: { condition: service_completed_successfully }
+    environment: *profile-env
+    volumes:
+      - authority:/provision/authority:ro
+      - tls-core:/provision/core
+      - tls-storage:/provision/storage
+      - tls-archive:/provision/archive
+      - tls-image:/provision/image
+      - tls-image-render:/provision/image-render
+      - tls-image-optimize:/provision/image-optimize
+      - tls-image-cutout:/provision/image-cutout
+      - tls-document:/provision/document
+      - tls-document-render:/provision/document-render
+      - tls-document-optimize:/provision/document-optimize
+      - tls-document-pdf:/provision/document-pdf
+      - tls-document-template:/provision/document-template
+      - tls-imagepdf:/provision/imagepdf
+      - tls-docparse:/provision/docparse
+      - tls-tabular:/provision/tabular
+      - tls-diagram:/provision/diagram
+      - tls-ocr-searchable:/provision/ocr-searchable
+      - tls-antivirus:/provision/antivirus
+      - tls-cad-convert:/provision/cad-convert
+      - tls-cad-diff:/provision/cad-diff
+      - tls-cad-repair:/provision/cad-repair
+      - tls-cad-drawing:/provision/cad-drawing
+      - tls-caddraw-diff:/provision/caddraw-diff
+      - tls-cad-render:/provision/cad-render
+      - tls-caddraw-convert:/provision/caddraw-convert
+      - tls-caddraw-render:/provision/caddraw-render
+      - tls-audio:/provision/audio
+      - tls-av:/provision/av
+      - tls-av-render:/provision/av-render
+      - tls-av-optimize:/provision/av-optimize
+      - tls-av-storyboard:/provision/av-storyboard
+      - tls-html:/provision/html
+      - tls-html-render:/provision/html-render
+      - tls-ocr:/provision/ocr
+      - tls-ocr-render:/provision/ocr-render
+      - tls-pandoc:/provision/pandoc
+      - tls-pandoc-render:/provision/pandoc-render
+      - tls-probe:/provision/probe
+      - tls-tectonic:/provision/tectonic
+      - tls-tectonic-render:/provision/tectonic-render
+
+  postgres:
+    image: postgres:18
+    networks: [backend]
+    restart: unless-stopped
+    depends_on:
+      bootstrap: { condition: service_completed_successfully }
+    environment:
+      POSTGRES_USER: octo
+      POSTGRES_DB: octo_db
+      POSTGRES_PASSWORD_FILE: /run/db/password
+    volumes:
+      - db-secret:/run/db:ro
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      # The temporary initialization server accepts Unix sockets before
+      # the TCP listener used by configure is available.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "octo", "-d", "octo_db"]
+      interval: 3s
+      timeout: 3s
+      retries: 25
+
+  redis:
+    image: redis:8
+    networks: [backend]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  storage:
+    image: cgr.dev/chainguard/minio@sha256:fa23f6a6f62645654530ff94aa077d1cc0d0e44c8f1cce02ab039873612edc72
+    init: true
+    restart: unless-stopped
+    depends_on:
+      bootstrap: { condition: service_completed_successfully }
+    entrypoint: ["/bin/sh", "/launcher", "storage"]
+    configs: [launcher]
+    environment:
+      MINIO_ROOT_USER: octoconv
+      MINIO_BROWSER: "off"
+      FILES_PORT: "${FILES_PORT:-19100}"
+    networks:
+      workers:
+        aliases: [files.localhost]
+      public: {}
+    ports:
+      - "127.0.0.1:${FILES_PORT:-19100}:${FILES_PORT:-19100}"
+    volumes:
+      - object-secret:/run/object:ro
+      - tls-storage:/identity:ro
+      - objects:/data
+
+  configure:
+    build: *core-build
+    entrypoint: ["/bin/sh", "/launcher", "configure"]
+    networks: [backend, workers]
+    configs: [launcher]
+    depends_on:
+      bootstrap: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
+      storage: { condition: service_started }
+    environment: *core-env
+    volumes:
+      - db-secret:/run/db:ro
+      - object-secret:/run/object:ro
+      - tls-core:/identity:ro
+
+  core:
+    build: *core-build
+    init: true
+    restart: unless-stopped
+    depends_on:
+      configure: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    entrypoint: ["/bin/sh", "/launcher", "api"]
+    configs: [launcher]
+    environment:
+      <<: *core-env
+      API_ADDR: ":8090"
+      OPERATOR_CLIENT_IDS: "${OPERATOR_CLIENT_IDS:-}"
+      # Core serves both API and worker pulls. The role also needs an active approval.
+      IMAGEPDF_ADMISSION_ENABLED: "${IMAGEPDF_ADMISSION_ENABLED:-true}"
+      REDIS_ADDR: redis:6379
+    ports:
+      - "127.0.0.1:${API_PORT:-8090}:8090"
+    networks: [backend, workers, public]
+    volumes:
+      - db-secret:/run/db:ro
+      - object-secret:/run/object:ro
+      - api-secret:/run/api:ro
+      - tls-core:/identity:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8090/healthz"]
+      interval: 4s
+      timeout: 3s
+      retries: 20
+
+  ui:
+    profiles: [ui]
+    image: "${OCTOCONV_UI_IMAGE:-ghcr.io/tileforge/octoconv-ui:v0.4.0@sha256:4deb1aeb6c24991cd12fe59bf15217c8d4d4582871e4c5f6df1632ea52423a2c}"
+    restart: unless-stopped
+    depends_on:
+      core:
+        condition: service_healthy
+        restart: true
+    environment:
+      OCTOCONV_API_UPSTREAM: http://core:8090
+      OCTOCONV_FILES_PORT: "${FILES_PORT:-19100}"
+    volumes:
+      - ui-ca:/etc/octoconv/trust:ro
+    networks: [public]
+    ports:
+      - "127.0.0.1:${UI_PORT:-8080}:8080"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+  archive:
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-86879035cc8c"
+    build:
+      context: https://github.com/tileforge/octoconv-worker-archive.git#86879035cc8c7222fac28ab64a024158e182c1cc
+    entrypoint: ["/bin/sh", "/launcher", "worker", "ARCHIVE", "/usr/local/bin/archive-worker"]
+    volumes:
+      - tls-archive:/identity:ro
+
+  document: &document-worker
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-352c65e62d7f"
+    profiles: [document]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-document.git#352c65e62d7fe47ef93f17e9eea0d07855a479b9
+    entrypoint: ["/bin/sh", "/launcher", "worker", "DOCUMENT", "/usr/local/bin/document-worker"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=0700,uid=65534,gid=65534
+      - /var/tmp:rw,noexec,nosuid,nodev,mode=0700,uid=65534,gid=65534
+    volumes:
+      - tls-document:/identity:ro
+
+  document-optimize:
+    <<: *document-worker
+    profiles: [document-optimize]
+    mem_limit: 2g
+    volumes:
+      - tls-document-optimize:/identity:ro
+
+  document-render:
+    <<: *document-worker
+    profiles: [document-render]
+    volumes:
+      - tls-document-render:/identity:ro
+
+  document-template:
+    <<: *document-worker
+    profiles: [document-template]
+    mem_limit: 1g
+    volumes:
+      - tls-document-template:/identity:ro
+
+  document-pdf:
+    <<: *document-worker
+    profiles: [document-pdf]
+    volumes:
+      - tls-document-pdf:/identity:ro
+
+  antivirus: &antivirus
+    <<: *worker
+    profiles: [antivirus]
+    depends_on:
+      core: {condition: service_healthy}
+      antivirus-daemon: {condition: service_healthy}
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-a6c41c142eb6"
+    build:
+      context: https://github.com/tileforge/octoconv-worker-antivirus.git#a6c41c142eb66b20c09e3486bc2e201311d1a6d4
+    user: "65534:65534"
+    entrypoint: ["/bin/sh", "/launcher", "worker", "ANTIVIRUS", "/usr/local/bin/antivirus-worker"]
+    read_only: true
+    mem_limit: 512m
+    volumes:
+      - tls-antivirus:/identity:ro
+      - antivirus-socket:/scan:ro
+
+  antivirus-daemon:
+    <<: *antivirus
+    user: clamav
+    depends_on:
+      antivirus-updates: {condition: service_healthy}
+    networks: []
+    network_mode: none
+    configs: []
+    entrypoint: ["/usr/sbin/clamd", "--foreground"]
+    mem_limit: 4g
+    tmpfs:
+      - /tmp:rw,nosuid,noexec,nodev,size=512m,mode=1777
+    volumes:
+      - antivirus-db:/var/lib/clamav:ro
+      - antivirus-socket:/scan
+    healthcheck:
+      test: ["CMD-SHELL", "test -S /scan/clamd.sock"]
+      interval: 5s
+      timeout: 3s
+      retries: 36
+
+  antivirus-updates:
+    <<: *antivirus
+    user: clamav
+    depends_on: {}
+    networks: [signatures]
+    configs: []
+    entrypoint: ["/usr/bin/freshclam", "--daemon", "--foreground", "--stdout"]
+    mem_limit: 2g
+    tmpfs:
+      - /tmp:rw,nosuid,noexec,nodev,size=512m,mode=1777
+    volumes:
+      - antivirus-db:/var/lib/clamav
+    healthcheck:
+      test: ["CMD-SHELL", "(test -s /var/lib/clamav/daily.cvd || test -s /var/lib/clamav/daily.cld) && (test -s /var/lib/clamav/main.cvd || test -s /var/lib/clamav/main.cld)"]
+      interval: 10s
+      timeout: 3s
+      retries: 30
+
+  diagram:
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-0010b95bf9bd"
+    profiles: [diagram]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-diagram.git#0010b95bf9bdda0905271de4a3095c18b7f44837
+    entrypoint: ["/bin/sh", "/launcher", "worker", "DIAGRAM", "/usr/bin/tini", "-s", "--", "python", "-m", "octoconv_worker_diagram"]
+    read_only: true
+    mem_limit: 2g
+    pids_limit: 128
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=256m
+    volumes:
+      - tls-diagram:/identity:ro
+
+  tabular:
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-688a8d0a36ca"
+    profiles: [tabular]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-tabular.git#688a8d0a36caaebf28f5361a07ac6b22a1b38191
+    entrypoint: ["/bin/sh", "/launcher", "worker", "TABULAR", "python", "-m", "octoconv_worker_tabular"]
+    read_only: true
+    mem_limit: 2g
+    pids_limit: 128
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=256m
+    volumes:
+      - tls-tabular:/identity:ro
+
+  docparse:
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-8fcf167441cb"
+    profiles: [docparse]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-docparse.git#8fcf167441cb7d94711391651fd95551a038ce9a
+    entrypoint: ["/bin/sh", "/launcher", "worker", "DOCPARSE", "python", "-m", "octoconv_worker_docparse"]
+    read_only: true
+    mem_limit: 6g
+    pids_limit: 256
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=512m
+    volumes:
+      - tls-docparse:/identity:ro
+
+  imagepdf:
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-eb7640de74ca"
+    profiles: [imagepdf]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-imagepdf.git#eb7640de74ca771904dc6c04607693a1ed6b02eb
+    entrypoint: ["/bin/sh", "/launcher", "worker", "IMAGEPDF", "python", "-m", "octoconv_worker_imagepdf"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777
+    volumes:
+      - tls-imagepdf:/identity:ro
+
+  image: &image-worker
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-191078e4168b"
+    profiles: [image]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-image.git#191078e4168b200d336d0e4ee833cbfda1798745
+    entrypoint: ["/bin/sh", "/launcher", "worker", "IMAGE", "/usr/local/bin/image-worker"]
+    volumes:
+      - tls-image:/identity:ro
+
+  image-optimize:
+    <<: *image-worker
+    profiles: [image-optimize]
+    mem_limit: 2g
+    volumes:
+      - tls-image-optimize:/identity:ro
+
+  image-render:
+    <<: *image-worker
+    profiles: [image-render]
+    volumes:
+      - tls-image-render:/identity:ro
+
+  image-cutout:
+    <<: *worker
+    profiles: [image-cutout]
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-35a1439ecffd"
+    build:
+      context: https://github.com/tileforge/octoconv-worker-image.git#35a1439ecffdcd865c5cb4d965f6057fe0b572e2
+      dockerfile: Dockerfile.cutout
+    entrypoint: ["/bin/sh", "/launcher", "worker", "IMAGE", "/usr/local/bin/image-worker"]
+    volumes:
+      - tls-image-cutout:/identity:ro
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=192m
+      - /var/tmp:rw,nosuid,nodev,noexec,size=8m
+    mem_limit: 3g
+
+  cad-convert:
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-321f24c1e534"
+    profiles: [cad]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-cad.git#321f24c1e5347e71a2547cd121ab1efe3460047d
+    entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
+    volumes:
+      - tls-cad-convert:/identity:ro
+
+  cad-diff:
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-321f24c1e534"
+    profiles: [cad-diff]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-cad.git#321f24c1e5347e71a2547cd121ab1efe3460047d
+    entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
+    volumes:
+      - tls-cad-diff:/identity:ro
+
+  cad-repair:
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-321f24c1e534"
+    profiles: [cad-repair]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-cad.git#321f24c1e5347e71a2547cd121ab1efe3460047d
+    entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
+    volumes:
+      - tls-cad-repair:/identity:ro
+
+  cad-drawing:
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-321f24c1e534"
+    profiles: [cad-drawing]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-cad.git#321f24c1e5347e71a2547cd121ab1efe3460047d
+    entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
+    volumes:
+      - tls-cad-drawing:/identity:ro
+
+  cad-render:
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-321f24c1e534"
+    profiles: [cad]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-cad.git#321f24c1e5347e71a2547cd121ab1efe3460047d
+    entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
+    volumes:
+      - tls-cad-render:/identity:ro
+
+  caddraw-convert:
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-321f24c1e534"
+    profiles: [cad]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-cad.git#321f24c1e5347e71a2547cd121ab1efe3460047d
+      dockerfile: Dockerfile.drawing
+    entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
+    volumes:
+      - tls-caddraw-convert:/identity:ro
+
+  caddraw-render:
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-321f24c1e534"
+    profiles: [cad]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-cad.git#321f24c1e5347e71a2547cd121ab1efe3460047d
+      dockerfile: Dockerfile.drawing
+    entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
+    volumes:
+      - tls-caddraw-render:/identity:ro
+
+  caddraw-diff:
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-321f24c1e534"
+    profiles: [caddraw-diff]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-cad.git#321f24c1e5347e71a2547cd121ab1efe3460047d
+      dockerfile: Dockerfile.drawing
+    entrypoint: ["/bin/sh", "/launcher", "worker", "CAD", "/usr/local/bin/cad-worker"]
+    volumes:
+      - tls-caddraw-diff:/identity:ro
+
+  audio:
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-e3984e944b29"
+    profiles: [audio]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-audio.git#e3984e944b29f105dbb9bd0c11e4e152d4243e8d
+    entrypoint: ["/bin/sh", "/launcher", "worker", "AUDIO", "/usr/local/bin/audio-worker"]
+    volumes:
+      - tls-audio:/identity:ro
+
+  av: &av-worker
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-8e9079723104"
+    profiles: [av]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-av.git#8e9079723104aae95e8a3f43cb603031372efde5
+    entrypoint: ["/bin/sh", "/launcher", "worker", "AV", "/usr/local/bin/av-worker"]
+    volumes:
+      - tls-av:/identity:ro
+
+  av-optimize:
+    <<: *av-worker
+    profiles: [av-optimize]
+    volumes:
+      - tls-av-optimize:/identity:ro
+
+  av-storyboard:
+    <<: *av-worker
+    profiles: [av-storyboard]
+    volumes:
+      - tls-av-storyboard:/identity:ro
+
+  av-render:
+    <<: *av-worker
+    profiles: [av-render]
+    volumes:
+      - tls-av-render:/identity:ro
+
+  html: &html-worker
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-5fe48c6d97fa"
+    profiles: [html]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-html.git#5fe48c6d97fad380e5d7b417500537b23d23897f
+      dockerfile_inline: |
+        FROM golang:1.27.3-bookworm AS build
+        WORKDIR /src
+        COPY . .
+        RUN CGO_ENABLED=0 go build -o /html-worker ./cmd/html-worker
+        FROM debian:bookworm-slim
+        RUN --mount=type=tmpfs,target=/var/cache/apt/archives \
+            apt-get update && apt-get install -y --no-install-recommends \
+              chromium-headless-shell fonts-liberation poppler-utils ca-certificates \
+            && rm -rf /var/lib/apt/lists/*
+        COPY --from=build /html-worker /usr/local/bin/html-worker
+        USER nobody
+    entrypoint: ["/bin/sh", "/launcher", "worker", "HTML", "/usr/local/bin/html-worker"]
+    volumes:
+      - tls-html:/identity:ro
+
+  html-render:
+    <<: *html-worker
+    profiles: [html-render]
+    volumes:
+      - tls-html-render:/identity:ro
+
+  ocr: &ocr-worker
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-58a10e5c823a"
+    profiles: [ocr]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-ocr.git#58a10e5c823a89bd247b5d608ba0b97d09d6e139
+    entrypoint: ["/bin/sh", "/launcher", "worker", "OCR", "/usr/local/bin/ocr-worker"]
+    volumes:
+      - tls-ocr:/identity:ro
+
+  ocr-searchable:
+    <<: *ocr-worker
+    profiles: [ocr-searchable]
+    volumes:
+      - tls-ocr-searchable:/identity:ro
+
+  ocr-render:
+    <<: *ocr-worker
+    profiles: [ocr-render]
+    volumes:
+      - tls-ocr-render:/identity:ro
+
+  pandoc: &pandoc-worker
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-4721d4825cb6"
+    profiles: [pandoc]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-pandoc.git#4721d4825cb6e9f8de971fa268eff69c143d9b5f
+    entrypoint: ["/bin/sh", "/launcher", "worker", "PANDOC", "/usr/local/bin/pandoc-worker"]
+    volumes:
+      - tls-pandoc:/identity:ro
+
+  pandoc-render:
+    <<: *pandoc-worker
+    profiles: [pandoc-render]
+    volumes:
+      - tls-pandoc-render:/identity:ro
+
+  probe:
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-e206bc0f434b"
+    profiles: [probe]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-probe.git#e206bc0f434bf6995067c8925b1ee34a68538de5
+    entrypoint: ["/bin/sh", "/launcher", "worker", "PROBE", "/usr/bin/tini", "--", "/usr/local/bin/probe-worker"]
+    volumes:
+      - tls-probe:/identity:ro
+
+  tectonic: &tectonic-worker
+    <<: *worker
+    environment:
+      <<: *worker-metrics
+      OCTOCONV_WORKER_VERSION: "git-0e48e795310e"
+    profiles: [tectonic]
+    build:
+      context: https://github.com/tileforge/octoconv-worker-tectonic.git#0e48e795310e77807c7c9dbeb6f85d3aa2d2b7c5
+      # The upstream build expects a local 122 MiB TeX bundle. Fetch the
+      # same pinned bytes from the public core release in this build only.
+      dockerfile_inline: |
+        FROM golang:1.27.3-bookworm AS build
+        WORKDIR /src
+        COPY go.mod go.sum ./
+        RUN go mod download
+        COPY . .
+        RUN CGO_ENABLED=0 go build -o /out/tectonic-worker ./cmd/tectonic-worker
+        FROM debian:bookworm-slim
+        RUN apt-get update \
+         && apt-get install -y --no-install-recommends \
+              ca-certificates \
+              curl \
+              poppler-utils \
+         && rm -rf /var/lib/apt/lists/*
+        ARG TECTONIC_VERSION=0.17.0
+        ARG TARGETARCH
+        ARG TECTONIC_SHA256_AMD64=8533d07f9ccbd7a65824b9e0459041bca34af1eb33daba48f59215593753a3b7
+        ARG TECTONIC_SHA256_ARM64=b10954a95404f3ab2328d2fa59a5ebab8e657f893fab096f98be8db7c0c979b8
+        RUN set -eu; \
+            case "$${TARGETARCH}" in \
+              amd64) TEC_ARCH=x86_64;  TEC_SHA256="$${TECTONIC_SHA256_AMD64}" ;; \
+              arm64) TEC_ARCH=aarch64; TEC_SHA256="$${TECTONIC_SHA256_ARM64}" ;; \
+              *) echo "FATAL: unsupported TARGETARCH '$${TARGETARCH}' -- only amd64/arm64 are pinned" >&2; exit 1 ;; \
+            esac; \
+            TARBALL="tectonic-$${TECTONIC_VERSION}-$${TEC_ARCH}-unknown-linux-musl.tar.gz"; \
+            curl -fL --retry 5 --retry-delay 5 -o "/tmp/$${TARBALL}" \
+              "https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%40$${TECTONIC_VERSION}/$${TARBALL}"; \
+            echo "$${TEC_SHA256}  /tmp/$${TARBALL}" | sha256sum -c -; \
+            tar -xzf "/tmp/$${TARBALL}" -C /usr/local/bin tectonic; \
+            chmod 0755 /usr/local/bin/tectonic; \
+            rm -f "/tmp/$${TARBALL}"
+        ARG TECTONIC_BUNDLE_SHA256=f42d5eed010a826548d346e3161df4b7b0237cad66ac316221c09a3b311502ff
+        ADD --checksum=sha256:f42d5eed010a826548d346e3161df4b7b0237cad66ac316221c09a3b311502ff \
+            https://github.com/tileforge/octoconv/releases/download/tectonic-bundle-2023.1/octoconv-tectonic-bundle-2023.1.ttb \
+            /opt/tectonic/octoconv-bundle.ttb
+        RUN set -eu; \
+            echo "$${TECTONIC_BUNDLE_SHA256}  /opt/tectonic/octoconv-bundle.ttb" | sha256sum -c -; \
+            chmod 0444 /opt/tectonic/octoconv-bundle.ttb
+        COPY --from=build /out/tectonic-worker /usr/local/bin/tectonic-worker
+        RUN /usr/local/bin/tectonic --version | grep -q "Tectonic 0\.17\." \
+         || { echo "FATAL: runtime tectonic does not report the pinned 0.17.x version" >&2; exit 1; }
+        RUN if command -v biber >/dev/null 2>&1 || command -v tectonic-biber >/dev/null 2>&1; then \
+              echo "FATAL: a biber binary is present in this image. It must not be (64-CONTEXT.md D-07):" >&2; \
+              echo "       tectonic launches biber as an external program with an argv taken from a file" >&2; \
+              echo "       the document's own packages write, and whether --untrusted gates that path was" >&2; \
+              echo "       never established. The guarantee here is that there is nothing to launch." >&2; \
+              exit 1; \
+            fi
+        ENV TECTONIC_CACHE_DIR=/var/cache/tectonic
+        RUN mkdir -p /var/cache/tectonic && chown nobody:nogroup /var/cache/tectonic
+        RUN set -eu; \
+            d=$$(mktemp -d); chown nobody:nogroup "$$d"; \
+            printf '\\documentclass{article}\\begin{document}warm\\end{document}\n' > "$$d/warm.tex"; \
+            su nobody -s /bin/sh -c "cd $$d && TECTONIC_CACHE_DIR=/var/cache/tectonic \
+              tectonic -X compile $$d/warm.tex --untrusted -b /opt/tectonic/octoconv-bundle.ttb -o $$d" \
+              > /tmp/warm.log 2>&1 || { echo 'FATAL: the pre-warm compile failed:' >&2; cat /tmp/warm.log >&2; exit 1; }; \
+            test -s "$$d/warm.pdf" || { echo 'FATAL: pre-warm produced no PDF' >&2; exit 1; }; \
+            rm -rf "$$d" /tmp/warm.log
+        RUN test -n "$$(find /var/cache/tectonic -name '*.fmt*' -print -quit)" \
+         || { echo 'FATAL: no compiled format in TECTONIC_CACHE_DIR after the pre-warm.' >&2; \
+              find /var/cache/tectonic -type f | head -20 >&2; exit 1; }
+        USER nobody
+        ENV TECTONIC_BUNDLE_PATH=/opt/tectonic/octoconv-bundle.ttb
+    entrypoint: ["/bin/sh", "/launcher", "worker", "TECTONIC", "/usr/local/bin/tectonic-worker"]
+    volumes:
+      - tls-tectonic:/identity:ro
+
+  tectonic-render:
+    <<: *tectonic-worker
+    profiles: [tectonic-render]
+    volumes:
+      - tls-tectonic-render:/identity:ro
+
+configs:
+  launcher:
+    file: ./launch.sh
+
+# Use three small ranges even if the Docker daemon has exhausted its
+# default address pools. Change the common prefix to avoid LAN conflicts.
+networks:
+  signatures:
+    ipam:
+      config: [{subnet: "${STANDALONE_SUBNET_PREFIX:-10.232.254}.224/28"}]
+  public:
+    ipam:
+      config: [{subnet: "${STANDALONE_SUBNET_PREFIX:-10.232.254}.64/27"}]
+  backend:
+    internal: true
+    ipam:
+      config: [{subnet: "${STANDALONE_SUBNET_PREFIX:-10.232.254}.0/27"}]
+  workers:
+    internal: true
+    ipam:
+      config: [{subnet: "${STANDALONE_SUBNET_PREFIX:-10.232.254}.32/27"}]
+
+volumes:
+  authority:
+  ui-ca:
+  pgdata:
+  objects:
+  db-secret:
+  object-secret:
+  api-secret:
+  tls-core:
+  tls-storage:
+  tls-archive:
+  tls-image:
+  tls-image-render:
+  tls-image-optimize:
+  tls-image-cutout:
+  tls-document:
+  tls-document-render:
+  tls-document-optimize:
+  tls-document-template:
+  tls-document-pdf:
+  tls-imagepdf:
+  tls-antivirus:
+  antivirus-socket:
+  antivirus-db:
+  tls-docparse:
+  tls-tabular:
+  tls-diagram:
+  tls-ocr-searchable:
+  tls-cad-convert:
+  tls-cad-diff:
+  tls-cad-repair:
+  tls-cad-drawing:
+  tls-caddraw-diff:
+  tls-cad-render:
+  tls-caddraw-convert:
+  tls-caddraw-render:
+  tls-audio:
+  tls-av:
+  tls-av-render:
+  tls-av-optimize:
+  tls-av-storyboard:
+  tls-html:
+  tls-html-render:
+  tls-ocr:
+  tls-ocr-render:
+  tls-pandoc:
+  tls-pandoc-render:
+  tls-probe:
+  tls-tectonic:
+  tls-tectonic-render:

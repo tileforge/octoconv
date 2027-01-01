@@ -1217,7 +1217,7 @@ func TestPullSkipsClientAtMaxConcurrent(t *testing.T) {
 	live := openHello(t)
 	capped := insertClient(t, live.pool)
 	other := insertClient(t, live.pool)
-	setMaxConcurrent(t, live.pool, capped, 1)
+	setEnforcedMaxConcurrent(t, live.pool, capped, 1)
 	insertPullJob(t, live.pool, pullJob{clientID: &capped, status: "active", owner: "legacy"})
 	older := insertPullJob(t, live.pool, pullJob{clientID: &capped, createdAt: time.Now().Add(-time.Minute)})
 	newer := insertPullJob(t, live.pool, pullJob{clientID: &other})
@@ -1239,7 +1239,7 @@ func TestPullPassesJobsWhoseClientsAreAtCap(t *testing.T) {
 	deletePullFixtures(t, live.pool)
 	capped := insertClient(t, live.pool)
 	other := insertClient(t, live.pool)
-	setMaxConcurrent(t, live.pool, capped, 0)
+	setEnforcedMaxConcurrent(t, live.pool, capped, 0)
 	for i := 0; i < 33; i++ {
 		insertPullJob(t, live.pool, pullJob{clientID: &capped, createdAt: time.Now().Add(-time.Hour)})
 	}
@@ -1525,7 +1525,7 @@ func waitForJobLock(t *testing.T, pool *pgxpool.Pool) {
 func TestPullDrainsQueuedPairUnderClientCap(t *testing.T) {
 	live := openHello(t)
 	clientID := insertClient(t, live.pool)
-	setMaxConcurrent(t, live.pool, clientID, 1)
+	setEnforcedMaxConcurrent(t, live.pool, clientID, 1)
 	older := insertPullJob(t, live.pool, pullJob{clientID: &clientID, createdAt: time.Now().Add(-time.Minute)})
 	younger := insertPullJob(t, live.pool, pullJob{clientID: &clientID})
 	status, resp := pullOnce(t, live, 1)
@@ -1571,7 +1571,7 @@ func TestPullTwoWorkersShareClientCap(t *testing.T) {
 	first := ln.hello(t, imageLegacyManifest(t, "octoconv.convert.image", "png", "jpg"))
 	second := ln.hello(t, imageLegacyManifest(t, "octoconv.convert.imageb", "jpg", "png"))
 	clientID := insertClient(t, ln.pool)
-	setMaxConcurrent(t, ln.pool, clientID, 1)
+	setEnforcedMaxConcurrent(t, ln.pool, clientID, 1)
 	older := insertPullJob(t, ln.pool, pullJob{
 		clientID:   &clientID,
 		capability: "octoconv.convert.image",
@@ -1678,8 +1678,52 @@ func sessionPullRows(t *testing.T, pool *pgxpool.Pool, sessionID uuid.UUID) (int
 	return dedup, holds
 }
 
-func TestPullDoesNotClaimLegacyOrImagepdf(t *testing.T) {
+func TestImagePDFSharesImageConcurrencyLimit(t *testing.T) {
 	ln := startWorkerListener(t)
+	t.Cleanup(func() { resetWorkerState(t, ln.pool) })
+	image := ln.hello(t, readPositiveFixture(t, "manifest-image.json"))
+	pdf := ln.hello(t, readPositiveFixture(t, "manifest-imagepdf.json"))
+	clientID := insertClient(t, ln.pool)
+	setEnforcedMaxConcurrent(t, ln.pool, clientID, 1)
+	first := insertPullJob(t, ln.pool, pullJob{clientID: &clientID})
+	second := insertPullJob(t, ln.pool, pullJob{clientID: &clientID, capability: ImagePDFCapability})
+	if _, err := ln.pool.Exec(t.Context(), `UPDATE jobs SET target_format='pdf',options='{}' WHERE id=$1`, second); err != nil {
+		t.Fatal(err)
+	}
+	assertOneAssignment(t, ln.pool, []uuid.UUID{first, second}, pullTogether([]liveSession{image, pdf}, 1))
+}
+
+func TestImagePDFClaim(t *testing.T) {
+	ln := startWorkerListener(t)
+	t.Cleanup(func() { resetWorkerState(t, ln.pool) })
+	image := ln.hello(t, readPositiveFixture(t, "manifest-image.json"))
+	pdf := ln.hello(t, readPositiveFixture(t, "manifest-imagepdf.json"))
+	id := insertPullJob(t, ln.pool, pullJob{capability: "octoconv.convert.imagepdf"})
+	if _, err := ln.pool.Exec(t.Context(), `UPDATE jobs SET target_format='pdf',options='{}' WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	status, body := pullOnce(t, image, 1)
+	if status != 200 {
+		t.Fatal(status)
+	}
+	assertEmptyPull(t, body)
+	status, body = pullOnce(t, pdf, 1)
+	if status != 200 {
+		t.Fatal(status)
+	}
+	var wire pullWire
+	if err := json.Unmarshal(body, &wire); err != nil || len(wire.Assignments) != 1 {
+		t.Fatalf("pull failed: %v assignments %d", err, len(wire.Assignments))
+	}
+	a := wire.Assignments[0]
+	if a.JobID != id.String() || len(a.Inputs) != 1 || len(a.Outputs) != 1 || a.Inputs[0].Format != "png" || a.Outputs[0].Format != "pdf" || a.CapabilityID != "octoconv.convert.imagepdf" || a.CapabilityVersion != 1 {
+		t.Fatal("incorrect imagepdf assignment")
+	}
+}
+
+func TestPullDoesNotClaimLegacyOrMismatchedImagepdf(t *testing.T) {
+	ln := startWorkerListener(t)
+	t.Cleanup(func() { resetWorkerState(t, ln.pool) })
 	image := ln.hello(t, readPositiveFixture(t, "manifest-image.json"))
 	imagepdf := ln.hello(t, readPositiveFixture(t, "manifest-imagepdf.json"))
 	legacyID := insertPullJob(t, ln.pool, pullJob{owner: "legacy"})
@@ -2657,14 +2701,33 @@ type workerListener struct {
 
 func startWorkerListener(t *testing.T) workerListener {
 	t.Helper()
+	return startConfiguredWorkerListener(t, nil)
+}
+
+func startConfiguredWorkerListener(t *testing.T, configure func(*Handler)) workerListener {
+	t.Helper()
 	pool := testPool(t)
 	resetWorkerState(t, pool)
 	repo := NewRepo(pool)
 	ca, caKey := mintTestCA(t)
 	return workerListener{
 		pool: pool, repo: repo, ca: ca, caKey: caKey,
-		addr: listenWorker(t, repo, ca, caKey),
+		addr: listenConfiguredWorker(t, repo, ca, caKey, configure),
 	}
+}
+
+func installedHelloBody(t *testing.T, id uuid.UUID, manifest []byte) []byte {
+	t.Helper()
+	cap, err := parseManifest(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := manifestDigest(manifest)
+	if cap.id == "octoconv.render.cad" && cap.version >= 3 {
+		return mustJSON(t, map[string]any{"protocol_version": 2, "worker_id": id.String(), "manifest_sha256": digest, "free_slots": 1,
+			"extensions": map[string]string{"cad_render_manifest_sha256": digest}})
+	}
+	return helloBody(id, digest, 1)
 }
 
 func (l workerListener) hello(t *testing.T, manifest []byte) liveSession {
@@ -2674,7 +2737,7 @@ func (l workerListener) hello(t *testing.T, manifest []byte) liveSession {
 		t.Fatalf("approve: %v", err)
 	}
 	client := workerHTTPClient(t, l.ca, mintClientCert(t, l.ca, l.caKey, workerID))
-	status, _, resp := doJSON(t, client, http.MethodPost, "https://"+l.addr+"/worker/v1/sessions", "", helloBody(workerID, manifestDigest(manifest), 1), nil)
+	status, _, resp := doJSON(t, client, http.MethodPost, "https://"+l.addr+"/worker/v1/sessions", "", installedHelloBody(t, workerID, manifest), nil)
 	if status != http.StatusOK {
 		t.Fatalf("HELLO status %d: %s", status, resp)
 	}
@@ -2688,7 +2751,7 @@ func (l workerListener) hello(t *testing.T, manifest []byte) liveSession {
 
 func helloAgain(t *testing.T, live liveSession) liveSession {
 	t.Helper()
-	status, _, resp := doJSON(t, live.client, http.MethodPost, "https://"+live.addr+"/worker/v1/sessions", "", helloBody(live.workerID, manifestDigest(live.manifest), 1), nil)
+	status, _, resp := doJSON(t, live.client, http.MethodPost, "https://"+live.addr+"/worker/v1/sessions", "", installedHelloBody(t, live.workerID, live.manifest), nil)
 	if status != http.StatusOK {
 		t.Fatalf("HELLO status %d: %s", status, resp)
 	}
@@ -2788,6 +2851,14 @@ func insertClient(t *testing.T, pool *pgxpool.Pool) uuid.UUID {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM clients WHERE id = $1`, id)
 	})
 	return id
+}
+
+func setEnforcedMaxConcurrent(t *testing.T, pool *pgxpool.Pool, clientID uuid.UUID, n int) {
+	t.Helper()
+	if _, err := pool.Exec(t.Context(), `UPDATE clients SET enforcement_mode='enforce' WHERE id=$1`, clientID); err != nil {
+		t.Fatal(err)
+	}
+	setMaxConcurrent(t, pool, clientID, n)
 }
 
 func setMaxConcurrent(t *testing.T, pool *pgxpool.Pool, clientID uuid.UUID, n int) {
@@ -4495,7 +4566,7 @@ func TestReleasedHoldSweepDeletesStaging(t *testing.T) {
 func passProtocol(t *testing.T, live liveSession) {
 	t.Helper()
 	restoreJitter(t)
-	if err := protocolPass(context.Background(), live.pool, jobs.NewRepo(live.pool), live.store); err != nil {
+	if err := protocolPass(context.Background(), live.pool, jobs.NewRepo(live.pool), live.store, nil); err != nil {
 		t.Fatalf("protocol pass: %v", err)
 	}
 }

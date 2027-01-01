@@ -30,6 +30,7 @@ HIER_FILE_LIMIT_BYTES=$((512 * MIB))
 HIER_MAX_K=16
 LOCK_COMMON_SHA=a99f6b8b7db3d2ebc0cc81bebccbd8282d7cd2fa71c1b3470355b110bdb2567e
 LOCK_OCP_SHA=975fd1925c8780b5861a5beb405b9feaf1ace908d7679f745057799965b1a4b2
+# The tracer builds the engine stage of Dockerfile.cad-worker at 7ac3877f.
 BASE_DIGEST=sha256:99c0b25c46d0214d5a2091092e7908907dcaecd6a962cde0ac700acee222b6f3
 GO_TOOLCHAIN=go1.27.3
 LIMITS=(--network none --cpus 2 --memory 4g --memory-swap 4g --user nobody)
@@ -714,7 +715,13 @@ rules_mode() {
 mode=$1
 shift
 case "$mode" in
-  locks) [ $# -eq 0 ] || usage; lock_check ;;
+  locks)
+    [ $# -eq 0 ] || usage
+    lock_dir=$(mktemp -d)
+    trap 'rm -rf "$lock_dir"' EXIT
+    cad_measurement_locks "$lock_dir"
+    SUBSET="$lock_dir/requirements-mesh.txt" lock_check
+    ;;
   tracer) tracer "$@" ;;
   spikes) spikes "$@" ;;
   rules) rules_mode "$@" ;;

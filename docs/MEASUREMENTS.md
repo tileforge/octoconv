@@ -1,9 +1,8 @@
 # Measurements contract
 
-The measurements document is the JSON a CAD job reports about the geometry it read: units, bounding box,
-solid counts, volume and area, and, when the producer has them, the box of each solid and the drawing's
-skip counts. This file is the contract; `internal/measurements` is the validator that
-enforces it, and a test holds the two equal.
+The measurements JSON describes the geometry a CAD job read. It reports units, the bounding box,
+solid counts, volume and area. It can also include stock estimates and individual solid boxes for
+3D models or skip counts for drawings. The validator in `internal/measurements` enforces this contract.
 
 ## Schema
 
@@ -12,7 +11,8 @@ change (renaming or removing a field, changing a vocabulary code, changing what 
 identifier to `v2`. Adding an optional field does not bump it, but the validator is strict: unknown fields
 are rejected, so an additive field lands with a code change and a change to this document together.
 
-Render jobs emit this document as the output with role `measurements`. Every length, area and volume in it is
+This document accompanies a rendered PNG when the worker receives an upload link for the optional
+`measurements` output. Every length, area and volume in it is
 expressed in `unit`: the engine measures in millimetres, and the producer divides lengths by the factor the
 engine applied, areas by its square and volumes by its cube, so a file declared in inches reports inches. A
 declared unit is reported only when the factor the engine applied equals the table value for that unit;
@@ -44,6 +44,8 @@ of them. The helper does not measure that ratio at run time. Two gaps stand:
 | `closed_solids` | integer | `step` and `iges` only, absent for `stl` and `dxf` | at least 0 and at most `solids` |
 | `volume` | number or null | key always present | null or finite and strictly greater than 0; null exactly when `area` is null |
 | `volume_null_reason` | string | present exactly when `volume` is null | one of the Null reasons below, allowed for the format and consistent with the solid counts |
+| `billet_volume` | number | optional for `step`, `iges` and `stl` | positive finite volume of the axis-aligned bounding box, in cubic document units |
+| `material_utilization` | number | optional with `billet_volume` and reliable `volume` | `volume / billet_volume` as a fraction greater than 0 and at most 1 |
 | `area` | number or null | key always present | null or finite and strictly greater than 0; null exactly when `volume` is null |
 | `area_null_reason` | string | present exactly when `area` is null | one of the Null reasons below, allowed for the format and consistent with the solid counts; equal to `volume_null_reason` |
 | `mesh_findings` | array of strings | `stl` only, omitted when empty | codes from Mesh findings, no duplicates, in that table's order |
@@ -52,6 +54,21 @@ of them. The helper does not measure that ratio at run time. Two gaps stand:
 
 `volume` and `area` are never omitted: a missing key and an explicit null are different things, and only the
 second carries a reason.
+
+## Stock estimates
+
+The billet is one rectangular block enclosing the entire model in its original orientation. Its volume is
+the product of the three unrounded differences between `bbox.max` and `bbox.min`. The estimate excludes
+machining allowances. If `unit` is `unspecified`, the result is in cubic model units. A box with zero
+extent on any axis has no stock estimate.
+
+For example, a 10 × 20 × 30 mm box gives a `billet_volume` of 6000 mm³. A part volume of 4500 mm³ gives
+`material_utilization` of 0.75 (75%). An open mesh can have a billet volume even when `volume` is null.
+The worker omits utilization for a missing volume, any mesh finding, or a model where only some solids
+are closed. In that last case, `volume` measures just the closed solids. The worker also omits utilization
+when the ratio exceeds 1 by more than 1e-9, as can happen with overlapping solids. It rounds smaller
+excesses down to 1. The validator allows relative error up to 1e-9 for both values. Omit unavailable
+fields entirely. Older documents without either field remain valid, and drawings never contain them.
 
 ## Formats
 
@@ -70,19 +87,19 @@ An STL's volume is computed per shell, where a shell is the set of triangles joi
 
 An IGES file the reader loads with no solid is sewn at tolerance 1e-6 in model units. Volume and area are reported only when every face joins a closed valid solid. An open sheet, a gap wider than 1e-6, and a model with more than 20000 faces stay `no_solids`. Sewing runs for IGES only.
 
-**PNG check.** Before a PNG is returned, the worker checks that it shows the model, on the white page the DXF
-route judges emptiness on (see Empty): a pixel is part of the picture when, laid over white, one of its
-channels is below 250. That holds whatever `background` was asked for, so an opaque and a transparent PNG of
-the same model get the same verdict, however little of the frame the model covers: a sparse assembly or a thin
-part seen edge on passes on both. A 3D preview needs at least one such pixel, a long side of at least half the
-frame, a margin of at least 3% of the frame on every side, and either a filled silhouette or a thin part with
-dark edges along its length. A DXF preview needs ink that spans at least half its letterbox and stays inside
-it. The only checks that look at the background are checks of the alpha channel: an opaque PNG may hold no
-fully transparent pixel, and a transparent PNG must carry an alpha channel and leave its outer edge fully
-transparent. The 3D renderer's anti-aliasing tints the background pixels next to the model's edges. An opaque
-PNG shows them; a transparent PNG keeps them at alpha 0, so it has slightly fewer part pixels with the same
-extent (in the corpus measured for this, up to 4% fewer for a filled model and 14% for a thin part at 256 px).
-A PNG that fails the check is `cad_empty_result`.
+**PNG check.** The worker checks model and DXF previews on a white page. A pixel counts toward the picture's
+extent when at least one color channel is below 250 after compositing over white. This accounts for the
+opacity of anti-aliasing pixels and gives the same verdict for a visible surface with either `background`.
+An opaque PNG must contain zero fully transparent pixels. A transparent PNG must carry an alpha channel
+and leave its outer edge fully transparent. A PNG that fails the check is `cad_empty_result`.
+
+A 3D model must span at least half the frame, with a margin of at least 3% on every side. A shaded part must
+occupy 2% to 90% of the frame, with visible surface contrast across at least 0.1% of the frame. A surface
+pixel counts toward that contrast when its brightness is at least 20 levels below white on an 8-bit scale.
+For a thin part, the check looks for a visible profile along its projected length. An edge-on folded
+sheet can also pass when visible legs span both axes near the edges of its projected box.
+A DXF preview needs ink that spans at least half its
+letterbox and stays inside it.
 
 For a 3D render with dimensions enabled (the default), this check runs on the model PNG before any
 annotations. The validated image is then inset and annotated with the document's bounding-box lengths,

@@ -15,6 +15,8 @@ import (
 	"github.com/tileforge/octoconv/internal/convert"
 	"github.com/tileforge/octoconv/internal/errcode"
 	"github.com/tileforge/octoconv/internal/jobs"
+	"github.com/tileforge/octoconv/internal/settings"
+	"github.com/tileforge/octoconv/internal/workerproto"
 )
 
 // fakeEngineQuotaRepo embeds fakeRepo (handlers_test.go) and overrides
@@ -366,6 +368,7 @@ var envExampleEngineVar = map[string]string{
 	// shape of "a scan of nothing is clean".
 	convert.EngineTectonic: "TECTONIC_ENGINE_TIMEOUT",
 	convert.EngineCAD:      "CAD_ENGINE_TIMEOUT",
+	convert.EngineArchive:  "ARCHIVE_ENGINE_TIMEOUT",
 }
 
 // envExampleClaimsMeasured decides what .env.example's own prose says about
@@ -632,6 +635,61 @@ func TestEveryEngineHasADefaultCeilingAndTimeout(t *testing.T) {
 	}
 }
 
+func TestDefaultByteCeilingsMatchConvert(t *testing.T) {
+	for _, engine := range convert.AllEngines() {
+		got, perFormat, gated := convert.InputByteCeiling(engine, "")
+		want, ok := defaultMaxEngineBytes[engine]
+		if !ok || !gated || perFormat || got != want {
+			t.Errorf("engine %s: ceiling %d perFormat %v gated %v map %d present %v", engine, got, perFormat, gated, want, ok)
+		}
+	}
+	formats := 0
+	for engine, byFormat := range defaultMaxFormatBytes {
+		for format, want := range byFormat {
+			formats++
+			got, perFormat, gated := convert.InputByteCeiling(engine, format)
+			if !perFormat || !gated || got != want {
+				t.Errorf("%s %s: ceiling %d perFormat %v gated %v want %d", engine, format, got, perFormat, gated, want)
+			}
+		}
+	}
+	if formats != 4 {
+		t.Errorf("format ceilings %d, want 4", formats)
+	}
+	if _, perFormat, gated := convert.InputByteCeiling(convert.EngineCAD, "dwg"); gated || perFormat {
+		t.Errorf("dwg perFormat %v gated %v", perFormat, gated)
+	}
+	got, perFormat, gated := convert.InputByteCeiling(convert.EngineImage, "png")
+	if perFormat || !gated || got != defaultMaxEngineBytes[convert.EngineImage] {
+		t.Errorf("png ceiling %d perFormat %v gated %v", got, perFormat, gated)
+	}
+	if convert.ByteCeilingMessage("step", convert.CADMaxSTEPBytes, true) != "step file exceeds the 63 MiB limit for this conversion" {
+		t.Fatalf("format message %q", convert.ByteCeilingMessage("step", convert.CADMaxSTEPBytes, true))
+	}
+	if convert.ByteCeilingMessage("latex", 2<<20, false) != "file exceeds size limit for this conversion type" {
+		t.Fatalf("engine message %q", convert.ByteCeilingMessage("latex", 2<<20, false))
+	}
+	if formatLimitMessage("step", convert.CADMaxSTEPBytes) != convert.ByteCeilingMessage("step", convert.CADMaxSTEPBytes, true) {
+		t.Fatal("formatLimitMessage drifted from convert.ByteCeilingMessage")
+	}
+}
+
+func TestArchiveDefaultCeilingTimeoutAndSource(t *testing.T) {
+	if got := defaultEngineTimeouts[convert.EngineArchive]; got != 120*time.Second {
+		t.Errorf("archive timeout = %v, want 120s", got)
+	}
+	const wantCeiling int64 = 100 << 20
+	if got := defaultMaxEngineBytes[convert.EngineArchive]; got != wantCeiling {
+		t.Errorf("archive input ceiling = %d, want %d", got, wantCeiling)
+	}
+	if got, ok := engineEstimateSource[convert.EngineArchive]; !ok || got != EstimateSourceUnmeasured {
+		t.Errorf("archive estimate source = %q present=%v, want %q", got, ok, EstimateSourceUnmeasured)
+	}
+	if _, ok := engineMeasuredDefaultSeconds[convert.EngineArchive]; ok {
+		t.Error("archive must stay out of engineMeasuredDefaultSeconds")
+	}
+}
+
 // TestTectonicTimeoutAndInputCeilingAreOnePair pins the pair 64-05 measured.
 //
 // Every other engine's timeout stands on its own. This one does not: tectonic's
@@ -701,5 +759,141 @@ func TestPartialEngineTimeoutsAreFilledIn(t *testing.T) {
 		if srv.engineTimeouts[engine] == 0 {
 			t.Errorf("engine %q was omitted by the caller and left at zero", engine)
 		}
+	}
+}
+
+func TestAvailableOperationsImagePDF(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		approved, admit bool
+		size            int64
+		want, available bool
+	}{
+		{"active", true, true, 100, true, true},
+		{"oversize", true, true, 101, true, false},
+		{"unapproved", false, true, 100, false, false},
+		{"paused", true, false, 100, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := newFakeEngineQuotaRepo()
+			repo.verdicts[convert.EngineImage] = jobs.ErrConcurrencyLimit
+			srv, _ := newTestServer(repo, &fakeStorage{}, &fakeQueue{})
+			srv.maxEngineBytes = map[string]int64{convert.EngineImage: 100}
+			srv.imagePDFAdmission = tc.admit
+			cat := &fakeCatalog{found: tc.approved, match: workerproto.Match{CapabilityID: workerproto.ImagePDFCapability, CapabilityVersion: 1, ClientOperation: convert.OperationConvert}}
+			srv.SetCapabilityCatalog(cat)
+			found := false
+			for _, o := range srv.availableOperations(t.Context(), uuid.New(), "png", tc.size) {
+				if o.Operation != "convert" || o.Target != "pdf" {
+					continue
+				}
+				if found || o.Engine != "image" || o.Available != tc.available || o.MaxBytes != 100 || o.Quota.Allowed == nil || *o.Quota.Allowed || o.Quota.Reason != jobs.QuotaReasonConcurrency {
+					t.Fatalf("unexpected offer %+v", o)
+				}
+				found = true
+			}
+			if found != tc.want || repo.calls[convert.EngineImage] != 1 {
+				t.Fatalf("offered %v, quota calls %v", found, repo.calls)
+			}
+			// JPEG supports cutouts and searchable PDFs. ImagePDF stays PNG-only.
+			cat.allow = func(op, from, to string) (workerproto.Match, bool) {
+				if op == workerproto.CutoutOperation && from == "jpg" && (to == "png" || to == "webp") {
+					return workerproto.Match{CapabilityID: workerproto.CutoutCapability, CapabilityVersion: 1, LegacyEngine: convert.EngineImage, ClientOperation: op, LegacyOperation: op}, true
+				}
+				if op == workerproto.OptimizeOperation && from == "jpg" && to == "jpg" {
+					return workerproto.Match{CapabilityID: workerproto.OptimizeImageCapability, CapabilityVersion: 1, LegacyEngine: convert.EngineImage, ClientOperation: op, LegacyOperation: op}, true
+				}
+				if op == workerproto.SearchableOperation && from == "jpg" && to == "pdf" {
+					return workerproto.Match{CapabilityID: workerproto.SearchableCapability, CapabilityVersion: 1, LegacyEngine: convert.EngineOCR, ClientOperation: op, LegacyOperation: op}, true
+				}
+				t.Errorf("unexpected catalog lookup %s %s -> %s", op, from, to)
+				return workerproto.Match{}, false
+			}
+			sawSearchable, sawOptimize := false, false
+			cutouts := map[string]bool{}
+			for _, offer := range srv.availableOperations(t.Context(), uuid.New(), "jpg", tc.size) {
+				if offer.Operation == workerproto.OptimizeOperation {
+					if offer.Target != "jpg" || offer.Engine != convert.EngineImage || offer.MaxBytes != 100 || offer.Available != (tc.size <= 100) || sawOptimize {
+						t.Fatalf("wrong optimization: %+v", offer)
+					}
+					sawOptimize = true
+				}
+				if offer.Operation == workerproto.CutoutOperation {
+					if offer.Engine != convert.EngineImage || offer.MaxBytes != 100 || offer.Available != (tc.size <= 100) || cutouts[offer.Target] {
+						t.Fatalf("wrong cutout offer: %+v", offer)
+					}
+					cutouts[offer.Target] = true
+				}
+				if offer.Target == "pdf" {
+					if offer.Operation != workerproto.SearchableOperation || offer.Engine != convert.EngineOCR {
+						t.Fatalf("wrong PDF owner: %+v", offer)
+					}
+					sawSearchable = true
+				}
+			}
+			if !sawOptimize {
+				t.Error("missing JPEG optimization")
+			}
+			if !cutouts["png"] || !cutouts["webp"] {
+				t.Errorf("missing cutout pairs: %v", cutouts)
+			}
+			if !sawSearchable {
+				t.Error("missing searchable PDF offer")
+			}
+		})
+	}
+}
+
+type optimizeSettings struct {
+	settingsStore
+	uploadMiB int
+}
+
+func (s optimizeSettings) Read(context.Context) (settings.Policy, error) {
+	return settings.Policy{AcceptJobs: true, UploadMiB: &s.uploadMiB}, nil
+}
+
+func TestOptimizeEstimates(t *testing.T) {
+	t.Parallel()
+	const gib = 1 << 30
+	for _, tc := range []struct {
+		name, format                   string
+		host, engine, formatMax, limit int64
+		uploadMiB                      int
+	}{
+		{"media cap", "mp4", 3 * gib, 3 * gib, 3 * gib, 2 * gib, 0},
+		{"engine cap", "mov", 2 * gib, gib, 2 * gib, gib, 0},
+		{"format cap", "webm", 2 * gib, gib, 512 << 20, 512 << 20, 0},
+		{"host cap", "m4a", 256 << 20, 2 * gib, 2 * gib, 256 << 20, 0},
+		{"live policy", "ogg", 2 * gib, 2 * gib, 2 * gib, 32 << 20, 32},
+		{"unavailable", "mkv", 2 * gib, 2 * gib, 2 * gib, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _ := newTestServer(&fakeRepo{}, &fakeStorage{}, &fakeQueue{})
+			srv.maxUploadByte = tc.host
+			srv.maxEngineBytes["av"] = tc.engine
+			srv.maxFormatBytes = map[string]map[string]int64{"av": {tc.format: tc.formatMax}}
+			if tc.uploadMiB != 0 {
+				srv.SetServerSettings(optimizeSettings{uploadMiB: tc.uploadMiB})
+			}
+			srv.SetCapabilityCatalog(&fakeCatalog{allow: func(op, from, to string) (workerproto.Match, bool) {
+				return optimizeMatch("av"), op == "optimize" && tc.limit != 0
+			}})
+			for _, size := range []int64{tc.limit, tc.limit + 1} {
+				found := false
+				for _, offer := range srv.availableOperations(t.Context(), uuid.New(), tc.format, size) {
+					if offer.Operation != "optimize" {
+						continue
+					}
+					if found || offer.Engine != "av" || offer.Target != tc.format || offer.MaxBytes != tc.limit || offer.Available != (size <= tc.limit) || offer.EstimateSource != EstimateSourceUnmeasured {
+						t.Fatalf("unexpected offer %+v", offer)
+					}
+					found = true
+				}
+				if found != (tc.limit != 0) {
+					t.Fatalf("unexpected availability: %v", found)
+				}
+			}
+		})
 	}
 }

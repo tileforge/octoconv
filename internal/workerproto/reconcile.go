@@ -13,6 +13,7 @@ import (
 
 	"github.com/tileforge/octoconv/internal/jobs"
 	"github.com/tileforge/octoconv/internal/storage"
+	"github.com/tileforge/octoconv/workerpreview/spec"
 )
 
 const protocolAdvisoryKey int64 = 0x70726F74
@@ -26,7 +27,7 @@ const failedHoldBudgetSQL = `
 	   AND (j.manual_retry_at IS NULL OR h.released_at > j.manual_retry_at))`
 
 // StartProtocolReconciler runs the lease pass until ctx is canceled.
-func StartProtocolReconciler(ctx context.Context, pool *pgxpool.Pool, jobsRepo *jobs.Repo, store objectStore, imageAttemptBudget time.Duration, advisoryKey int64) error {
+func StartProtocolReconciler(ctx context.Context, pool *pgxpool.Pool, jobsRepo *jobs.Repo, store objectStore, imageAttemptBudget time.Duration, advisoryKey int64, observe WorkerObserver) error {
 	if advisoryKey != protocolAdvisoryKey {
 		return fmt.Errorf("protocol advisory key")
 	}
@@ -49,14 +50,14 @@ func StartProtocolReconciler(ctx context.Context, pool *pgxpool.Pool, jobsRepo *
 			if err != nil || !ok {
 				continue
 			}
-			if err := protocolPass(ctx, pool, jobsRepo, store); err != nil {
+			if err := protocolPass(ctx, pool, jobsRepo, store, observe); err != nil {
 				continue
 			}
 		}
 	}
 }
 
-func protocolPass(ctx context.Context, pool *pgxpool.Pool, jobsRepo *jobs.Repo, store objectStore) error {
+func protocolPass(ctx context.Context, pool *pgxpool.Pool, jobsRepo *jobs.Repo, store objectStore, observe WorkerObserver) error {
 	if _, err := pool.Exec(ctx, `
 		DELETE FROM worker_request_dedup
 		WHERE response_body IS NULL
@@ -64,7 +65,7 @@ func protocolPass(ctx context.Context, pool *pgxpool.Pool, jobsRepo *jobs.Repo, 
 		  AND created_at < now() - interval '25 seconds'`); err != nil {
 		return fmt.Errorf("delete stale pull reservations: %w", err)
 	}
-	if err := releaseExpiredLeases(ctx, pool, jobsRepo); err != nil {
+	if err := releaseExpiredLeases(ctx, pool, jobsRepo, observe); err != nil {
 		return err
 	}
 	if err := requeueCanceledActive(ctx, pool, jobsRepo); err != nil {
@@ -76,7 +77,13 @@ func protocolPass(ctx context.Context, pool *pgxpool.Pool, jobsRepo *jobs.Repo, 
 	if err := sweepWorkflowResults(ctx, pool, store); err != nil {
 		return err
 	}
-	return sweepReleasedStaging(ctx, pool, store)
+	if err := sweepReleasedStaging(ctx, pool, store); err != nil {
+		return err
+	}
+	if err := sweepCADPreviews(ctx, pool, store); err != nil {
+		return err
+	}
+	return sampleWorkerUsage(ctx, pool)
 }
 
 const workflowResultSweepSQL = `j.status IN ('done', 'canceled')
@@ -152,7 +159,8 @@ func sweepReleasedStaging(ctx context.Context, pool *pgxpool.Pool, store objectS
 		return nil
 	}
 	rows, err := pool.Query(ctx, `
-		SELECT id, attempt_deadline
+		SELECT id, attempt_deadline, EXISTS (
+         SELECT 1 FROM jobs WHERE jobs.id=worker_slot_holds.job_id AND (jobs.preview IS NOT NULL OR jobs.operation='compare'))
 		FROM worker_slot_holds
 		WHERE released_at IS NOT NULL
 		  AND staging_removed_at IS NULL
@@ -162,13 +170,14 @@ func sweepReleasedStaging(ctx context.Context, pool *pgxpool.Pool, store objectS
 		return fmt.Errorf("list released staging: %w", err)
 	}
 	type stagingHold struct {
+		preview  bool
 		id       uuid.UUID
 		deadline *time.Time
 	}
 	var due []stagingHold
 	for rows.Next() {
 		var item stagingHold
-		if err := rows.Scan(&item.id, &item.deadline); err != nil {
+		if err := rows.Scan(&item.id, &item.deadline, &item.preview); err != nil {
 			rows.Close()
 			return fmt.Errorf("scan released staging: %w", err)
 		}
@@ -184,6 +193,11 @@ func sweepReleasedStaging(ctx context.Context, pool *pgxpool.Pool, store objectS
 		removeErr := store.Remove(ctx, storage.AttemptOutputKey(item.id, 0))
 		if removeErr == nil {
 			removeErr = store.Remove(ctx, storage.AttemptOutputKey(item.id, 1))
+		}
+		if item.preview {
+			for i := 2; i <= spec.MaxSizes+1 && removeErr == nil; i++ {
+				removeErr = store.Remove(ctx, storage.AttemptOutputKey(item.id, i))
+			}
 		}
 		if removeErr != nil {
 			if _, err := pool.Exec(ctx, `
@@ -209,7 +223,7 @@ func sweepReleasedStaging(ctx context.Context, pool *pgxpool.Pool, store objectS
 	return nil
 }
 
-func releaseExpiredLeases(ctx context.Context, pool *pgxpool.Pool, jobsRepo *jobs.Repo) error {
+func releaseExpiredLeases(ctx context.Context, pool *pgxpool.Pool, jobsRepo *jobs.Repo, observe WorkerObserver) error {
 	rows, err := pool.Query(ctx, `
 		SELECT h.id, h.job_id
 		FROM worker_slot_holds h
@@ -246,24 +260,31 @@ func releaseExpiredLeases(ctx context.Context, pool *pgxpool.Pool, jobsRepo *job
 	}
 	rows.Close()
 	for _, item := range due {
-		if err := releaseOneLease(ctx, pool, jobsRepo, item.holdID, item.jobID); err != nil {
+		if err := releaseOneLease(ctx, pool, jobsRepo, item.holdID, item.jobID, observe); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func releaseOneLease(ctx context.Context, pool *pgxpool.Pool, jobsRepo *jobs.Repo, holdID, jobID uuid.UUID) error {
-	return pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+func releaseOneLease(ctx context.Context, pool *pgxpool.Pool, jobsRepo *jobs.Repo, holdID, jobID uuid.UUID, observe WorkerObserver) error {
+	var engine, capability, reason string
+	err := jobsRepo.WithProtocolTx(ctx, func(tx *jobs.ProtocolTx) error {
 		var status string
-		if err := tx.QueryRow(ctx, `SELECT status FROM jobs WHERE id = $1 FOR UPDATE`, jobID).Scan(&status); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT status, engine, coalesce(capability_id, '') FROM jobs WHERE id = $1 FOR UPDATE`, jobID).Scan(&status, &engine, &capability); err != nil {
 			return fmt.Errorf("lock expired job: %w", err)
 		}
 		var state string
-		var open, expired bool
+		var open, expired, lost, monitored bool
 		if err := tx.QueryRow(ctx, `
-			SELECT state, released_at IS NULL, COALESCE(lease_expires_at <= now(), false)
-			FROM worker_slot_holds WHERE id = $1 FOR UPDATE`, holdID).Scan(&state, &open, &expired); err != nil {
+			SELECT state, released_at IS NULL, COALESCE(lease_expires_at <= now(), false),
+                   COALESCE(lease_expires_at < attempt_deadline, false),
+                   CASE WHEN $2 THEN EXISTS (
+                       SELECT 1 FROM worker_sessions s JOIN worker_identities i USING (worker_id)
+                       WHERE s.id=h.session_id AND s.closed_at IS NULL AND s.drain_at IS NULL
+                         AND i.dispatch_enabled AND NOT i.operator_paused AND NOT i.installer_paused AND i.revoked_at IS NULL
+                   ) ELSE false END
+			FROM worker_slot_holds h WHERE h.id = $1 FOR UPDATE`, holdID, observe != nil).Scan(&state, &open, &expired, &lost, &monitored); err != nil {
 			return fmt.Errorf("lock expired hold: %w", err)
 		}
 		if status != jobs.StatusActive || state != "active" || !open || !expired {
@@ -275,8 +296,22 @@ func releaseOneLease(ctx context.Context, pool *pgxpool.Pool, jobsRepo *jobs.Rep
 			WHERE id = $1`, holdID); err != nil {
 			return fmt.Errorf("fail expired hold: %w", err)
 		}
-		return queueOrExhaust(ctx, tx, jobsRepo, jobID)
+		exhausted, err := queueOrExhaust(ctx, tx, jobsRepo, jobID)
+		// A lease capped by the attempt deadline is a timeout, not evidence
+		// of a disconnected worker. Compare the two timestamps, not scan time.
+		if monitored {
+			if lost {
+				reason = "lease_expired"
+			} else if exhausted {
+				reason = "timeout_exhausted"
+			}
+		}
+		return err
 	})
+	if err == nil && reason != "" && observe != nil {
+		observe(engine, capability, reason)
+	}
+	return err
 }
 
 func requeueCanceledActive(ctx context.Context, pool *pgxpool.Pool, jobsRepo *jobs.Repo) error {
@@ -319,7 +354,7 @@ func requeueCanceledActive(ctx context.Context, pool *pgxpool.Pool, jobsRepo *jo
 }
 
 func requeueOneCanceled(ctx context.Context, pool *pgxpool.Pool, jobsRepo *jobs.Repo, jobID uuid.UUID) error {
-	return pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	return jobsRepo.WithProtocolTx(ctx, func(tx *jobs.ProtocolTx) error {
 		var status string
 		var open int
 		var canceled int
@@ -335,11 +370,13 @@ func requeueOneCanceled(ctx context.Context, pool *pgxpool.Pool, jobsRepo *jobs.
 		if status != jobs.StatusActive || open != 0 || canceled == 0 {
 			return nil
 		}
-		return queueOrExhaust(ctx, tx, jobsRepo, jobID)
+		_, err := queueOrExhaust(ctx, tx, jobsRepo, jobID)
+		return err
 	})
 }
 
-func queueOrExhaust(ctx context.Context, tx pgx.Tx, jobsRepo *jobs.Repo, jobID uuid.UUID) error {
+// queueOrExhaust reports whether the retry budget ran out.
+func queueOrExhaust(ctx context.Context, tx *jobs.ProtocolTx, jobsRepo *jobs.Repo, jobID uuid.UUID) (bool, error) {
 	var failed int
 	var retry bool
 	if err := tx.QueryRow(ctx, `
@@ -347,14 +384,14 @@ func queueOrExhaust(ctx context.Context, tx pgx.Tx, jobsRepo *jobs.Repo, jobID u
 		       `+failedHoldBudgetSQL+` < 5
 		       AND COALESCE(j.protocol_deadline > now(), false)
 		FROM jobs j WHERE j.id = $1`, jobID).Scan(&failed, &retry); err != nil {
-		return fmt.Errorf("count protocol budget: %w", err)
+		return false, fmt.Errorf("count protocol budget: %w", err)
 	}
 	if !retry {
-		return jobsRepo.FailProtocolIn(ctx, tx, jobID, "reconciler_exhausted", "protocol budget exhausted")
+		return true, jobsRepo.FailProtocolIn(ctx, tx, jobID, "reconciler_exhausted", "protocol budget exhausted")
 	}
 	delay, err := attemptJitter(failed)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE jobs
@@ -366,14 +403,14 @@ func queueOrExhaust(ctx context.Context, tx pgx.Tx, jobsRepo *jobs.Repo, jobID u
 		    stage_index = NULL,
 		    stage_count = NULL
 		WHERE id = $1`, jobID, delay); err != nil {
-		return fmt.Errorf("requeue protocol job: %w", err)
+		return false, fmt.Errorf("requeue protocol job: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO job_events (job_id, from_status, to_status, detail)
 		VALUES ($1, $2, $3, NULL)`, jobID, jobs.StatusActive, jobs.StatusQueued); err != nil {
-		return fmt.Errorf("insert job_event: %w", err)
+		return false, fmt.Errorf("insert job_event: %w", err)
 	}
-	return nil
+	return false, nil
 }
 
 func failPastDeadlines(ctx context.Context, pool *pgxpool.Pool, jobsRepo *jobs.Repo) error {

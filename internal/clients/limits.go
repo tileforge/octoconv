@@ -33,7 +33,11 @@ type Limit struct {
 // that column. Callers (cmd/manage-clients) must always pass the complete
 // desired state, not just the field they mean to change.
 func (r *Repo) SetLimit(ctx context.Context, clientID uuid.UUID, l Limit) error {
-	_, err := r.pool.Exec(ctx, `
+	return r.writeSingleLimit(ctx, clientID, l, false)
+}
+
+func setLimit(ctx context.Context, db limitStore, clientID uuid.UUID, l Limit) error {
+	_, err := db.Exec(ctx, `
 		INSERT INTO client_limits (client_id, engine, max_concurrent, max_daily_bytes, max_daily_jobs)
 		VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (client_id, engine) DO UPDATE SET
@@ -53,7 +57,11 @@ func (r *Repo) SetLimit(ctx context.Context, clientID uuid.UUID, l Limit) error 
 // same as an all-NULL row) — it exists as an operator convenience, not
 // because the two states differ.
 func (r *Repo) ClearLimit(ctx context.Context, clientID uuid.UUID, engine string) error {
-	_, err := r.pool.Exec(ctx,
+	return r.writeSingleLimit(ctx, clientID, Limit{Engine: engine}, true)
+}
+
+func clearLimit(ctx context.Context, db limitStore, clientID uuid.UUID, engine string) error {
+	_, err := db.Exec(ctx,
 		`DELETE FROM client_limits WHERE client_id = $1 AND engine = $2`,
 		clientID, engine,
 	)
@@ -141,7 +149,11 @@ type LimitWithMeta struct {
 // row at all still appears in the result rather than being silently
 // dropped.
 func (r *Repo) ListAllLimits(ctx context.Context, clientID *uuid.UUID) ([]LimitWithMeta, error) {
-	rows, err := r.pool.Query(ctx, `
+	return listAllLimits(ctx, r.pool, clientID)
+}
+
+func listAllLimits(ctx context.Context, db limitStore, clientID *uuid.UUID) ([]LimitWithMeta, error) {
+	rows, err := db.Query(ctx, `
 		SELECT c.id, c.name, c.enforcement_mode, l.engine, l.max_concurrent, l.max_daily_bytes, l.max_daily_jobs
 		FROM clients c
 		LEFT JOIN client_limits l ON l.client_id = c.id
@@ -176,8 +188,25 @@ func (r *Repo) SetEnforcementMode(ctx context.Context, clientID uuid.UUID, mode 
 	if mode != "observe" && mode != "enforce" {
 		return fmt.Errorf("invalid enforcement mode %q: must be \"observe\" or \"enforce\"", mode)
 	}
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		var old string
+		err := tx.QueryRow(ctx, "SELECT enforcement_mode FROM clients WHERE id=$1 FOR UPDATE", clientID).Scan(&old)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("lock client mode: %w", err)
+		}
+		return recordMode(ctx, tx, clientID, old, mode)
+	})
+}
 
-	tag, err := r.pool.Exec(ctx,
+func setEnforcementMode(ctx context.Context, db limitStore, clientID uuid.UUID, mode string) error {
+	if mode != "observe" && mode != "enforce" {
+		return fmt.Errorf("invalid enforcement mode %q: must be \"observe\" or \"enforce\"", mode)
+	}
+
+	tag, err := db.Exec(ctx,
 		`UPDATE clients SET enforcement_mode = $2 WHERE id = $1`,
 		clientID, mode,
 	)

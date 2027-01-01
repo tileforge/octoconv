@@ -23,19 +23,28 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/tileforge/octoconv/internal/accounts"
+	"github.com/tileforge/octoconv/internal/antivirus"
 	"github.com/tileforge/octoconv/internal/api"
+	"github.com/tileforge/octoconv/internal/audit"
 	"github.com/tileforge/octoconv/internal/auth"
+	"github.com/tileforge/octoconv/internal/backups"
 	"github.com/tileforge/octoconv/internal/cancel"
 	"github.com/tileforge/octoconv/internal/clients"
 	"github.com/tileforge/octoconv/internal/convert"
 	"github.com/tileforge/octoconv/internal/db"
+	"github.com/tileforge/octoconv/internal/diagnostics"
+	"github.com/tileforge/octoconv/internal/enrollment"
 	"github.com/tileforge/octoconv/internal/envcfg"
 	"github.com/tileforge/octoconv/internal/jobs"
 	"github.com/tileforge/octoconv/internal/metrics"
+	"github.com/tileforge/octoconv/internal/notifications"
 	"github.com/tileforge/octoconv/internal/presets"
 	"github.com/tileforge/octoconv/internal/queue"
+	"github.com/tileforge/octoconv/internal/settings"
 	"github.com/tileforge/octoconv/internal/storage"
 	"github.com/tileforge/octoconv/internal/webhook"
+	"github.com/tileforge/octoconv/internal/workerinstall"
 	"github.com/tileforge/octoconv/internal/workerproto"
 	"github.com/tileforge/octoconv/internal/workflow"
 )
@@ -51,9 +60,74 @@ func (p redisPinger) Ping(ctx context.Context) error {
 	return p.client.Ping(ctx).Err()
 }
 
+// Do not put alert evaluation on the worker heartbeat or assignment path.
+func runNotifications(ctx context.Context, s *notifications.Store, bucket notifications.Storage, enabled bool) {
+	timer := time.NewTicker(15 * time.Second)
+	defer timer.Stop()
+	var nextCleanup time.Time
+	for {
+		if !time.Now().Before(nextCleanup) {
+			if err := s.Expire(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("notification cleanup failed: %v", err)
+			}
+			nextCleanup = time.Now().Add(time.Minute)
+		}
+		if enabled {
+			if err := s.Scan(ctx, bucket); err != nil && ctx.Err() == nil {
+				log.Printf("notification scan failed: %v", err)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+// runIncidentWebhooks uses a dedicated loop, independent of the notification scan,
+// the conversion queue and the Sentry transport.
+func runIncidentWebhooks(ctx context.Context, s *notifications.Store, enabled bool) {
+	if !enabled {
+		return
+	}
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			sent, err := s.DeliverNext(ctx)
+			var exhausted *notifications.DeliveryExhausted
+			if errors.As(err, &exhausted) {
+				log.Printf("incident webhook exhausted attempts version=%d status=%d", exhausted.Version, exhausted.Status)
+			} else if err != nil && ctx.Err() == nil {
+				log.Print("incident webhook queue unavailable")
+			}
+			delay := 2 * time.Second
+			if sent && err == nil {
+				delay = 100 * time.Millisecond
+			}
+			timer.Reset(delay)
+		}
+	}
+}
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	reporter, err := diagnostics.New(os.Getenv)
+	if err != nil {
+		log.Fatalf("diagnostics: %v", err)
+	}
+	defer reporter.Close()
+
+	incidentHook, err := notifications.NewWebhook(os.Getenv, webhook.NewDeliverer())
+	if err != nil {
+		log.Fatalf("incident webhook: %v", err)
+	}
 
 	spillDir := os.TempDir()
 	if removed, err := sweepMultipartSpill(spillDir); err != nil {
@@ -69,6 +143,11 @@ func main() {
 	defer pool.Close()
 	if err := db.Migrate(ctx, pool); err != nil {
 		log.Fatalf("migrate: %v", err)
+	}
+	if marker := os.Getenv("OCTOCONV_WORKSPACE_RECOVERY"); marker != "" {
+		if err := accounts.Recover(ctx, pool, marker); err != nil {
+			log.Fatalf("workspace recovery: %v", err)
+		}
 	}
 
 	// D-06a (Phase 58): a dedicated, deliberately tiny pool used for
@@ -90,11 +169,12 @@ func main() {
 	if err != nil {
 		log.Fatalf("storage: %v", err)
 	}
-	// The API is the single owner of the bucket lifecycle rule (Pitfall 4);
-	// SetBucketLifecycle is an idempotent full-document PUT, so calling it
-	// on every startup is safe (D-12).
-	if err := store.EnsureLifecycle(ctx, envDuration("STORAGE_TTL", 168*time.Hour)); err != nil {
-		log.Fatalf("storage lifecycle: %v", err)
+	storageAdmin := storage.NewAdmin(pool, store)
+	if err := storageAdmin.Initialize(ctx, envDuration("STORAGE_TTL", 168*time.Hour)); err != nil {
+		if !errors.Is(err, storage.ErrPending) {
+			log.Fatalf("storage lifecycle: %v", err)
+		}
+		log.Print("storage lifecycle not confirmed, verify the bucket and retry from storage administration")
 	}
 
 	qc, err := queue.NewClient()
@@ -113,20 +193,8 @@ func main() {
 	rdb := redis.NewClient(&redis.Options{Addr: redisOpt.Addr})
 	defer rdb.Close()
 
-	// KEDA-01/D-01/D-02/D-06 (Phase 35): the queue-depth collector now lives
-	// solely on the always-on api process, registered for EVERY engine-class
-	// queue — a worker Deployment scaled to genuine 0 replicas by KEDA would
-	// otherwise have no pod exposing the metric KEDA needs to scale it back
-	// up. The queue list is DERIVED from queue.AllConvertQueues() rather than
-	// hand-listed: this call is variadic, so a hand-maintained list can
-	// silently drop an engine class with no compile error (RESEARCH.md
-	// Pitfall 2) -- queue.TestAllConvertQueuesCoversEveryEngine guards the
-	// derivation itself. webhook is not an engine class and is therefore not
-	// covered by AllConvertQueues(), so it is appended explicitly here; it is
-	// included even though webhook-worker is never KEDA-scaled (D-01 in
-	// PROJECT.md), so its depth stays observable. Matching every worker's
-	// existing precedent, the Inspector is never closed — Collect() is
-	// pull-based/lazy, invoked once per scrape.
+	// The API owns queue gauges even when workers are scaled to zero.
+	// Protocol queues come from PostgreSQL. Asynq still handles webhooks.
 	depth := metrics.NewQueueDepthCollector(asynq.NewInspector(redisOpt),
 		append(queue.AllConvertQueues(), queue.QueueWebhook)...)
 
@@ -158,6 +226,7 @@ func main() {
 	// relaxed" warning and its jobsRepo wiring stay below (QUOT-04/D-13),
 	// once jobsRepo exists; the value is captured here so it is validated
 	// alongside the other two.
+	imagePDFAdmission, imagePDFRecognized := envcfg.Bool("IMAGEPDF_ADMISSION_ENABLED", false)
 	quotaDisabled, quotaRecognized := envcfg.Bool("QUOTA_ENFORCEMENT_DISABLED", false)
 	allowPrivateIPs, allowPrivateIPsRecognized := envcfg.Bool("WEBHOOK_ALLOW_PRIVATE_IPS", false)
 	allowInsecureHTTP, allowInsecureHTTPRecognized := envcfg.Bool("WEBHOOK_ALLOW_INSECURE_HTTP", false)
@@ -167,6 +236,7 @@ func main() {
 		value      bool
 	}{
 		{"QUOTA_ENFORCEMENT_DISABLED", quotaRecognized, quotaDisabled},
+		{"IMAGEPDF_ADMISSION_ENABLED", imagePDFRecognized, imagePDFAdmission},
 		{"WEBHOOK_ALLOW_PRIVATE_IPS", allowPrivateIPsRecognized, allowPrivateIPs},
 		{"WEBHOOK_ALLOW_INSECURE_HTTP", allowInsecureHTTPRecognized, allowInsecureHTTP},
 	} {
@@ -210,6 +280,8 @@ func main() {
 	// (MaxConns=2) for exactly one caller, the health ping, and would starve
 	// immediately if anything else were routed through it.
 	jobsRepo := jobs.NewRepo(pool)
+	documentUncompressed := uint64(envInt64("MAX_DOCUMENT_UNCOMPRESSED_BYTES", 500<<20)) // D-04: 500 MiB default
+	imagePixels := uint64(envInt64("MAX_IMAGE_PIXELS", 100_000_000))                     // D-05: 100 megapixels default
 	// jobsRepo appears twice deliberately -- once as the jobs Repo and once
 	// as the UsageRepo -- because the two interfaces are narrow views of the
 	// same concrete *jobs.Repo, exactly as presetRepo already appears twice
@@ -228,13 +300,13 @@ func main() {
 		// folded into NewServer's own default map -- it does not duplicate
 		// the map, it configures one entry in it.
 		MaxUploadBytes: envInt64("MAX_UPLOAD_BYTES", 2<<30),
-		MaxImagePixels: uint64(envInt64("MAX_IMAGE_PIXELS", 100_000_000)), // D-05: 100 megapixels default
+		MaxImagePixels: imagePixels,
 		// PROBE_MAX_PAGES is deliberately NOT read here. The sanitize page
 		// ceiling is enforced only in the external probe worker (PROBE-02); the
 		// admission gate that once read it was removed after six review
 		// rounds -- see internal/api/handlers.go's own note where it stood,
 		// and 63-CONTEXT.md D-04.
-		MaxDocumentUncompressedBytes: uint64(envInt64("MAX_DOCUMENT_UNCOMPRESSED_BYTES", 500<<20)), // D-04: 500 MiB default
+		MaxDocumentUncompressedBytes: documentUncompressed,
 		// PR#2 finding-1: the API-side mirror of the worker's own
 		// PANDOC_MAX_INPUT_BYTES (enforcePandocInputSize, markupsniff.go).
 		// Default 0 -- not 100<<20, not the deployed 3 MiB value -- is
@@ -277,7 +349,8 @@ func main() {
 		// so POST /v1/inspect can report each engine's upper bound. Built by
 		// a named function rather than inline so a test can walk it -- see
 		// engineTimeoutsFromEnv.
-		EngineTimeouts: engineTimeoutsFromEnv(),
+		EngineTimeouts:    engineTimeoutsFromEnv(),
+		ImagePDFAdmission: imagePDFAdmission,
 	})
 
 	// D-03/D-04 (Plan 03): activate the speed layer -- srv's CancelPublisher
@@ -304,27 +377,79 @@ func main() {
 		log.Printf("⚠️  QUOTA_ENFORCEMENT_DISABLED=true: quota enforcement is disabled service-wide; verdicts are still computed and counted, no request is rejected")
 	}
 	jobsRepo.SetQuotaEnforcementDisabled(quotaDisabled)
-	// This closure is the ONLY bridge between internal/jobs and
-	// internal/metrics -- it exists so the repository package keeps no
-	// metrics dependency of its own (internal/jobs/admission.go).
+	// Keep the repository independent of the Prometheus registry.
+	jobsRepo.SetProtocolObserver(metrics.RecordProtocolOutcome)
 	jobsRepo.SetQuotaObserver(func(clientID uuid.UUID, engine, reason string) {
 		metrics.RecordQuotaWouldReject(clientID.String(), engine, reason)
 	})
 
-	workerCatalog := workerproto.NewRepo(pool)
+	workerCatalog := workerproto.NewRepoWithJobs(pool, jobsRepo)
+	var observeWorker workerproto.WorkerObserver
+	if reporter.WorkersEnabled() {
+		observeWorker = reporter.ReportWorker
+	}
+	if err := clientRepo.ProtectOperators(ctx, operatorIDs); err != nil {
+		log.Fatalf("protect operator accounts: %v", err)
+	}
+	if err := srv.SetWorkspace(accounts.New(pool, operatorIDs), os.Getenv("WORKSPACE_ORIGIN")); err != nil {
+		log.Fatalf("workspace: %v", err)
+	}
+	scanQueue := antivirus.NewQueue(pool, store, jobsRepo)
+	srv.SetAntivirus(clientRepo, scanQueue)
+	go scanQueue.RunCleanup(ctx)
+	srv.SetClientAdmin(clientRepo, salt)
+	srv.SetAuditLog(audit.NewStore(pool))
+	srv.SetStorageAdmin(storageAdmin)
+	srv.SetServerSettings(settings.NewStore(pool))
+	inbox := notifications.New(pool, operatorIDs)
+	if len(operatorIDs) > 0 {
+		srv.SetNotifications(inbox)
+		if observeWorker != nil {
+			inbox.SetOfflineObserver(func(engine, capability string) { observeWorker(engine, capability, "offline") })
+		}
+	}
+	if os.Getenv("OCTOCONV_STANDALONE_INSTALLER") == "1" {
+		manager, err := backups.Listen(ctx)
+		if err != nil {
+			log.Fatalf("backup manager: %v", err)
+		}
+		srv.SetBackups(manager)
+		inbox.SetBackupMonitor(manager.Snapshot)
+	}
+	inbox.SetWebhook(incidentHook)
+	go runNotifications(ctx, inbox, store, len(operatorIDs) > 0 || incidentHook != nil)
+	hookDone := make(chan struct{})
+	go func() {
+		defer close(hookDone)
+		runIncidentWebhooks(ctx, inbox, incidentHook != nil)
+	}()
 	srv.SetCapabilityCatalog(workerCatalog)
 	srv.SetWorkerAdmin(workerCatalog)
+	if os.Getenv("OCTOCONV_STANDALONE_INSTALLER") == "1" && os.Getenv("WORKER_PUBLIC_HOST") == "" {
+		manager, err := workerinstall.Listen(ctx, func(op workerinstall.Operation) {
+			log.Printf("worker installation id=%s client=%s user=%s action=%s profile=%s version=%s phase=%s", op.ID, op.ClientID, op.UserID, op.Action, op.Profile, op.Target, op.Phase)
+		})
+		if err != nil {
+			log.Fatalf("worker installer: %v", err)
+		}
+		srv.SetWorkerInstaller(manager)
+	}
 	wfStore := workflow.NewStore(pool)
 	wfStore.SetJobs(jobsRepo)
 	srv.SetWorkflows(wfStore)
-	depth.SetImageBacklog(func() (metrics.ImageBacklog, error) {
+	automationDone := srv.StartLibraryAutomation(ctx, clientRepo.Enabled)
+	depth.SetProtocolBacklog(func() (map[string]metrics.Backlog, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		pending, active, retry, err := workerCatalog.ImageBacklog(ctx)
+		snapshot, err := workerCatalog.ProtocolBacklog(ctx)
 		if err != nil {
-			return metrics.ImageBacklog{}, err
+			return nil, err
 		}
-		return metrics.ImageBacklog{Pending: pending, Active: active, Retry: retry}, nil
+		counts := make(map[string]metrics.Backlog, len(snapshot))
+		for queue, count := range snapshot {
+			counts[queue] = metrics.Backlog(count)
+		}
+		return counts, nil
 	})
 	prometheus.MustRegister(depth)
 
@@ -332,7 +457,7 @@ func main() {
 	go func() {
 		defer close(reconcileDone)
 		log.Printf("protocol reconciler starting")
-		err := workerproto.StartProtocolReconciler(ctx, pool, jobsRepo, store, engineTimeoutsFromEnv()[convert.EngineImage], 0x70726F74)
+		err := workerproto.StartProtocolReconciler(ctx, pool, jobsRepo, store, engineTimeoutsFromEnv()[convert.EngineImage], 0x70726F74, observeWorker)
 		if err != nil && ctx.Err() == nil {
 			log.Printf("protocol reconciler: %v", err)
 		}
@@ -342,6 +467,7 @@ func main() {
 	if addr == "" {
 		addr = ":8090"
 	}
+	srv.SetDiagnostics(reporter)
 	httpSrv := api.NewHTTPServer(addr, srv.Routes())
 
 	enabled, listenerEnv, err := workerproto.ParseListenerEnv(os.Getenv)
@@ -373,7 +499,21 @@ func main() {
 		}
 		tlsCfg.ClientCAs = clientCAs
 		workerHandler := workerproto.NewHandler(workerCatalog, jobsRepo, store, engineTimeoutsFromEnv()[convert.EngineImage])
+		if reporter != nil {
+			workerHandler.SetDiagnostics(reporter.Middleware)
+		}
+		workerHandler.SetWorkerObserver(observeWorker)
+		workerHandler.SetRotationDir(listenerEnv.ManifestDir)
+		if socket := os.Getenv("WORKER_RENEW_SOCKET"); socket != "" {
+			workerHandler.SetRenewalSocket(socket)
+			if os.Getenv("WORKER_ENROLLMENT_ADMIN") == "true" {
+				srv.SetWorkerEnrollment(workerCatalog.EnrollmentAdmin(enrollment.NewControl()))
+			}
+		}
+		workerHandler.SetDocumentUncompressedCeiling(documentUncompressed)
+		workerHandler.SetImagePixelCeiling(imagePixels)
 		workerHandler.SetEngineBudgets(engineTimeoutsFromEnv())
+		workerHandler.SetOptimizeLimits(srv.OptimizeLimits())
 		if secret := os.Getenv("WEBHOOK_SIGNING_SECRET"); secret != "" {
 			progressWebhookTimeout := envDuration("PROGRESS_WEBHOOK_TIMEOUT", 1500*time.Millisecond)
 			workerHandler.SetProgressWebhook(webhook.NewDeliverer(), []byte(secret), progressWebhookTimeout)
@@ -459,6 +599,14 @@ func main() {
 	case <-reconcileDone:
 	case <-shutdownCtx.Done():
 	}
+	select {
+	case <-automationDone:
+	case <-shutdownCtx.Done():
+	}
+	select {
+	case <-hookDone:
+	case <-shutdownCtx.Done():
+	}
 	if workerSrv != nil {
 		if err := workerSrv.Shutdown(shutdownCtx); err != nil {
 			log.Printf("worker graceful shutdown failed: %v", err)
@@ -528,6 +676,7 @@ func engineTimeoutsFromEnv() map[string]time.Duration {
 		// MEASURED (2026-09-04): ceil(25.76 s/pass x 7 passes x 1.5).
 		convert.EngineTectonic: envDuration("TECTONIC_ENGINE_TIMEOUT", 271*time.Second),
 		convert.EngineCAD:      envDuration("CAD_ENGINE_TIMEOUT", convert.CADDefaultEngineTimeout),
+		convert.EngineArchive:  envDuration("ARCHIVE_ENGINE_TIMEOUT", 120*time.Second),
 	}
 }
 

@@ -213,6 +213,8 @@ func MIMEType(format string) string {
 		return "model/step"
 	case "iges":
 		return "model/iges"
+	case "glb":
+		return "model/gltf-binary"
 	case "stl":
 		return "model/stl"
 	case "svg":
@@ -239,6 +241,12 @@ func MIMEType(format string) string {
 		return "application/x-subrip"
 	case "vtt":
 		return "text/vtt"
+	case "mmd", "puml", "dot":
+		return "text/plain"
+	case "csv":
+		return "text/csv"
+	case "parquet":
+		return "application/vnd.apache.parquet"
 	case "json":
 		return "application/json"
 	case "mp4":
@@ -251,6 +259,8 @@ func MIMEType(format string) string {
 		return "video/x-matroska"
 	case "webm":
 		return "video/webm"
+	case "zip":
+		return "application/zip"
 	default:
 		return "application/octet-stream"
 	}

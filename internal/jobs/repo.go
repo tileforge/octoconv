@@ -12,11 +12,15 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/tileforge/octoconv/internal/audit"
 	"github.com/tileforge/octoconv/internal/logfmt"
 )
 
 // ErrNotFound is returned when a job does not exist.
 var ErrNotFound = errors.New("job not found")
+
+var errIllegalTransition = errors.New("illegal transition")
 
 // ErrProtocolBudget is returned when a protocol retry would be the sixth
 // counted failure or the protocol deadline has passed. The caller's
@@ -77,8 +81,9 @@ type Repo struct {
 	// wiring seams (Phase 52, admission.go) -- startup-only, zero value ("no
 	// observer, enforcement governed per-client") for every existing caller
 	// of NewRepo. See SetQuotaObserver/SetQuotaEnforcementDisabled.
-	quotaObserver func(clientID uuid.UUID, engine, reason string)
-	quotaDisabled bool
+	quotaObserver    func(clientID uuid.UUID, engine, reason string)
+	quotaDisabled    bool
+	protocolObserver func(*uuid.UUID, string, string, time.Duration)
 }
 
 // NewRepo wraps a pgx pool.
@@ -103,6 +108,7 @@ func (r *Repo) AdmitLocked(ctx context.Context, tx pgx.Tx, clientID uuid.UUID, e
 // CreateParams describes a new convert job and its single input. ID is the
 // caller-provided job id so storage keys (which embed the id) and the row match.
 type CreateParams struct {
+	Preview      []byte
 	ID           uuid.UUID
 	ClientID     uuid.UUID
 	Operation    string
@@ -253,9 +259,9 @@ func (r *Repo) Create(ctx context.Context, p CreateParams) (uuid.UUID, error) {
 		if p.DispatchOwner == "protocol" {
 			secs := int(p.ProtocolAttemptBudget / time.Second)
 			if _, err := tx.Exec(ctx, `
-				INSERT INTO jobs (id, client_id, operation, engine, status, source_format, target_format, preset_name, preset_version, callback_url, progress_webhook, options, correlation_id, capability_id, capability_version, dispatch_owner, protocol_deadline)
-				VALUES ($1, $2, $3, $4, 'queued', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'protocol', now() + interval '15 minutes' + make_interval(secs => $15::int * 5))`,
-				jobID, p.ClientID, p.Operation, p.Engine, p.SourceFormat, p.TargetFormat, pname, pver, p.CallbackURL, p.ProgressWebhook, optsJSON, nullIfEmpty(p.CorrelationID), p.CapabilityID, p.CapabilityVersion, secs,
+				INSERT INTO jobs (id, client_id, operation, engine, status, source_format, target_format, preset_name, preset_version, callback_url, progress_webhook, options, correlation_id, capability_id, capability_version, dispatch_owner, protocol_deadline, preview)
+				VALUES ($1, $2, $3, $4, 'queued', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'protocol', now() + interval '15 minutes' + make_interval(secs => $15::int * 5), $16::jsonb)`,
+				jobID, p.ClientID, p.Operation, p.Engine, p.SourceFormat, p.TargetFormat, pname, pver, p.CallbackURL, p.ProgressWebhook, optsJSON, nullIfEmpty(p.CorrelationID), p.CapabilityID, p.CapabilityVersion, secs, p.Preview,
 			); err != nil {
 				return fmt.Errorf("insert job: %w", err)
 			}
@@ -334,17 +340,47 @@ func (r *Repo) ActivateProtocol(ctx context.Context, tx pgx.Tx, id, stepID uuid.
 	return nil
 }
 
-// AcceptProtocol marks an active protocol job done on the caller's transaction.
-// The caller already holds the job lock. It inserts the primary output, then
-// each extra output, records usage once, and releases the attempt hold
-// without changing its state.
-func (r *Repo) AcceptProtocol(ctx context.Context, tx pgx.Tx, jobID, attemptID uuid.UUID, out Output, extra ...Output) error {
+// ActivateProtocolPreserveProgress is ActivateProtocol without clearing progress_pct.
+func (r *Repo) ActivateProtocolPreserveProgress(ctx context.Context, tx pgx.Tx, id, stepID uuid.UUID) error {
 	var status string
-	if err := tx.QueryRow(ctx, `SELECT status FROM jobs WHERE id = $1 FOR UPDATE`, jobID).Scan(&status); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT status FROM jobs WHERE id = $1 FOR UPDATE`, id).Scan(&status); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
 		return fmt.Errorf("lock job: %w", err)
+	}
+	if status != StatusQueued {
+		return fmt.Errorf("illegal transition %s -> %s for job %s", status, StatusActive, id)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE jobs
+		SET status = 'active',
+		    started_at = COALESCE(started_at, now()),
+		    attempts = attempts + 1,
+		    eta_seconds = NULL,
+		    stage = NULL,
+		    stage_index = NULL,
+		    stage_count = NULL,
+		    step_id = $2
+		WHERE id = $1`, id, stepID); err != nil {
+		return fmt.Errorf("activate protocol job: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO job_events (job_id, from_status, to_status, detail)
+		VALUES ($1, $2, $3, NULL)`, id, StatusQueued, StatusActive); err != nil {
+		return fmt.Errorf("insert job_event: %w", err)
+	}
+	return nil
+}
+
+// AcceptProtocol marks an active protocol job done on the caller's transaction.
+// The caller already holds the job lock. It inserts the primary output, then
+// each extra output, records usage once, and releases the attempt hold
+// without changing its state.
+func (r *Repo) AcceptProtocol(ctx context.Context, tx *ProtocolTx, jobID, attemptID uuid.UUID, out Output, extra ...Output) error {
+	status, observed, err := lockProtocolOutcome(ctx, tx, jobID, StatusDone)
+	if err != nil {
+		return err
 	}
 	if status != StatusActive {
 		return fmt.Errorf("illegal transition %s -> %s for job %s", status, StatusDone, jobID)
@@ -374,7 +410,9 @@ func (r *Repo) AcceptProtocol(ctx context.Context, tx pgx.Tx, jobID, attemptID u
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE jobs
-		SET status = 'done', finished_at = now(), progress_pct = 100
+		SET status = 'done', finished_at = now(),
+		    progress_pct = CASE WHEN engine = 'cad' THEN NULL ELSE 100 END,
+		    eta_seconds = CASE WHEN engine = 'cad' THEN NULL ELSE eta_seconds END
 		WHERE id = $1`, jobID); err != nil {
 		return fmt.Errorf("accept protocol job: %w", err)
 	}
@@ -397,25 +435,23 @@ func (r *Repo) AcceptProtocol(ctx context.Context, tx pgx.Tx, jobID, attemptID u
 	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("release attempt %s: no active hold", attemptID)
 	}
+	tx.finished = append(tx.finished, observed)
 	return nil
 }
 
 // FailProtocol marks a protocol job failed and records daily usage.
 func (r *Repo) FailProtocol(ctx context.Context, id uuid.UUID, code, message string) error {
-	return pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	return r.WithProtocolTx(ctx, func(tx *ProtocolTx) error {
 		return r.FailProtocolIn(ctx, tx, id, code, message)
 	})
 }
 
 // FailProtocolIn is FailProtocol for a caller that already holds tx.
 // The caller must not open another transaction around it.
-func (r *Repo) FailProtocolIn(ctx context.Context, tx pgx.Tx, id uuid.UUID, code, message string) error {
-	var status string
-	if err := tx.QueryRow(ctx, `SELECT status FROM jobs WHERE id = $1 FOR UPDATE`, id).Scan(&status); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		}
-		return fmt.Errorf("lock job: %w", err)
+func (r *Repo) FailProtocolIn(ctx context.Context, tx *ProtocolTx, id uuid.UUID, code, message string) error {
+	status, observed, err := lockProtocolOutcome(ctx, tx, id, StatusFailed)
+	if err != nil {
+		return err
 	}
 	if status != StatusQueued && status != StatusActive {
 		return fmt.Errorf("illegal transition %s -> %s for job %s", status, StatusFailed, id)
@@ -440,6 +476,7 @@ func (r *Repo) FailProtocolIn(ctx context.Context, tx pgx.Tx, id uuid.UUID, code
 		WHERE job_id = $1 AND released_at IS NULL`, id); err != nil {
 		return fmt.Errorf("release hold: %w", err)
 	}
+	tx.finished = append(tx.finished, observed)
 	return nil
 }
 
@@ -716,7 +753,20 @@ func (r *Repo) markFailed(ctx context.Context, id uuid.UUID, code, message strin
 // 0, via the same fallback CASE expression recordUsage already implements
 // for the reconciler's exhaustion path (no SQL changes needed).
 func (r *Repo) Cancel(ctx context.Context, id uuid.UUID) error {
-	return r.transition(ctx, id, StatusCanceled, []string{StatusQueued, StatusActive}, nil, outcome{}, func(ctx context.Context, tx pgx.Tx) error {
+	return r.cancel(ctx, id, nil)
+}
+
+func (r *Repo) cancel(ctx context.Context, id uuid.UUID, queued *QueueEdit) error {
+	allowed := []string{StatusQueued, StatusActive}
+	if queued != nil {
+		allowed = []string{StatusQueued}
+	}
+	return r.transition(ctx, id, StatusCanceled, allowed, nil, outcome{}, func(ctx context.Context, tx pgx.Tx) error {
+		if queued != nil {
+			if _, _, err := queued.lock(ctx, tx); err != nil {
+				return err
+			}
+		}
 		var owner string
 		if err := tx.QueryRow(ctx, `SELECT dispatch_owner FROM jobs WHERE id = $1`, id).Scan(&owner); err != nil {
 			return err
@@ -732,6 +782,9 @@ func (r *Repo) Cancel(ctx context.Context, id uuid.UUID) error {
 				WHERE job_id = $1 AND released_at IS NULL`, id); err != nil {
 				return fmt.Errorf("fence canceled hold: %w", err)
 			}
+		}
+		if err := audit.Record(ctx, tx, audit.Event{Action: "job.canceled", TargetID: &id}); err != nil {
+			return err
 		}
 		return r.recordUsage(ctx, tx, id, StatusCanceled, 0)
 	})
@@ -1110,12 +1163,12 @@ func (r *Repo) Get(ctx context.Context, id uuid.UUID) (*Job, error) {
 		SELECT id, client_id, operation, engine, status, source_format, target_format,
 		       callback_url, progress_webhook, options, error_code, error_message, created_at, started_at, finished_at,
 		       progress_pct, eta_seconds, source_duration_seconds, correlation_id,
-		       stage, stage_index, stage_count, attempts
+		       stage, stage_index, stage_count, attempts, preview, workflow_snapshot_id IS NOT NULL
 		FROM jobs WHERE id = $1`, id,
 	).Scan(&j.ID, &clientID, &j.Operation, &j.Engine, &j.Status, &src, &tgt,
 		&cb, &j.ProgressWebhook, &optsJSON, &code, &msg, &j.CreatedAt, &j.StartedAt, &j.FinishedAt,
 		&j.ProgressPct, &j.EtaSeconds, &j.SourceDurationSeconds, &corr,
-		&j.Stage, &j.StageIndex, &j.StageCount, &j.Attempts)
+		&j.Stage, &j.StageIndex, &j.StageCount, &j.Attempts, &j.Preview, &j.Workflow)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -1396,7 +1449,7 @@ func (r *Repo) transition(
 	// assume the same per-statement snapshot.
 	// Identity read under the SAME lock as the status, so the record below
 	// describes the row the transition actually saw.
-	var from, engine, target string
+	var from, engine, target, owner string
 	var clientID *uuid.UUID
 	var corr *string
 	// NULL when the job never started: a duration that does not exist, as
@@ -1413,10 +1466,10 @@ func (r *Repo) transition(
 			// cancellation that can be NEGATIVE (codex, PR #23). recordUsage
 			// already keeps its arithmetic on the database clock for the same
 			// reason.
-			`SELECT status, client_id, engine, coalesce(target_format,''), correlation_id,
+			`SELECT status, client_id, engine, coalesce(target_format,''), correlation_id, dispatch_owner,
 			        EXTRACT(EPOCH FROM (now() - started_at)) * 1000
 			   FROM jobs WHERE id = $1 FOR UPDATE`, id,
-		).Scan(&from, &clientID, &engine, &target, &corr, &runningMS); err != nil {
+		).Scan(&from, &clientID, &engine, &target, &corr, &owner, &runningMS); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrNotFound
 			}
@@ -1424,7 +1477,7 @@ func (r *Repo) transition(
 		}
 
 		if !contains(allowedFrom, from) {
-			return fmt.Errorf("illegal transition %s -> %s for job %s", from, to, id)
+			return fmt.Errorf("%w %s -> %s for job %s", errIllegalTransition, from, to, id)
 		}
 
 		if err := apply(ctx, tx); err != nil {
@@ -1441,6 +1494,16 @@ func (r *Repo) transition(
 	})
 	if err != nil {
 		return err
+	}
+
+	// Cancellation uses the shared transition path, including operator
+	// cancellation of queued jobs. Legacy workers own their own metrics.
+	if to == StatusCanceled && owner == "protocol" && r.protocolObserver != nil {
+		var elapsed time.Duration
+		if runningMS != nil && *runningMS > 0 {
+			elapsed = time.Duration(*runningMS * float64(time.Millisecond))
+		}
+		r.protocolObserver(clientID, engine, to, elapsed)
 	}
 
 	// THE LIFECYCLE RECORD, emitted here and nowhere else.

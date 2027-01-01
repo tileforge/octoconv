@@ -412,6 +412,11 @@ func mintServerCert(t *testing.T, ca *x509.Certificate, caKey *ecdsa.PrivateKey)
 
 func listenWorker(t *testing.T, repo *Repo, ca *x509.Certificate, caKey *ecdsa.PrivateKey) string {
 	t.Helper()
+	return listenConfiguredWorker(t, repo, ca, caKey, nil)
+}
+
+func listenConfiguredWorker(t *testing.T, repo *Repo, ca *x509.Certificate, caKey *ecdsa.PrivateKey, configure func(*Handler)) string {
+	t.Helper()
 	cfg, err := ServerTLSConfig(repo)
 	if err != nil {
 		t.Fatalf("server tls: %v", err)
@@ -426,8 +431,12 @@ func listenWorker(t *testing.T, repo *Repo, ca *x509.Certificate, caKey *ecdsa.P
 	}
 	store := newMemStore()
 	rememberListenerStore(ln.Addr().String(), store)
+	handler := NewHandler(repo, jobs.NewRepo(repo.pool), store, 120*time.Second)
+	if configure != nil {
+		configure(handler)
+	}
 	srv := &http.Server{
-		Handler:           NewHandler(repo, jobs.NewRepo(repo.pool), store, 120*time.Second).Routes(),
+		Handler:           handler.Routes(),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	go func() { _ = srv.Serve(ln) }()
@@ -695,8 +704,29 @@ func TestSecondFormatClaimRollsBack(t *testing.T) {
 	}
 }
 
+func TestImagePDFContract(t *testing.T) {
+	raw := string(readPositiveFixture(t, "manifest-imagepdf.json"))
+	for _, tc := range []struct{ name, old, new string }{
+		{"other operation", `"convert"`, `"render"`},
+		{"other version", `"version": 1`, `"version": 2`},
+		{"other pair", `"to": "pdf"`, `"to": "jpg"`},
+		{"multiple outputs", `"max": 1`, `"max": 2`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			changed := strings.ReplaceAll(raw, tc.old, tc.new)
+			if changed == raw {
+				t.Fatal("fixture did not change")
+			}
+			if _, err := parseManifest([]byte(changed)); err == nil {
+				t.Fatal("unexpected ImagePDF approval")
+			}
+		})
+	}
+}
+
 func TestImagepdfApproveHasNoLegacyEngine(t *testing.T) {
 	pool := testPool(t)
+	t.Cleanup(func() { resetWorkerState(t, pool) })
 	resetWorkerState(t, pool)
 	repo := NewRepo(pool)
 	workerID := uuid.New()

@@ -16,7 +16,7 @@ const (
 	// alive instead of silently going idle (PITFALLS P1).
 	serverKeepAlive = 30 * time.Second
 
-	cadRenderSentence = "Set operation to render to draw a CAD file (step, iges, stl, dxf or dwg) as a png with a measurements json beside it; see docs/CAD.md."
+	cadRenderSentence = "Set operation to render and target_format to png to create a preview. Check operations.render for enabled pairs. Omit opts for non-CAD previews. CAD files (step, iges, stl, dxf or dwg) may include optional measurements JSON. See docs/CAD.md."
 )
 
 // NewServer builds the OctoConv MCP server and registers exactly five tools
@@ -80,11 +80,11 @@ func convertToolDescription(mode ResultMode, outputDir string) string {
 			"Blocks until the conversion finishes (or times out); reports progress on every poll tick. " +
 			"Returns a short-lived presigned URL for downloading the converted file -- " +
 			"no file is written server-side and no file bytes are inlined; fetch the URL promptly. " +
-			cadRenderSentence
+			"For template, supply path to DOCX, data_path to JSON, optional image_paths and target_format docx or pdf. " + cadRenderSentence
 	}
 	return "Convert a local file to a target format or via a named preset. " +
 		"Provide exactly one of target_format or preset -- never both, never neither. " +
 		"Blocks until the conversion finishes (or times out); reports progress on every poll tick. " +
 		"Returns a presigned URL and a local path under " + outputDir + " -- never inlines file bytes. " +
-		cadRenderSentence
+		"For template, supply path to DOCX, data_path to JSON, optional image_paths and target_format docx or pdf. " + cadRenderSentence
 }

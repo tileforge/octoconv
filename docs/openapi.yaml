@@ -46,8 +46,12 @@ servers:
         description: Scheme + host + port the API listens on (API_ADDR).
 security:
   - ApiKeyAuth: []
+  - SessionID: []
+    SessionCookie: []
 
 tags:
+  - name: Accounts
+    description: Optional local browser accounts. Mutations require the configured workspace Origin for browser sessions.
   - name: Health
     description: Unauthenticated liveness/dependency probe.
   - name: Jobs
@@ -70,6 +74,16 @@ tags:
 
 components:
   securitySchemes:
+    SessionID:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: "Session <session_id>, paired with the HttpOnly cookie from login."
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-OctoConv
+      description: Browser cookie for the session ID in Authorization.
     ApiKeyAuth:
       type: apiKey
       in: header
@@ -94,6 +108,539 @@ components:
         type: string
 
   schemas:
+    WorkspaceUser:
+      type: object
+      required: [id, login, client_id, client_name, role, enabled, revision]
+      properties:
+        id: {type: string, format: uuid}
+        client_name: {type: string}
+        login: {type: string, minLength: 3, maxLength: 64}
+        role: {type: string, enum: [admin, operator, member, viewer]}
+        client_id: {type: string, format: uuid}
+        revision: {type: string, format: uuid}
+        enabled: {type: boolean}
+    WorkspaceSession:
+      allOf:
+        - {$ref: "#/components/schemas/WorkspaceUser"}
+        - type: object
+          required: [session_id, expires_at]
+          properties:
+            session_id: {type: string, format: uuid}
+            expires_at: {type: string, format: date-time}
+    WorkspaceDirectory:
+      type: object
+      required: [operator_client_id, self, users]
+      properties:
+        operator_client_id: {type: string, format: uuid}
+        self: {type: string, format: uuid, description: Zero UUID for an integration key.}
+        users:
+          type: array
+          items: {$ref: "#/components/schemas/WorkspaceUser"}
+    StorageDays:
+      type: integer
+      minimum: 0
+      maximum: 106751
+      description: Whole days since the object was written. Zero disables this rule.
+    NotificationRules:
+      type: object
+      description: Zero disables the corresponding rule. Submit the complete object with the current revision.
+      additionalProperties: false
+      required: [revision, offline_minutes, queue_minutes, error_percent, cpu_percent, certificate_days, storage_minutes]
+      properties:
+        revision: {type: string, format: uuid}
+        offline_minutes: {type: integer, minimum: 0, maximum: 1440}
+        queue_minutes: {type: integer, minimum: 0, maximum: 1440}
+        error_percent: {type: integer, minimum: 0, maximum: 100}
+        cpu_percent: {type: integer, minimum: 0, maximum: 10000}
+        certificate_days: {type: integer, minimum: 0, maximum: 365}
+        storage_minutes: {type: integer, minimum: 0, maximum: 1440}
+    NotificationSample:
+      type: object
+      required: [ready, queued, oldest, failed, finished, cpu_percent, expires]
+      properties:
+        ready: {type: integer}
+        queued: {type: integer}
+        oldest: {type: [string, "null"], format: date-time}
+        failed: {type: integer}
+        finished: {type: integer}
+        cpu_percent: {type: [number, "null"]}
+        expires: {type: [string, "null"], format: date-time}
+    Notification:
+      type: object
+      required: [id, version, assignment, claimable, worker_id, capability, engine, kind, source, threshold, started_at, opened_at, changed_at, closed_at, reason, initial, sample, acknowledged_at, owner, mine, read]
+      properties:
+        id: {type: string, format: uuid}
+        version: {type: string, pattern: '^[1-9][0-9]*$'}
+        assignment: {type: string, format: uuid, description: Changes every time ownership changes.}
+        claimable: {type: boolean, description: Open incident without a current operator owner.}
+        worker_id: {type: string, format: uuid, description: Zero UUID for storage.}
+        capability: {type: string}
+        engine: {type: string}
+        kind: {type: string, enum: [offline, queue, errors, cpu, certificate, storage, backup_failed, backup_stale, backup_offline]}
+        source: {type: string, enum: [workers, queue, monitoring, storage]}
+        threshold: {type: integer}
+        started_at: {type: string, format: date-time}
+        opened_at: {type: string, format: date-time}
+        changed_at: {type: string, format: date-time}
+        closed_at: {type: [string, "null"], format: date-time}
+        reason: {type: string, enum: ["", recovered, rule, inactive, no_data]}
+        initial: {$ref: "#/components/schemas/NotificationSample"}
+        sample: {$ref: "#/components/schemas/NotificationSample"}
+        acknowledged_at: {type: [string, "null"], format: date-time}
+        owner: {type: string}
+        mine: {type: boolean}
+        read: {type: boolean}
+    NotificationPage:
+      type: object
+      required: [snapshot_at, checked_at, total, active, unread, latest, next_cursor, items]
+      properties:
+        snapshot_at: {type: string, format: date-time}
+        checked_at: {type: [string, "null"], format: date-time}
+        total: {type: integer}
+        active: {type: integer}
+        unread: {type: integer}
+        latest: {type: string}
+        next_cursor: {type: [string, "null"]}
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/Notification"}
+    ServerPolicy:
+      type: object
+      additionalProperties: false
+      required: [revision, accept_jobs, upload_mib, link_minutes, page_size]
+      properties:
+        revision: {type: string, format: uuid}
+        accept_jobs: {type: boolean}
+        upload_mib: {type: [integer, "null"], minimum: 1, description: Maximum multipart job request in MiB. Null inherits the host limit.}
+        link_minutes: {type: [integer, "null"], minimum: 1, maximum: 15, description: Lifetime of newly signed client links. Null inherits the host limit.}
+        page_size: {type: [integer, "null"], minimum: 1, maximum: 100, description: Default history page length when the client omits limit. Null restores the host default.}
+    GalleryDefaults:
+      type: object
+      required: [enabled, width, format, cad_mode]
+      properties:
+        enabled: {type: boolean, default: true}
+        width: {type: integer, minimum: 128, maximum: 768, default: 384}
+        format: {type: string, enum: [webp, png], default: webp}
+        cad_mode: {type: string, enum: [technical, realistic], default: technical}
+    LibraryPreviewPolicy:
+      type: object
+      additionalProperties: false
+      required: [revision, enabled, width, format, cad_mode, cache_minutes, cache_mib, cache_entries]
+      properties:
+        revision: {type: string, pattern: "^[1-9][0-9]{0,18}$"}
+        enabled: {$ref: "#/components/schemas/GalleryDefaults/properties/enabled"}
+        width: {$ref: "#/components/schemas/GalleryDefaults/properties/width"}
+        format: {$ref: "#/components/schemas/GalleryDefaults/properties/format"}
+        cad_mode: {$ref: "#/components/schemas/GalleryDefaults/properties/cad_mode"}
+        cache_minutes: {type: integer, minimum: 1, maximum: 1440, default: 10}
+        cache_mib: {type: integer, minimum: 0, maximum: 256, default: 32}
+        cache_entries: {type: integer, minimum: 1, maximum: 1024, default: 128}
+    LibraryPreviewSettings:
+      type: object
+      required: [policy, cache]
+      properties:
+        policy: {$ref: "#/components/schemas/LibraryPreviewPolicy"}
+        cache:
+          type: object
+          description: Snapshot for the responding Core process. Hits and misses count image variant lookups since startup or last clear.
+          required: [entries, pending, variants, bytes, hits, misses]
+          properties:
+            entries: {type: integer, minimum: 0}
+            pending: {type: integer, minimum: 0}
+            variants: {type: integer, minimum: 0}
+            bytes: {type: integer, minimum: 0}
+            hits: {type: integer, minimum: 0}
+            misses: {type: integer, minimum: 0}
+    ServerSettings:
+      type: object
+      additionalProperties: false
+      required: [policy, maximum, effective, host]
+      properties:
+        policy: {$ref: "#/components/schemas/ServerPolicy"}
+        maximum:
+          type: object
+          required: [upload_mib, link_minutes, page_size]
+          properties:
+            upload_mib: {type: integer}
+            link_minutes: {type: integer}
+            page_size: {type: integer}
+        effective:
+          type: object
+          required: [upload_bytes, link_seconds, page_size]
+          properties:
+            upload_bytes: {type: string}
+            link_seconds: {type: integer}
+            page_size: {type: integer}
+        host:
+          type: object
+          additionalProperties: false
+          required: [upload_bytes, link_seconds, page_size, page_size_max, ip_rpm, client_rpm, inspect_rpm, inspect_bytes, inspect_concurrency, quota_enforcement_disabled, worker_enrollment, engines]
+          properties:
+            upload_bytes: {type: string}
+            link_seconds: {type: integer}
+            page_size: {type: integer}
+            page_size_max: {type: integer}
+            ip_rpm: {type: integer}
+            client_rpm: {type: integer}
+            inspect_rpm: {type: integer}
+            inspect_bytes: {type: string}
+            inspect_concurrency: {type: integer}
+            quota_enforcement_disabled: {type: boolean}
+            worker_enrollment: {type: boolean}
+            engines:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [engine, max_bytes, timeout_seconds, format_bytes]
+                properties:
+                  engine: {type: string}
+                  max_bytes: {type: [string, "null"]}
+                  timeout_seconds: {type: integer}
+                  format_bytes: {type: object, additionalProperties: {type: string}}
+    StoragePolicy:
+      type: object
+      additionalProperties: false
+      required: [revision, custom, default_days, uploads_days, results_days, applied]
+      properties:
+        revision: {type: string, format: uuid}
+        default_days: {type: integer, minimum: 1, maximum: 106751}
+        custom: {type: boolean, description: Overrides STORAGE_TTL across restarts.}
+        uploads_days: {$ref: "#/components/schemas/StorageDays"}
+        results_days: {$ref: "#/components/schemas/StorageDays"}
+        applied: {type: boolean, description: The bucket accepted this lifecycle configuration.}
+    BackupPolicy:
+      type: object
+      properties:
+        daily: {type: boolean}
+        at: {type: string, description: Daily UTC time in HH:MM format}
+        keep: {type: integer, minimum: 0, maximum: 365, description: Zero disables rotation. One is invalid.}
+        max_age_hours: {type: integer, minimum: 0, maximum: 8760, description: Zero disables stale backup alerts.}
+      required: [daily, at, keep, max_age_hours]
+    BackupOperation:
+      type: object
+      required: [id, action, phase, archive, at, scheduled]
+      properties:
+        id: {type: string, format: uuid}
+        action: {type: string, enum: [create, verify, settings]}
+        phase: {type: string, enum: [queued, running, done, failed, interrupted]}
+        archive: {type: string}
+        at: {type: integer, format: int64, description: Start time in Unix seconds.}
+        scheduled: {type: boolean}
+    BackupStatus:
+      type: object
+      required: [online, revision, policy, next, latest, count, failed, can_verify, items]
+      properties:
+        online: {type: boolean}
+        revision: {type: string}
+        policy: {$ref: "#/components/schemas/BackupPolicy"}
+        next: {type: integer, format: int64, description: Next automatic start in Unix seconds or zero.}
+        latest: {type: integer, format: int64, description: Most recent known good archive in Unix seconds or zero.}
+        can_verify: {type: boolean, description: A host identity is configured for full verification.}
+        count: {type: integer, minimum: 0}
+        failed: {type: boolean}
+        operation: {$ref: "#/components/schemas/BackupOperation"}
+        items:
+          type: [array, "null"]
+          maxItems: 100
+          items:
+            type: object
+            required: [name, created, bytes, managed, check]
+            properties:
+              name: {type: string, description: Archive basename only.}
+              created: {type: integer, format: int64}
+              bytes: {type: integer, format: int64}
+              managed: {type: boolean}
+              check: {type: string, enum: [unknown, saved, unchanged, verified, failed]}
+    StorageTotal:
+      type: object
+      required: [objects, bytes, partial]
+      properties:
+        objects: {type: integer, minimum: 0, maximum: 10000}
+        bytes: {type: string, pattern: '^[0-9]+$'}
+        partial: {type: boolean, description: Lower bounds for prefixes with more than 10000 objects.}
+    StorageUsage:
+      type: object
+      required: [sampled_at, uploads, results, attempts]
+      properties:
+        sampled_at: {type: string, format: date-time}
+        uploads: {$ref: "#/components/schemas/StorageTotal"}
+        results: {$ref: "#/components/schemas/StorageTotal"}
+        attempts: {$ref: "#/components/schemas/StorageTotal"}
+        library: {$ref: "#/components/schemas/StorageTotal"}
+    AutomationRule:
+      type: object
+      required: [id, version, name, event, folder_id, enabled, source, operation, target, workflow]
+      properties:
+        id: {type: string, format: uuid}
+        version: {type: string, format: uuid}
+        name: {type: string}
+        event: {type: string, enum: [upload, source, result, move]}
+        folder_id: {type: string, description: Empty matches every folder except for move rules which require a destination.}
+        enabled: {type: boolean}
+        source: {type: string}
+        operation: {type: string, description: "Allowed operations are convert, render, storyboard and sanitize. Empty for a workflow."}
+        target: {type: string}
+        workflow: {type: string, description: Granted name@version or empty for a single operation.}
+    AutomationRun:
+      type: object
+      required: [id, rule, file_id, filename, created_at, state]
+      properties:
+        id: {type: string, format: uuid}
+        rule: {$ref: "#/components/schemas/AutomationRule"}
+        file_id: {type: string, format: uuid}
+        filename: {type: string}
+        created_at: {type: string, format: date-time}
+        started_at: {type: string, format: date-time}
+        state: {type: string, enum: [queued, starting, submitted, skipped, rejected, unknown]}
+        reason: {type: string}
+        job_id: {type: string, format: uuid}
+    AutomationLog:
+      type: object
+      required: [rules, runs]
+      properties:
+        rules: {type: array, items: {$ref: "#/components/schemas/AutomationRule"}}
+        runs: {type: array, items: {$ref: "#/components/schemas/AutomationRun"}}
+    LibraryEntry:
+      type: object
+      required: [id, version, kind, name, folder_id, favorite, size_bytes, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        version: {type: string, format: uuid}
+        kind: {type: string, enum: [folder, upload, source, result]}
+        name: {type: string}
+        folder_id: {type: string, description: Empty for unfiled entries.}
+        favorite: {type: boolean}
+        format: {type: string}
+        size_bytes: {type: integer, format: int64}
+        created_at: {type: string, format: date-time}
+    LibraryPage:
+      type: object
+      required: [files, folders, total, count, favorites, bytes, limit]
+      properties:
+        files: {type: array, items: {$ref: "#/components/schemas/LibraryEntry"}}
+        folders: {type: array, items: {$ref: "#/components/schemas/LibraryEntry"}}
+        count: {type: integer, description: All visible files.}
+        total: {type: integer, description: Files matching the active filters.}
+        favorites: {type: integer}
+        bytes: {type: integer, format: int64}
+        limit: {type: integer}
+    QueuedJob:
+      type: object
+      additionalProperties: false
+      required: [job_id, client_id, client_name, operation, engine, source_format, target_format, created_at, deadline, not_before, state, priority, revision]
+      properties:
+        job_id: {type: string, format: uuid}
+        client_id: {type: [string, "null"], format: uuid}
+        client_name: {type: string}
+        operation: {type: string}
+        engine: {type: string}
+        source_format: {type: [string, "null"]}
+        target_format: {type: [string, "null"]}
+        created_at: {type: string, format: date-time}
+        deadline: {type: string, format: date-time}
+        not_before: {type: [string, "null"], format: date-time}
+        state: {type: string, enum: [waiting, delayed, paused]}
+        priority: {type: integer, enum: [-1, 0, 1]}
+        revision: {type: string, description: Opaque token for this row.}
+    OperatorEvent:
+      type: object
+      additionalProperties: false
+      required: [id, occurred_at, source, actor_id, actor_name, action, target_id, target_name, details]
+      properties:
+        id: {type: string, pattern: '^[1-9][0-9]*$'}
+        occurred_at: {type: string, format: date-time}
+        source: {type: string, enum: [api, cli]}
+        actor_id: {type: [string, "null"], format: uuid, description: Authenticated operator client or null for CLI.}
+        actor_name: {type: string, description: Operator display name at the time of the change. Empty for CLI.}
+        action:
+          type: string
+          enum: [client.created, client.disabled, client.enabled, key.issued, key.revoked, limits.changed, limits.mode, worker.paused, worker.resumed, worker.drained, worker.revoked, worker.certificate_revoked, worker.invitation_issued, worker.invitation_canceled, preset.created, preset.updated, preset.deactivated, workflow.published, job.canceled, job.priority_changed, job.paused, job.resumed, storage.retention_changed, settings.changed, notifications.rules, notifications.claimed, notifications.released]
+        target_id: {type: [string, "null"], format: uuid, description: 'Client ID for client, key and quota actions. Workflows use name and version.'}
+        target_name: {type: string}
+        details:
+          type: object
+          description: Action-specific public metadata.
+          additionalProperties: false
+          properties:
+            invitation_id: {type: string, pattern: '^[0-9a-f]{64}$'}
+            ttl_seconds: {type: integer, minimum: 1, maximum: 3600}
+            certificate_serial: {type: string, description: Public decimal serial used to revoke this replica.}
+            slot: {type: string, enum: [primary, secondary, named]}
+            key_id: {type: string, format: uuid}
+            engine: {type: string}
+            sessions: {type: integer}
+            version: {type: integer}
+            clients: {type: integer}
+            steps: {type: integer}
+            changes:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [field, before, after]
+                properties:
+                  field: {type: string, enum: [max_concurrent, max_daily_bytes, max_daily_jobs, enforcement_mode, uploads_days, results_days, custom, priority, accept_jobs, upload_mib, link_minutes, page_size, preview_enabled, preview_width, preview_format, preview_cad_mode, preview_cache_minutes, preview_cache_mib, preview_cache_entries, preview_cache_cleared, offline_minutes, queue_minutes, error_percent, cpu_percent, certificate_days, storage_minutes]}
+                  before: {type: [string, "null"]}
+                  after: {type: [string, "null"]}
+    ClientActiveJobs:
+      type: object
+      required: [client_id, snapshot_at, engines, jobs, next_cursor]
+      properties:
+        client_id: {type: string, format: uuid}
+        snapshot_at: {type: string, format: date-time}
+        engines:
+          type: array
+          description: Counts for this client's entire queue before filters or pagination.
+          items:
+            type: object
+            required: [engine, queued, active]
+            properties:
+              engine: {type: string}
+              queued: {type: integer, format: int64, minimum: 0}
+              active: {type: integer, format: int64, minimum: 0}
+        next_cursor: {type: [string, "null"], description: Opaque position for this client and filter set.}
+        jobs:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            required: [job_id, status, operation, engine, source_format, target_format, created_at, started_at, progress_pct, stage, stage_index, stage_count, bytes_in]
+            properties:
+              job_id: {type: string, format: uuid}
+              status: {type: string, enum: [queued, active]}
+              operation: {type: string}
+              engine: {type: string}
+              source_format: {type: [string, "null"]}
+              target_format: {type: [string, "null"]}
+              created_at: {type: string, format: date-time}
+              started_at: {type: [string, "null"], format: date-time, description: First start across attempts.}
+              progress_pct: {type: [integer, "null"], minimum: 0, maximum: 100}
+              stage: {type: [string, "null"]}
+              stage_index: {type: [integer, "null"], minimum: 1}
+              stage_count: {type: [integer, "null"], minimum: 1}
+              bytes_in: {$ref: "#/components/schemas/UsageBytes"}
+    ClientUsageReport:
+      type: object
+      required: [client_id, period, snapshot_at, day_from, day_to, daily, live]
+      properties:
+        client_id: {type: string, format: uuid}
+        period: {type: string, enum: [today, 7d, 30d]}
+        snapshot_at: {type: string, format: date-time, description: Database clock at the start of the report.}
+        day_from: {type: string, format: date, description: First UTC day included.}
+        day_to: {type: string, format: date, description: Last UTC day included.}
+        daily:
+          type: array
+          description: Closed jobs by UTC completion day and engine. Missing day and engine pairs mean zero.
+          items:
+            type: object
+            required: [day, engine, done, failed, canceled, bytes_in, bytes_out, wall_seconds]
+            properties:
+              day: {type: string, format: date}
+              engine: {type: string}
+              done: {type: integer, format: int64, minimum: 0}
+              failed: {type: integer, format: int64, minimum: 0}
+              canceled: {type: integer, format: int64, minimum: 0}
+              bytes_in: {$ref: "#/components/schemas/UsageBytes"}
+              bytes_out: {$ref: "#/components/schemas/UsageBytes"}
+              wall_seconds: {type: number, format: double, description: Sum of recorded elapsed processing times.}
+        live:
+          type: array
+          description: Queued and running jobs at snapshot time regardless of creation date.
+          items:
+            type: object
+            required: [engine, queued, active, bytes_in]
+            properties:
+              engine: {type: string}
+              queued: {type: integer, format: int64, minimum: 0}
+              active: {type: integer, format: int64, minimum: 0}
+              bytes_in: {$ref: "#/components/schemas/UsageBytes"}
+    UsageBytes:
+      type: string
+      pattern: '^(0|[1-9][0-9]*)$'
+      description: Exact byte count as a decimal string.
+    EngineLimit:
+      type: object
+      additionalProperties: false
+      required: [engine, max_concurrent, max_daily_jobs, max_daily_bytes]
+      properties:
+        engine: {type: string, description: Exact engine name returned by GET.}
+        max_concurrent: {type: [integer, "null"], minimum: 0, maximum: 2147483647}
+        max_daily_jobs: {$ref: "#/components/schemas/DailyCap"}
+        max_daily_bytes: {$ref: "#/components/schemas/DailyCap"}
+    DailyCap:
+      type: [string, "null"]
+      # For 19 digits, branch on the first digit below the int64 maximum.
+      # TestDailyCapSchemaMatchesAPI checks each boundary against parseCap.
+      pattern: '^(0|[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-7])$'
+      description: Decimal integer up to 9223372036854775807. Null means unlimited.
+    ClientLimits:
+      type: object
+      required: [revision, enforcement_mode, limits]
+      properties:
+        revision: {type: string, pattern: '^[0-9a-f]{64}$', description: Opaque snapshot from GET.}
+        enforcement_mode: {type: string, enum: [observe, enforce]}
+        limits:
+          type: array
+          description: One entry for each engine returned by GET. Include null values to clear caps.
+          items: {$ref: "#/components/schemas/EngineLimit"}
+    SystemClient:
+      type: object
+      required: [id, name, created_at, disabled_at, operator, keys]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        created_at: {type: string, format: date-time}
+        disabled_at: {type: [string, "null"], format: date-time}
+        operator: {type: boolean, description: Operator accounts are read-only.}
+        keys:
+          type: array
+          items:
+            type: object
+            required: [id, name, created_at, revoked_at]
+            properties:
+              id: {type: string, description: Opaque identifier used for revocation.}
+              name: {type: string}
+              created_at: {type: [string, "null"], format: date-time, description: May be unknown for older secondary keys.}
+              revoked_at: {type: [string, "null"], format: date-time}
+
+    ClientName:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 80}
+
+    IssuedClientKey:
+      type: object
+      required: [client_id, key_id, key_name, api_key]
+      properties:
+        client_id: {type: string, format: uuid}
+        key_id: {type: string}
+        key_name: {type: string}
+        api_key: {type: string, format: password, description: Returned once. Store securely.}
+
+    AntivirusPolicy:
+      type: object
+      required: [mode]
+      properties:
+        mode: {type: string, enum: [disabled, optional, required]}
+    AntivirusReport:
+      type: object
+      required: [id, verdict, engine, checked_at, duration_ms, cached]
+      properties:
+        id: {type: string, format: uuid}
+        verdict: {type: string, enum: [no_detection, detected, incomplete, error]}
+        engine: {type: string}
+        reason: {type: string}
+        signature: {type: string}
+        engine_version: {type: string}
+        database_version: {type: integer}
+        database_updated_at: {type: string, format: date-time}
+        checked_at: {type: string, format: date-time}
+        duration_ms: {type: integer}
+        cached: {type: boolean}
+
     Error:
       type: object
       description: >-
@@ -131,7 +678,12 @@ components:
             - quota_exceeded
             - rate_limited
             - inspect_busy
+            - threat_detected
+            - scan_incomplete
+            - scan_unavailable
+            - scan_disabled
             - intake_busy
+            - admission_paused
             - unsupported_package
             - truncated_cad_file
             - ambiguous_stl
@@ -257,6 +809,21 @@ components:
         legacy_engine:
           type: string
 
+    ConversionPreview:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled: {type: boolean, default: false}
+        format: {type: string, enum: [webp, png], default: webp}
+        sizes:
+          type: array
+          minItems: 1
+          maxItems: 3
+          uniqueItems: true
+          items: {type: integer, minimum: 64, maximum: 1280}
+          default: [128, 512, 1280]
+        animated: {type: boolean, default: false, description: "Video only. Also return a short animated WebP."}
     JobStatus:
       type: object
       description: >-
@@ -267,6 +834,21 @@ components:
         job_id:
           type: string
           format: uuid
+        preview:
+          $ref: '#/components/schemas/ConversionPreview'
+        operation:
+          type: string
+          enum: [render, storyboard, pdf, template, compare, repair, drawing, tabular, searchable, diagram, cutout, optimize]
+          description: Identifies non-CAD PNG previews (render). Optimization, image cutouts, diagrams, table conversions, searchable PDFs, CAD drawings, repairs and comparisons, video storyboards, templates and PDF tools report their operation only with the include=operation query parameter.
+        optimization:
+          type: object
+          description: Completed optimize jobs only, when include=operation is requested. An unchanged result contains the original bytes.
+          required: [input_bytes, output_bytes, saved_bytes, unchanged]
+          properties:
+            input_bytes: {type: integer, format: int64, minimum: 1}
+            output_bytes: {type: integer, format: int64, minimum: 1}
+            saved_bytes: {type: integer, format: int64, minimum: 0}
+            unchanged: {type: boolean}
         correlation_id:
           type: string
           maxLength: 128
@@ -311,6 +893,12 @@ components:
             convert step->stl: guard, mesh, judge
 
             convert iges->stl: guard, mesh, judge
+
+            convert step->glb: guard, mesh, judge
+
+            convert iges->glb: guard, mesh, judge
+
+            convert stl->glb: mesh, judge
 
             render step->png: guard, mesh, render, judge
 
@@ -372,16 +960,21 @@ components:
             The roles a job writes today: "primary" is the result itself
             and the one presigned into download_url; "report" is the second
             output of a sanitize job, whose body is SanitizeReport;
-            "measurements" is the second output of a cad render job, whose
+            "measurements" is an optional output of a cad render job, whose
             body is the measurements document of docs/MEASUREMENTS.md.
-            preview and thumbnail are reserved role names and are never
-            produced. The role is not a closed enum here on purpose -- later
+            For STEP, IGES and STL renders, it can include billet_volume
+            in cubic document units and material_utilization as a fraction.
+            "preview" and "thumbnail" are optional outputs of a conversion.
+            The largest still and optional animated WebP have role "preview". The role is not a closed enum here on purpose -- later
             operations may add their own, and a client that hard-codes the
             current set breaks on the first one. Select an output by role,
             never by position.
           items:
             type: object
             properties:
+              width: {type: integer}
+              height: {type: integer}
+              animated: {type: boolean}
               role:
                 type: string
               ordinal:
@@ -412,6 +1005,20 @@ components:
           type: string
           description: Human-readable failure detail. Only present when status=failed.
       required: [job_id, status]
+
+    PreviewReadyEvent:
+      type: object
+      description: Temporary CAD draft available during the current attempt.
+      required: [event, quality, final, width, height, attempt, url, expires_at]
+      properties:
+        event: {type: string, enum: [preview_ready]}
+        quality: {type: string, enum: [draft]}
+        final: {type: boolean, enum: [false]}
+        width: {type: integer, minimum: 256, maximum: 512}
+        height: {type: integer, minimum: 256, maximum: 512}
+        attempt: {type: integer, minimum: 1}
+        url: {type: string, format: uri}
+        expires_at: {type: string, format: date-time}
 
     ProgressEvent:
       type: object
@@ -521,13 +1128,14 @@ components:
         its set or a size outside its range is 422 invalid_options; a
         well-formed option that does not apply to the operation and source
         format is 422 opts_not_applicable. Which options each operation and
-        format accepts is in docs/CAD.md.
+        format accepts is in docs/CAD.md. Submitting options requires a 3D
+        render worker with render capability version 2 or 3. Automatic views, source colors and per-solid overrides require version 3.
       properties:
         view:
           type: string
-          enum: [back, bottom, front, iso, left, right, top]
+          enum: [auto, back, bottom, front, iso, left, right, top]
           default: iso
-          description: Camera of a 3D render. A dxf is drawn top-down and refuses view.
+          description: Camera for STEP, IGES and STL. With auto the renderer selects a fixed view using visible area and surface relief. DXF and DWG reject view.
         size:
           type: integer
           minimum: 256
@@ -557,8 +1165,64 @@ components:
             Overall bounding-box dimension lines and a Size heading on a 3D
             render (step, iges, stl). Values and units match the measurements
             output; unknown and client-assumed units are labeled explicitly.
-            False returns the original unannotated PNG. Applies only to 3D
+            False returns the unannotated PNG. Applies only to 3D
             render jobs; dxf and convert reject this option even when false.
+        progressive:
+          type: boolean
+          default: false
+          description: >-
+            Request a best-effort preview_ready SSE event before the final
+            STEP, IGES or STL PNG. Applies to both render modes and requires
+            a model manifest with progressive support.
+        render_mode:
+          type: string
+          enum: [technical, realistic]
+          description: >-
+            Lighting for STEP, IGES or STL renders to PNG. Technical uses simple
+            shading. Realistic adds reflections, soft shadows and surface texture.
+            Both modes accept all surface options. If omitted, the mode is
+            realistic when material, color, finish or body_surfaces is supplied, even
+            at its default value. Otherwise the mode is technical.
+        body_surfaces:
+          type: array
+          minItems: 1
+          maxItems: 127
+          description: Per-solid overrides for STEP and IGES. Index bodies from zero in measurements order. Use each index once. Each entry must override at least one surface property.
+          items:
+            type: object
+            required: [body]
+            additionalProperties: false
+            minProperties: 2
+            properties:
+              body:
+                type: integer
+                minimum: 0
+                maximum: 2147483647
+              material:
+                type: string
+                enum: [steel, copper, aluminum]
+              color:
+                type: string
+                enum: [natural, blue, black, source]
+                description: Only STEP supports source colors.
+              finish:
+                type: string
+                enum: [bare, polished, anodized, matte_powder_coat, brushed, sandblasted]
+        material:
+          type: string
+          enum: [steel, copper, aluminum]
+          default: steel
+          description: Base metal appearance for the whole model in a STEP, IGES, or STL preview.
+        color:
+          type: string
+          enum: [natural, blue, black, source]
+          default: natural
+          description: Surface color for a 3D preview. Only STEP with model render capability version 3 accepts source for embedded surface colors. Uncolored faces retain the natural tint.
+        finish:
+          type: string
+          enum: [bare, polished, anodized, matte_powder_coat, brushed, sandblasted]
+          default: bare
+          description: Brushed and sandblasted require an updated v3 manifest. Realistic mode shows directional strokes or even grain respectively.
         layout:
           type: string
           minLength: 1
@@ -623,7 +1287,7 @@ components:
           type: string
         operation:
           type: string
-          enum: [convert, render, sanitize]
+          enum: [convert, render, sanitize, storyboard, pdf]
           description: Optional supported job operation; create defaults to convert and update preserves the saved operation when omitted.
         expected_version:
           type: integer
@@ -1054,9 +1718,113 @@ components:
           enum: [ok, degraded]
       required: [postgres, redis, s3, status]
 
+    WorkerActivity:
+      type: object
+      additionalProperties: false
+      required: [window, slot_limit, busy_slots, free_slots, queued, deferred, succeeded, failed, average_ms, bucket_seconds, history]
+      properties:
+        window: {type: string, enum: [1h, 24h, 7d]}
+        slot_limit: {type: integer, minimum: 0}
+        busy_slots: {type: integer, minimum: 0}
+        free_slots: {type: integer, minimum: 0, description: Estimated ready capacity after the shared role limit.}
+        queued: {type: integer, minimum: 0, description: Unexpired queued jobs including deferred jobs.}
+        deferred: {type: integer, minimum: 0}
+        succeeded: {type: integer, minimum: 0}
+        failed: {type: integer, minimum: 0}
+        average_ms: {type: [integer, "null"], minimum: 0, description: Mean successful job duration from first start to completion.}
+        bucket_seconds: {type: integer, enum: [300, 3600, 21600]}
+        history:
+          type: array
+          minItems: 12
+          maxItems: 28
+          items:
+            type: object
+            required: [start, succeeded, failed, cpu_percent, memory_bytes]
+            additionalProperties: false
+            properties:
+              start: {type: string, format: date-time}
+              succeeded: {type: integer, minimum: 0}
+              failed: {type: integer, minimum: 0}
+              cpu_percent: {type: [number, "null"], minimum: 0}
+              memory_bytes: {type: [integer, "null"], minimum: 0}
+
+    WorkerRuntime:
+      type: object
+      additionalProperties: false
+      required: [opened_at, version, uptime_seconds, cpu_percent, memory_bytes]
+      properties:
+        opened_at: {type: string, format: date-time}
+        version: {type: [string, "null"], maxLength: 64}
+        uptime_seconds: {type: [integer, "null"], minimum: 0}
+        cpu_percent: {type: [number, "null"], minimum: 0}
+        memory_bytes: {type: [integer, "null"], minimum: 0}
+
+    WorkerEnrollment:
+      type: object
+      required: [worker_id, role, core, ca_fingerprint, can_invite, invitations, certificates]
+      properties:
+        worker_id: {type: string, format: uuid}
+        role: {type: string}
+        core: {type: string, format: uri}
+        ca_fingerprint: {type: string, pattern: '^[0-9a-f]{64}$'}
+        can_invite: {type: boolean}
+        invitations:
+          type: array
+          items:
+            type: object
+            required: [id, expires]
+            properties:
+              id: {type: string, pattern: '^[0-9a-f]{64}$'}
+              expires: {type: string, format: date-time}
+        certificates:
+          type: array
+          items:
+            type: object
+            required: [serial, expires, revoked, connected]
+            properties:
+              serial: {type: string, pattern: '^[1-9][0-9]{0,39}$'}
+              expires: {type: string, format: date-time}
+              revoked: {type: boolean}
+              connected: {type: boolean}
+    WorkerInvitation:
+      type: object
+      description: One-time join file. Keep private and transfer separately from the verified CA fingerprint.
+      required: [worker_id, role, core, expires, ca_der, secret]
+      properties:
+        worker_id: {type: string, format: uuid}
+        role: {type: string}
+        core: {type: string, format: uri}
+        expires: {type: string, format: date-time}
+        ca_der: {type: string, contentEncoding: base64}
+        secret: {type: string, contentEncoding: base64, format: password}
+
+    StandaloneWorkerPackage:
+      type: object
+      required: [profile, target, current, roles, action]
+      properties:
+        profile: {type: string}
+        current: {type: string, description: "Installed revision, unknown or empty for a missing package."}
+        target: {type: string, pattern: '^git-[0-9a-f]{12}$'}
+        roles: {type: integer, minimum: 1, maximum: 8}
+        action: {type: string, enum: [install, update, current, blocked]}
+    WorkerInstallation:
+      type: object
+      required: [id, profile, target, action, phase]
+      properties:
+        id: {type: string, format: uuid}
+        profile: {type: string}
+        target: {type: string}
+        action: {type: string, enum: [install, update]}
+        phase: {type: string, enum: [queued, building, preparing, draining, starting, checking, restoring, done, busy, changed, failed, restored, recovery, interrupted]}
     SystemWorker:
       type: object
       properties:
+        activity:
+          $ref: "#/components/schemas/WorkerActivity"
+        dispatch:
+          type: string
+          enum: [enabled, disabled, inactive, revoked]
+          description: Included only on the list when include=dispatch is requested.
         worker_id:
           type: string
           format: uuid
@@ -1070,6 +1838,8 @@ components:
             type: object
             required: [session_id, state, last_heartbeat_at, active_attempts]
             properties:
+              runtime:
+                $ref: "#/components/schemas/WorkerRuntime"
               session_id:
                 type: string
                 format: uuid
@@ -1086,14 +1856,48 @@ components:
       additionalProperties: false
 
   responses:
+    JobPending:
+      description: Job admitted. Follow Location after Retry-After if the wait expired or the server is busy.
+      headers:
+        Location: {schema: {type: string}}
+        Retry-After: {schema: {type: integer}}
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [job_id]
+            properties:
+              job_id: {type: string, format: uuid}
+    JobStopped:
+      description: Job failed or was canceled. Follow Location for the error details.
+      headers:
+        Location: {schema: {type: string}}
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [job_id, status]
+            properties:
+              job_id: {type: string, format: uuid}
+              status: {type: string, enum: [failed, canceled]}
+    AccountConflict:
+      description: Login unavailable, outdated revision, client disabled or prohibited account change.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    InvalidAccount:
+      description: Invalid account or password.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
     Unauthorized:
-      description: Missing/malformed Authorization header, or an unknown/revoked API key.
+      description: Missing or invalid credentials, session or workspace origin.
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
     NotFound:
-      description: Resource does not exist, is owned by a different client, or (for /v1/system/presets) the caller is not an operator.
+      description: Resource does not exist, belongs to another client or is unavailable to this role.
       content:
         application/json:
           schema:
@@ -1170,6 +1974,10 @@ paths:
       responses:
         "200":
           description: All dependencies reachable.
+          headers:
+            X-Octoconv-Local-Login:
+              description: Whether this instance accepts local workspace logins.
+              schema: {type: string, enum: [enabled, disabled]}
           content:
             application/json:
               schema:
@@ -1181,6 +1989,10 @@ paths:
                 status: ok
         "503":
           description: One or more dependencies unreachable.
+          headers:
+            X-Octoconv-Local-Login:
+              description: Whether this instance accepts local workspace logins.
+              schema: {type: string, enum: [enabled, disabled]}
           content:
             application/json:
               schema:
@@ -1262,13 +2074,20 @@ paths:
                     generated single-file signature for a server that still
                     accepts exactly what it always did. Both branches are true
                     of this endpoint. The FIRST part is the document and decides
-                    the conversion, and any further parts
-                    are attachments stored beside it under their own names --
-                    which is how a LaTeX project's \input and \addbibresource
-                    resolve. Only the tex engine accepts more than one; every
-                    other conversion refuses extra parts with 422 rather than
-                    ignoring them. The engine size limit applies to the TOTAL of
-                    all parts, and an attachment name must be a plain file name
+                    the conversion. For compare, send two PDFs or two DXFs
+                    (50 MiB combined) with target png, or two STEP files
+                    containing parts or self-contained assemblies, original first.
+                    Up to 512 closed solids per file and 63 MiB combined. For template, send one DOCX, one JSON
+                    object file and up to 12 uniquely named PNG or JPEG files,
+                    in that order. Maximum 50 MiB combined, 2 MiB of JSON and
+                    8 MiB per image. TeX projects store their attachments
+                    beside the main file. For PDF merges repeat file 2 to 32
+                    times in the desired page order. PDF names may repeat.
+                    Other operations reject extra files with 422. Archive
+                    file parts are members of one ZIP, not attachments of a
+                    primary document, and their bytes are not converted. The
+                    engine size limit applies to the TOTAL of
+                    all parts, and a TeX attachment name must be a plain file name
                     (no path, no leading "-", no control characters), unique
                     within the request, and must not begin with the reserved
                     stems: any name whose part before the first dot is exactly
@@ -1281,6 +2100,26 @@ paths:
                     The document's file name, as sent in its
                     Content-Disposition, is at most 255 bytes; a longer name is
                     refused with 422 (payload_too_large), never truncated.
+                path:
+                  type: array
+                  maxItems: 32
+                  items:
+                    type: string
+                  description: >-
+                    Archive uploads send one path value per file, in file order, or no path fields at all.
+                    The file name stays the base name. Sending no path fields stores each file at the
+                    archive root under that base name. A present path is the full relative path and its
+                    last segment must equal the base name. An empty string stores that file at the archive
+                    root under its base name. Any other count refuses the request before a partial result.
+                source:
+                  type: string
+                  description: >-
+                    The entry format when operation is convert, render, or
+                    sanitize and the one file is a ZIP container.
+                scan:
+                  type: string
+                  enum: ["true", "false"]
+                  description: Request antivirus before submission. False cannot override required mode.
                 target:
                   type: string
                   description: Destination format, e.g. "json", "pdf", "webp". Mutually exclusive with preset.
@@ -1301,6 +2140,10 @@ paths:
                     (payload_too_large), never truncated. The bound applies
                     when a job is created; jobs created before it keep their
                     callback_url.
+                preview:
+                  type: string
+                  description: Optional JSON-encoded ConversionPreview for supported convert jobs.
+                  example: '{"enabled":true,"sizes":[128,512,1280],"format":"webp"}'
                 progress_webhook:
                   type: string
                   enum: ["true", "false"]
@@ -1321,6 +2164,104 @@ paths:
                     omitted or empty; compared exactly, no trimming, no
                     case-folding. The currently available set is discoverable
                     via the operations key of GET /v1/formats.
+
+                    "optimize" accepts one file with a matching target.
+                    Still JPEG, PNG, WebP and PDF have a 100 MiB limit.
+                    MP4, MOV, MKV, WebM, MP3, M4A and OGG have a 2 GiB limit
+                    per input and output and a four-hour duration limit.
+                    Lower deployment limits apply. Default opts.mode=lossless
+                    repackages media without re-encoding. Video requires
+                    one playable video track. Explicit opts.mode=lossy
+                    re-encodes video without resizing (up to 1920 × 1080),
+                    copying audio and subtitles, or re-encodes audio files.
+                    Only lossy media accepts opts.level (light, balanced
+                    by default, or strong). Lossy mode also supports JPEG,
+                    WebP and embedded PDF images. Only lossy JPEG and WebP
+                    accept integer opts.quality from 1 to 100 (default 80).
+                    Use lossless mode for video with transparency. Lossy
+                    mode rejects alpha-bearing video. Unsupported track
+                    layouts fail the job. A valid result
+                    with no savings returns the original bytes.
+                    See docs/API.md#file-optimization.
+
+                    "cutout" accepts one still JPEG, PNG or WebP (16 MiB,
+                    12 million pixels, at most 8192 pixels per side).
+                    Target png or webp. opts.background accepts transparent
+                    (default), white or a #RRGGBB color. See docs/API.md#background-removal.
+                    "diagram" accepts one UTF-8 source of at most 256 KiB.
+                    Use Mermaid (.mmd, .mermaid), PlantUML (.puml, .plantuml)
+                    or Graphviz (.dot, .gv), with target svg or png.
+                    opts.background is white by default or transparent.
+                    PNG also accepts opts.scale of 1 (default), 2 or 3.
+                    Maximum side 4096 pixels. See docs/API.md#diagram-rendering.
+
+                    "tabular" converts one table between csv, xlsx, json and
+                    parquet (different source and target, 16 MiB input, 32 MiB
+                    output). Use opts.sheet for an XLSX worksheet name and
+                    opts.delimiter (comma, semicolon, tab) for CSV. JSON is
+                    an array of flat objects. See docs/API.md#table-conversion.
+
+                    "searchable" accepts one PDF, JPEG, PNG, TIFF or WebP and
+                    target pdf. Set opts.language to eng, rus, eng+rus (default)
+                    or rus+eng. Pages with existing text are skipped.
+                    See docs/API.md#searchable-pdf.
+
+                    "drawing" accepts one STEP, IGES or STL model and target
+                    pdf or svg. The primary file contains three orthographic
+                    projections and an isometric view. A JSON report records
+                    overall dimensions in mm and scale. Options include sheet
+                    (a3 or a4), projection (first_angle or third_angle),
+                    hidden_lines (boolean) and assume_unit (STL only).
+                    Defaults are a3, first_angle, false and mm.
+                    See docs/API.md#create-a-drawing-sheet.
+
+                    "repair" takes one STL file with target stl. It returns a
+                    separate binary STL and a required JSON report with before
+                    and after counts. Holes stay open by default. Set the boolean
+                    opts.fill_holes to true to close isolated triangular openings.
+                    Up to 1,000,000 triangles in each mesh. Review remaining
+                    defects in the report. See docs/API.md#repair-an-stl-mesh.
+
+                    "compare" with target png accepts two revisions of the same
+                    format, original first. PDF compares one sheet per file at
+                    a common DPI. opts.page and opts.revision_page are integers
+                    from 1 through 1000, defaulting to 1 and opts.page respectively.
+                    DXF uses a common model-space frame with matching units.
+                    opts.align optionally translates the revision. Outputs are
+                    primary (PNG overlay), preview (side-by-side grayscale PNG)
+                    and report (JSON). See docs/API.md#compare-drawings.
+
+                    "compare" with target glb returns a GLB model, a JSON report and a PNG preview
+                    for two STEP revisions. Target glb. Original coordinates are
+                    preserved unless opts.align is true, which applies a rigid
+                    transform to the entire revision. Overlapping material counts
+                    once. The JSON report can include hole, profile, chamfer,
+                    pocket, slot and fillet changes in features. The optional bom
+                    object compares the original and revised parts lists
+                    independently of geometry changes.
+                    See docs/API.md#compare-step-revisions.
+
+                    "template" fills a DOCX using the second file (JSON).
+                    Select docx or pdf as target. Use additional file parts
+                    for pictures, referenced by exact basename. Do not send
+                    options, a preset or an automatic preview. An optional
+                    scan applies to every input. See docs/API.md#word-templates.
+
+                    "pdf" requires opts.action. Choose merge for 2 to 32 ordered
+                    PDFs, extract for a page range, or rotate with angle 90, 180
+                    or 270. These actions target pdf. Split targets zip with one
+                    PDF per page (up to 200 files). Pages are one-based, increasing
+                    ranges such as "1,3-5". They are required for extract, optional
+                    for rotate and split, and forbidden for merge.
+
+                    "storyboard" selects representative video frames. Use
+                    target png or webp for a sheet, or json for sample times
+                    and tile coordinates in pixels. The opts JSON object
+                    accepts selection (scene, interval or auto), columns and
+                    rows (1–6, default 4), width (640–2560, default 1600)
+                    and timestamps (boolean, default true). Selection defaults
+                    to scene. Auto returns one unlabelled frame. A scene sheet
+                    can contain fewer tiles than the requested grid.
 
                     "sanitize" rebuilds the file with the enumerated classes of
                     construct removed and produces a second output with
@@ -1347,13 +2288,29 @@ paths:
                     statement and the per-class wording.
 
                     "render" draws a CAD file (step, iges, stl, dxf or dwg) as a
-                    png preview and adds a second output with
-                    role=measurements. The cad pairs are render step->png,
+                    png preview and computes its measurements. A role=measurements
+                    output is optional. The cad pairs are render step->png,
                     iges->png, stl->png, dxf->png and dwg->png; and convert
-                    step->stl, iges->stl, dxf->svg, dxf->pdf, dwg->svg,
-                    dwg->pdf and dwg->png. The options
+                    step->stl, iges->stl, step->glb, iges->glb, stl->glb, dxf->svg, dxf->pdf, dwg->svg,
+                    dwg->pdf and dwg->png. STEP to GLB can include optional
+                    hole profiles, chamfers, pockets, slots and fillets in
+                    asset.extras.features. The optional asset.extras.bom contains
+                    the assembly tree, quantities and available material data.
+                    See docs/API.md#step-bill-of-materials and
+                    docs/API.md#step-hole-recognition. The options
                     are CADOpts; the options each format accepts, the size
                     ceilings and the error codes are in docs/CAD.md.
+
+                    The exact value "archive" with target zip packs the uploads
+                    into one ZIP and does not convert bytes. The published list
+                    is ZIP only, and tar.gz and 7z are refused. An uploaded
+                    archive is stored as bytes and is not unpacked. The ceilings
+                    used by the server are 32 files, 100 MiB total input, and a
+                    120s attempt budget, and those numbers are an unmeasured
+                    code default, not a client-supplied choice. The client does
+                    not supply a download name. The stored result name remains
+                    out.zip. POST /v1/jobs/archive is a different request. It
+                    streams finished results and does not create this job.
                 workflow:
                   type: string
                   description: >-
@@ -1476,6 +2433,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "429":
           description: >-
             One of three independent 429 producers rejected this request,
@@ -1498,6 +2457,14 @@ paths:
           $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
         "500":
           $ref: "#/components/responses/InternalError"
+
+        "503":
+          description: Operator paused new admissions. No job was created.
+          headers:
+            Retry-After: {schema: {type: integer}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
 
     get:
       tags: [Jobs]
@@ -1545,7 +2512,7 @@ paths:
           in: query
           required: false
           description: >-
-            Page size (`JOBS_LIST_DEFAULT_PAGE_SIZE` when omitted). A value
+            Page size (operator default or `JOBS_LIST_DEFAULT_PAGE_SIZE` when omitted). A value
             above `JOBS_LIST_MAX_PAGE_SIZE` is clamped to it rather than
             rejected.
           schema:
@@ -1656,6 +2623,145 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /v1/scan:
+    get:
+      tags: [Jobs]
+      operationId: getScanPolicy
+      summary: Read the current client's antivirus policy
+      responses:
+        "200":
+          description: Current policy
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AntivirusPolicy"}
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "429":
+          description: Too many requests or all intake slots are busy.
+          headers:
+            Retry-After: {schema: {type: integer}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          description: Internal error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: Policy unavailable or job intake paused.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+
+    post:
+      tags: [Jobs]
+      operationId: scanFile
+      summary: Check one file with the antivirus worker
+      description: |
+        A synchronous, report-only operation. Inspect verdict even on HTTP 200.
+        No conversion job or client download link is created. Reports expire after seven days.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: {type: string, format: binary}
+      responses:
+        "200":
+          description: Scan result, including detections and incomplete checks
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AntivirusReport"}
+        "400":
+          description: Malformed request or invalid file count.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "413":
+          description: Upload exceeds the configured size limit.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "422":
+          description: Invalid policy or scanning disabled for this client.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "429":
+          description: Too many requests or all intake slots are busy.
+          headers:
+            Retry-After: {schema: {type: integer}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          description: Internal error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: Policy unavailable or job intake paused.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+
+  /v1/scan/{id}:
+    get:
+      tags: [Jobs]
+      operationId: getScanReport
+      summary: Read a scan report owned by this client
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        "200":
+          description: Scan report
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AntivirusReport"}
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "404":
+          description: Resource unavailable or owned by a different client.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "429":
+          description: Too many requests or all intake slots are busy.
+          headers:
+            Retry-After: {schema: {type: integer}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          description: Internal error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+
   /v1/inspect:
     post:
       tags: [Inspect]
@@ -1667,13 +2773,12 @@ paths:
         characteristics applicable to that format, a typed findings/checks
         report over a closed vocabulary (docs/FINDINGS.md), and the
         (operation, target) triples available for it with an upper-bound
-        duration estimate and a live quota check. This endpoint NEVER
-        writes to S3 or Postgres and NEVER rejects on content -- an
-        unrecognized upload is a normal 200 with an empty format and
-        honest "unknown" statuses, not a 422. It also pins nothing a
-        subsequent POST /v1/jobs could use to skip its own fail-closed
-        validation: inspecting a file has no effect whatsoever on a later
-        job-creation request, even for the identical bytes.
+        duration estimate and a live quota check. Content analysis is
+        read-only and reports unrecognized formats as unknown. Requested
+        or mandatory antivirus scanning runs first and uses a private
+        temporary object and a client-scoped report. Detections and
+        incomplete scans block analysis. Job submission independently
+        enforces the current policy and all normal content validation.
       requestBody:
         required: true
         content:
@@ -1685,14 +2790,17 @@ paths:
                   type: string
                   format: binary
                   description: The file to inspect.
+                scan:
+                  type: string
+                  enum: ["true", "false"]
+                  description: Request a scan before inspection. False cannot override required mode.
               required: [file]
               additionalProperties: false
       responses:
         "200":
           description: >-
             The file was parsed (or, for unrecognized content, honestly
-            reported as such). Always 200 -- this endpoint reports, it
-            never rejects on content.
+            reported as such) after passing any applicable antivirus check.
           content:
             application/json:
               schema:
@@ -1726,6 +2834,18 @@ paths:
               example:
                 error: file exceeds size limit
                 code: payload_too_large
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          description: The scan was disabled, incomplete or detected a threat.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "503":
+          description: The antivirus worker or policy was unavailable.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
         "429":
           description: >-
             One of THREE independent 429 producers rejected this request,
@@ -1749,6 +2869,60 @@ paths:
           $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
         "500":
           $ref: "#/components/responses/InternalError"
+
+  /v1/jobs/sync:
+    post:
+      tags: [Jobs]
+      operationId: createSyncJob
+      summary: Submit a job and wait briefly for its primary output
+      description: >-
+        Same multipart fields, credentials, workers and quotas as POST /v1/jobs.
+        Waiting begins after admission. A Location header identifies an admitted job
+        even when result delivery fails. Poll that job instead of submitting again.
+      parameters:
+        - $ref: "#/paths/~1v1~1jobs/post/parameters/0"
+        - name: wait
+          in: query
+          description: Seconds to wait after admission. Zero skips waiting.
+          schema: {type: integer, minimum: 0, maximum: 30, default: 5}
+      requestBody:
+        $ref: "#/paths/~1v1~1jobs/post/requestBody"
+      responses:
+        "200":
+          description: Primary output as an attachment. Other outputs remain on the job.
+          headers:
+            Location: {schema: {type: string}}
+          content:
+            "*/*":
+              schema: {type: string, format: binary}
+        "202":
+          $ref: "#/components/responses/JobPending"
+        "400":
+          $ref: "#/paths/~1v1~1jobs/post/responses/400"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/JobStopped"
+        "413":
+          $ref: "#/paths/~1v1~1jobs/post/responses/413"
+        "422":
+          $ref: "#/paths/~1v1~1jobs/post/responses/422"
+        "429":
+          $ref: "#/paths/~1v1~1jobs/post/responses/429"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Admission paused or status or primary output unavailable. Check Location before retrying.
+          headers:
+            Location: {schema: {type: string}}
+            Retry-After: {schema: {type: integer}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
 
   /v1/jobs/archive:
     post:
@@ -1781,7 +2955,10 @@ paths:
                     format: uuid
       responses:
         "200":
-          description: Complete ZIP attachment results.zip
+          description: >-
+            Complete ZIP attachment results.zip. The response Content-Disposition
+            is attachment; filename="results.zip". This route streams finished
+            results and does not create a job.
           content:
             application/zip:
               schema:
@@ -1808,86 +2985,552 @@ paths:
         "504":
           description: Archive preparation timed out
 
-  /v1/jobs/{id}/repeat:
-    parameters:
-      - in: path
-        name: id
-        required: true
-        schema:
-          type: string
-          format: uuid
+  /v1/jobs/{id}/media-source:
     get:
-      summary: Open previous conversion settings without creating work
+      tags: [Jobs]
+      operationId: getJobMediaSource
+      summary: Request a temporary GET link for an owned job's retained primary media input
       description: >-
-        Only terminal owned tasks. Returns saved conversion settings and input availability,
-        never object keys. Temporary storage failures return503, not expired-source flags.
-        Probes are bounded to15seconds and100inputs. Opening consumes no conversion quota.
+        Available for client API keys and non-viewer sessions. The signed URL
+        supports byte ranges and uses the configured download lifetime.
+        Treat it as a secret and never send workspace credentials to it.
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
       responses:
         "200":
-          description: Repeat settings and ordered input availability
+          description: A single signed read link and media metadata. Do not cache.
           content:
             application/json:
               schema:
                 type: object
-                required: [job_id, operation, source_format, target_format, opts, inputs]
+                required: [url, format, size_bytes]
                 properties:
-                  job_id:
-                    type: string
-                    format: uuid
-                  operation:
-                    type: string
-                  source_format:
-                    type: string
-                  target_format:
-                    type: string
-                  opts:
-                    type: object
-                    additionalProperties: true
-                  inputs:
-                    type: array
-                    items:
-                      type: object
-                      required: [ordinal, filename, format, size_bytes, available]
-                      properties:
-                        ordinal:
-                          type: integer
-                        filename:
-                          type: string
-                        format:
-                          type: string
-                        size_bytes:
-                          type: integer
-                          format: int64
-                        available:
-                          type: boolean
+                  url: {type: string, format: uri}
+                  format: {type: string, enum: [mp4, webm, mov, avi, mkv, mp3, wav, m4a, ogg]}
+                  size_bytes: {type: integer, format: int64, minimum: 1}
         "400":
-          description: Invalid job ID
+          description: Invalid job ID.
         "401":
-          description: Invalid API key
+          $ref: "#/components/responses/Unauthorized"
         "404":
-          description: Missing or foreign task
-        "409":
-          description: Task is not terminal or input set is unavailable
+          description: Media unavailable, unsupported or inaccessible to this role or client.
         "429":
-          description: Request rate or repeat preparation capacity exhausted
+          $ref: "#/components/responses/TooManyRequests"
         "431":
           $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
         "500":
-          description: Repository failure
-        "501":
-          description: Repeat unavailable on this server
+          $ref: "#/components/responses/InternalError"
         "503":
-          description: Source storage temporarily unavailable
-    post:
-      summary: Explicitly create a new task from retained inputs and edited settings
+          description: Storage or link issuance unavailable.
+
+  /v1/jobs/{id}/source:
+    get:
+      tags: [Jobs]
+      operationId: getJobSource
+      summary: Read an owned job's retained primary image, PDF, text, spreadsheet or EPUB
       description: >-
-        Copies inputs to fresh task-owned keys through normal create intake validation.
-        Does not inherit callbacks, progress webhooks, correlation IDs or preset provenance.
-        Source staging is bounded to100inputs, the lower of100MiB and the configured upload
-        limit, two concurrent preparations per process and two minutes. Temporary files are
-        removed on all paths. Uses current content, option, attachment and quota validation.
-        Missing inputs return409 for replacement upload through POST /v1/jobs.
-        Failed or uncertain creation must not be retried automatically.
+        Available for client API keys and non-viewer sessions. Returns only input zero,
+        as an untrusted attachment. Images, PDFs and STL originals of repair jobs are limited to 64 MiB.
+        With X-Octoconv-Text-Source v1, TXT, JSON, SRT, VTT, Markdown,
+        reStructuredText, Org and LaTeX are limited to 4 MiB.
+        With X-Octoconv-Sheet-Source v1, XLSX and CSV are limited to 16 MiB.
+        With X-Octoconv-EPUB-Source v1, EPUB is limited to 64 MiB.
+        No URLs or object keys are exposed.
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "200":
+          description: Uncached primary file bytes.
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        "400":
+          description: Invalid job ID.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Source is unavailable, unsupported, not owned by this client or inaccessible to this role.
+        "413":
+          description: Source exceeds the viewer limit.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Source storage temporarily unavailable.
+
+  /v1/library:
+    get:
+      summary: Browse the authenticated client library, newest first
+      parameters:
+        - {name: folder, in: query, required: false, schema: {type: string}}
+        - {name: q, in: query, required: false, schema: {type: string}}
+        - {name: favorites, in: query, required: false, schema: {type: boolean}}
+        - {name: offset, in: query, required: false, schema: {type: integer}}
+      responses:
+        "200":
+          description: Success.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LibraryPage"}
+        "400":
+          description: Invalid request or missing file length.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Stale version, duplicate folder, nonempty folder or library at capacity.
+        "422":
+          description: Invalid name, folder or operation.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Storage temporarily unavailable.
+  /v1/library/rules:
+    get:
+      summary: List rules and recent automatic submissions for the current client
+      responses:
+        "200":
+          description: Success.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AutomationLog"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Concurrent edit, duplicate rule or capacity limit.
+        "422":
+          description: Invalid rule, workflow reference or format pair.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Service temporarily unavailable.
+    post:
+      summary: Create a library processing rule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, event, folder_id, enabled, source, operation, target, workflow]
+              properties:
+                name: {type: string}
+                event: {type: string, enum: [upload, source, result, move]}
+                folder_id: {type: string}
+                enabled: {type: boolean}
+                source: {type: string}
+                operation: {type: string}
+                target: {type: string}
+                workflow: {type: string}
+      responses:
+        "201":
+          description: Success.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AutomationRule"}
+        "400":
+          description: Invalid JSON body. The JSON body has 1250 ms to arrive in full once the server starts reading it. A body still incomplete then is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Concurrent edit, duplicate rule or capacity limit.
+        "422":
+          description: Invalid rule, workflow reference or format pair.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Service temporarily unavailable.
+  /v1/library/rules/{rule_id}:
+    put:
+      summary: Replace a rule using its current version
+      parameters:
+        - {name: rule_id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, event, folder_id, enabled, source, operation, target, workflow, version]
+              properties:
+                name: {type: string}
+                event: {type: string, enum: [upload, source, result, move]}
+                folder_id: {type: string}
+                enabled: {type: boolean}
+                source: {type: string}
+                operation: {type: string}
+                target: {type: string}
+                workflow: {type: string}
+                version: {type: string, format: uuid}
+      responses:
+        "200":
+          description: Success.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AutomationRule"}
+        "400":
+          description: Invalid JSON body. The JSON body has 1250 ms to arrive in full once the server starts reading it. A body still incomplete then is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Concurrent edit, duplicate rule or capacity limit.
+        "422":
+          description: Invalid rule, workflow reference or format pair.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Service temporarily unavailable.
+    delete:
+      summary: Delete a rule using its current version
+      parameters:
+        - {name: rule_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: version, in: query, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "204":
+          description: Success.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Concurrent edit, duplicate rule or capacity limit.
+        "422":
+          description: Invalid rule, workflow reference or format pair.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Service temporarily unavailable.
+  /v1/library/folders:
+    post:
+      summary: Create an empty folder
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: {type: string}
+      responses:
+        "201":
+          description: Success.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LibraryEntry"}
+        "400":
+          description: Invalid selection or invalid JSON body. The JSON body has 1250 ms to arrive in full once the server starts reading it. A body still incomplete then is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Stale version, duplicate folder, nonempty folder or library at capacity.
+        "422":
+          description: Invalid name, folder or operation.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Storage temporarily unavailable.
+  /v1/library/files:
+    post:
+      summary: Save an independent copy of a job input or output
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [job_id, side, ordinal, folder_id]
+              properties:
+                job_id: {type: string, format: uuid}
+                side: {type: string, enum: [source, result]}
+                ordinal: {type: integer, minimum: 0}
+                folder_id: {type: string}
+      responses:
+        "201":
+          description: Success.
+          headers:
+            X-Octoconv-Rule-Matched:
+              description: At least one rule matched. See the automation journal for admission status.
+              schema: {type: string, enum: [v1]}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LibraryEntry"}
+        "400":
+          description: Invalid selection or invalid JSON body. The JSON body has 1250 ms to arrive in full once the server starts reading it. A body still incomplete then is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Stale version, duplicate folder, nonempty folder or library at capacity.
+        "413":
+          description: File exceeds the allowed size.
+        "422":
+          description: Invalid name, folder or operation.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Storage temporarily unavailable.
+  /v1/library/upload:
+    post:
+      summary: Upload a file with Content-Length and a percent-encoded UTF-8 filename
+      parameters:
+        - {name: X-Octoconv-Filename, in: header, required: true, schema: {type: string}}
+        - {name: folder, in: query, required: false, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        "201":
+          description: Success.
+          headers:
+            X-Octoconv-Rule-Matched:
+              description: At least one rule matched. See the automation journal for admission status.
+              schema: {type: string, enum: [v1]}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LibraryEntry"}
+        "400":
+          description: Invalid request or missing file length.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Stale version, duplicate folder, nonempty folder or library at capacity.
+        "413":
+          description: File exceeds the allowed size.
+        "422":
+          description: Invalid name, folder or operation.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Storage temporarily unavailable.
+  /v1/library/{file_id}:
+    put:
+      summary: Update a file or rename a folder with its current version
+      parameters:
+        - {name: file_id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, version, folder_id, favorite]
+              properties:
+                name: {type: string}
+                version: {type: string, format: uuid}
+                folder_id: {type: string}
+                favorite: {type: boolean}
+      responses:
+        "200":
+          description: Success.
+          headers:
+            X-Octoconv-Rule-Matched:
+              description: At least one rule matched. See the automation journal for admission status.
+              schema: {type: string, enum: [v1]}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LibraryEntry"}
+        "400":
+          description: Invalid selection or invalid JSON body. The JSON body has 1250 ms to arrive in full once the server starts reading it. A body still incomplete then is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Stale version, duplicate folder, nonempty folder or library at capacity.
+        "422":
+          description: Invalid name, folder or operation.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Storage temporarily unavailable.
+    delete:
+      summary: Delete a library copy or an empty folder
+      parameters:
+        - {name: file_id, in: path, required: true, schema: {type: string}}
+        - {name: version, in: query, required: true, schema: {type: string}}
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Stale version, duplicate folder, nonempty folder or library at capacity.
+        "422":
+          description: Invalid name, folder or operation.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Storage temporarily unavailable.
+  /v1/files/{file_id}/preview:
+    get:
+      operationId: getFilePreview
+      summary: Render a private library file at a requested width
+      description: >-
+        Requires a client key or a writable workspace account. A cache miss may
+        create a normal render job and count toward quotas. Repeat the same GET
+        after a 202 to receive the requested image. Location points to the job
+        for the original PNG, which may differ in size and encoding.
+      parameters:
+        - {name: file_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - name: width
+          in: query
+          schema: {type: integer, minimum: 64, maximum: 1280, default: 640}
+        - name: format
+          in: query
+          schema: {type: string, enum: [png, webp], default: png}
+        - name: view
+          in: query
+          description: 3D CAD only. Defaults to iso.
+          schema: {type: string, enum: [iso, auto, front, back, top, bottom, left, right]}
+        - name: mode
+          in: query
+          description: 3D CAD only. Defaults to technical.
+          schema: {type: string, enum: [technical, realistic]}
+        - name: wait
+          in: query
+          description: Seconds to wait for a job. Zero checks an existing job once.
+          schema: {type: integer, minimum: 0, maximum: 30, default: 5}
+      responses:
+        "200":
+          description: Private preview image.
+          content:
+            image/png:
+              schema: {type: string, format: binary}
+            image/webp:
+              schema: {type: string, format: binary}
+        "202":
+          $ref: "#/components/responses/JobPending"
+        "400":
+          description: Invalid or repeated preview parameter, or unreadable source.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The source expired or rendering failed or was canceled.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/Error"
+                  - $ref: "#/components/responses/JobStopped/content/application~1json/schema"
+        "413":
+          $ref: "#/paths/~1v1~1jobs/post/responses/413"
+        "422":
+          $ref: "#/paths/~1v1~1jobs/post/responses/422"
+        "429":
+          $ref: "#/paths/~1v1~1jobs/post/responses/429"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Storage, job status or preview unavailable, or admission paused.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+
+  /v1/library/{file_id}/content:
+    get:
+      summary: Download an opaque attachment from the client library
+      parameters:
+        - {name: file_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: Success.
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Stale version, duplicate folder, nonempty folder or library at capacity.
+        "422":
+          description: Invalid name, folder or operation.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Storage temporarily unavailable.
+  /v1/library/{file_id}/jobs:
+    post:
+      summary: Submit a new job using a saved library file
+      description: Uses current conversion, upload and quota checks. The source copy stays in the library.
+      parameters:
+        - {name: file_id, in: path, required: true, schema: {type: string, format: uuid}}
       requestBody:
         required: true
         content:
@@ -1901,6 +3544,8 @@ paths:
                   type: string
                 target:
                   type: string
+                preview:
+                  $ref: '#/components/schemas/ConversionPreview'
                 opts:
                   type: object
                   additionalProperties: true
@@ -1952,7 +3597,168 @@ paths:
         "501":
           description: Repeat unavailable on this server
         "503":
+          description: Source storage temporarily unavailable or admission paused before a repeat.
+          headers:
+            Retry-After: {schema: {type: integer}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+  /v1/jobs/{id}/repeat:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: Open previous conversion settings without creating work
+      description: >-
+        Only terminal owned tasks. Returns saved conversion settings and input availability,
+        never object keys. Temporary storage failures return503, not expired-source flags.
+        Probes are bounded to15seconds and100inputs. Opening consumes no conversion quota.
+      responses:
+        "200":
+          description: Repeat settings and ordered input availability
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job_id, operation, source_format, target_format, opts, inputs]
+                properties:
+                  job_id:
+                    type: string
+                    format: uuid
+                  operation:
+                    type: string
+                  source_format:
+                    type: string
+                  target_format:
+                    type: string
+                  preview:
+                    $ref: '#/components/schemas/ConversionPreview'
+                  opts:
+                    type: object
+                    additionalProperties: true
+                  inputs:
+                    type: array
+                    items:
+                      type: object
+                      required: [ordinal, filename, format, size_bytes, available]
+                      properties:
+                        ordinal:
+                          type: integer
+                        filename:
+                          type: string
+                        format:
+                          type: string
+                        size_bytes:
+                          type: integer
+                          format: int64
+                        available:
+                          type: boolean
+        "400":
+          description: Invalid job ID
+        "401":
+          description: Invalid API key
+        "404":
+          description: Missing or foreign task
+        "409":
+          description: Task is not terminal or input set is unavailable
+        "429":
+          description: Request rate or repeat preparation capacity exhausted
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          description: Repository failure
+        "501":
+          description: Repeat unavailable on this server
+        "503":
           description: Source storage temporarily unavailable
+    post:
+      summary: Explicitly create a new task from retained inputs and edited settings
+      description: >-
+        Copies inputs to fresh task-owned keys through normal create intake validation.
+        Does not inherit callbacks, progress webhooks, correlation IDs or preset provenance.
+        Source staging is bounded to100inputs, the lower of100MiB and the configured upload
+        limit, two concurrent preparations per process and two minutes. Temporary files are
+        removed on all paths. Uses current content, option, attachment and quota validation.
+        An archive repeat writes each stored member path as a path field, in order, and leaves opts empty.
+        A different path list or any other opts key is refused before the inputs are downloaded.
+        Missing inputs return409 for replacement upload through POST /v1/jobs.
+        Failed or uncertain creation must not be retried automatically.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [operation, target]
+              properties:
+                operation:
+                  type: string
+                target:
+                  type: string
+                preview:
+                  $ref: '#/components/schemas/ConversionPreview'
+                opts:
+                  type: object
+                  additionalProperties: true
+      responses:
+        "201":
+          description: >-
+            The create handler answers 201 for a workflow admission.
+            Repeat calls that handler. A repeat form has no workflow
+            field, so a repeat request takes the one-step result.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [job_id, status]
+                properties:
+                  job_id:
+                    type: string
+                    format: uuid
+                  status:
+                    type: string
+                    enum: [queued]
+        "202":
+          description: New queued task, same response shape as POST /v1/jobs
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobCreated"
+        "400":
+          description: Invalid selection, or invalid JSON body. The JSON body has 1250 ms to arrive in full once the server starts reading it; a body still incomplete then is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+        "401":
+          description: Invalid API key
+        "404":
+          description: Missing or foreign task
+        "409":
+          description: Task is not terminal or input set is unavailable
+        "413":
+          description: Original sources exceed repeat or normal intake limits
+        "415":
+          description: Unsupported content type
+        "422":
+          description: Current conversion, options or input validation rejected the request
+        "429":
+          description: Request rate or repeat preparation capacity exhausted
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          description: Repository failure
+        "501":
+          description: Repeat unavailable on this server
+        "503":
+          description: Source storage temporarily unavailable or admission paused before a repeat.
+          headers:
+            Retry-After: {schema: {type: integer}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
 
   /v1/jobs/{id}:
     get:
@@ -1966,9 +3772,17 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: include
+          in: query
+          description: Include operation for compare, storyboard, template and PDF tools jobs. By default only non-CAD render previews return operation.
+          schema: {type: string, enum: [operation]}
       responses:
         "200":
           description: Job found and visible to the caller.
+          headers:
+            X-Octoconv-Workflow:
+              description: Present when the job has a workflow snapshot.
+              schema: {type: string, enum: [v1]}
           content:
             application/json:
               schema:
@@ -2040,6 +3854,13 @@ paths:
       responses:
         "200":
           description: The stored chain. Overall progress stays null.
+          headers:
+            X-Octoconv-Workflow-Ref:
+              description: Percent-escaped name followed by @version. Omitted for references longer than 512 encoded bytes.
+              schema: {type: string}
+            X-Octoconv-Workflow-Stopped-Step:
+              description: Snapshot step where processing stopped, if known for a failed or canceled job.
+              schema: {type: string, format: uuid}
           content:
             application/json:
               schema:
@@ -2085,8 +3906,11 @@ paths:
         status (`done`/`failed`/`canceled`). The terminal event carries
         `status` only -- never a presigned URL; fetch `GET /v1/jobs/{id}` for
         the result. Streams are also closed by a server-side maximum duration
-        (`SSE_MAX_STREAM_DURATION`). The data of every event is
-        ProgressEvent.
+        (`SSE_MAX_STREAM_DURATION`). The data of each progress event is
+        ProgressEvent. For progressive 3D CAD jobs a separate named
+        `preview_ready` event may carry PreviewReadyEvent. Its short-lived
+        PNG URL is independent of the final outputs. Do not wait for it
+        before handling completion.
 
         For a cad job an event is also emitted when `stage` changes, and its
         data carries `stage`, `stage_index` and `stage_count`. The stream
@@ -2254,6 +4078,384 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /v1/diagnostics/ui:
+    post:
+      operationId: reportUIError
+      summary: Report an unhandled workspace error when the host enables UI diagnostics
+      description: Authenticated. When enabled, separate budgets allow up to 20 attempts per IP and 10 per client per minute, capped at the configured API rates. Accepts no custom text, URLs or attachments.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [kind, name, view, bundle, line, column]
+              properties:
+                kind: {type: string, enum: [error, unhandledrejection]}
+                name: {type: string, enum: [Error, TypeError, RangeError, ReferenceError, SyntaxError, URIError, EvalError, AggregateError]}
+                view: {type: string, enum: [jobs, formats, workers, monitoring, clients, queue, storage, server, notifications, audit, workflows, users]}
+                bundle: {type: string, enum: [index, NotificationCenter, QueuePanel, ServerPanel, StoragePanel, AuditPanel, ClientsPanel, MonitoringPanel, UsageChart, WorkflowsPanel, WorkflowProgress, shared]}
+                line: {type: integer, minimum: 1, maximum: 10000000}
+                column: {type: integer, minimum: 0, maximum: 10000000}
+      responses:
+        "204":
+          description: Accepted for best-effort delivery. No delivery receipt.
+        "400":
+          description: Invalid JSON body or fields. The JSON body has 1250 ms to arrive in full once the server starts reading it. An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          description: Invalid diagnostic label or code position.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/auth/login:
+    post:
+      tags: [Accounts]
+      operationId: loginWorkspace
+      summary: Sign in with a local workspace account
+      security: []
+      parameters:
+        - {in: header, name: X-Octoconv-Workspace, required: true, schema: {type: string, enum: [v1]}}
+        - {in: header, name: Origin, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [login, password]
+              properties:
+                login: {type: string, minLength: 3, maxLength: 64}
+                password: {type: string, format: password, writeOnly: true}
+      responses:
+        "200":
+          description: Authenticated workspace response.
+          headers:
+            Set-Cookie: {description: Secure HttpOnly session cookie, schema: {type: string}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkspaceSession"}
+        "400":
+          description: Invalid fields. The JSON body has 1250 ms to arrive in full once the server starts reading it. An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/AccountConflict"
+        "422":
+          $ref: "#/components/responses/InvalidAccount"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/auth/session:
+    get:
+      tags: [Accounts]
+      operationId: workspaceSession
+      summary: Get the current browser session
+      security:
+        - SessionID: []
+          SessionCookie: []
+      responses:
+        "200":
+          description: Authenticated workspace response.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkspaceSession"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/AccountConflict"
+        "422":
+          $ref: "#/components/responses/InvalidAccount"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/auth/logout:
+    post:
+      tags: [Accounts]
+      operationId: logoutWorkspace
+      summary: Revoke the current browser session
+      security:
+        - SessionID: []
+          SessionCookie: []
+      responses:
+        "204":
+          description: Change committed.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/AccountConflict"
+        "422":
+          $ref: "#/components/responses/InvalidAccount"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/auth/password:
+    post:
+      tags: [Accounts]
+      operationId: changeWorkspacePassword
+      summary: Change your password and revoke all sessions
+      security:
+        - SessionID: []
+          SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [current_password, password]
+              properties:
+                current_password: {type: string, format: password, writeOnly: true}
+                password: {type: string, format: password, writeOnly: true}
+      responses:
+        "204":
+          description: Change committed.
+        "400":
+          description: Invalid fields. The JSON body has 1250 ms to arrive in full once the server starts reading it. An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/AccountConflict"
+        "422":
+          $ref: "#/components/responses/InvalidAccount"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/users:
+    get:
+      tags: [Accounts]
+      operationId: listWorkspaceUsers
+      summary: List local users visible to this administrator
+      responses:
+        "200":
+          description: Authenticated workspace response.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkspaceDirectory"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/AccountConflict"
+        "422":
+          $ref: "#/components/responses/InvalidAccount"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+    post:
+      tags: [Accounts]
+      operationId: createWorkspaceUser
+      summary: Create an account for one client
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [login, password, client_id, role]
+              properties:
+                login: {type: string, minLength: 3, maxLength: 64}
+                password: {type: string, format: password, writeOnly: true}
+                client_id: {type: string, format: uuid}
+                role: {type: string, enum: [admin, operator, member, viewer]}
+      responses:
+        "204":
+          description: Change committed.
+        "400":
+          description: Invalid fields. The JSON body has 1250 ms to arrive in full once the server starts reading it. An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/AccountConflict"
+        "422":
+          $ref: "#/components/responses/InvalidAccount"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/users/{user_id}/access:
+    put:
+      tags: [Accounts]
+      operationId: changeWorkspaceAccess
+      summary: Change a role or access and revoke sessions
+      parameters:
+        - {in: path, name: user_id, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision, role, enabled]
+              properties:
+                revision: {type: string, format: uuid}
+                role: {type: string, enum: [admin, operator, member, viewer]}
+                enabled: {type: boolean}
+      responses:
+        "204":
+          description: Change committed.
+        "400":
+          description: Invalid fields. The JSON body has 1250 ms to arrive in full once the server starts reading it. An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/AccountConflict"
+        "422":
+          $ref: "#/components/responses/InvalidAccount"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/users/{user_id}/password:
+    post:
+      tags: [Accounts]
+      operationId: resetWorkspacePassword
+      summary: Replace a password and revoke sessions
+      parameters:
+        - {in: path, name: user_id, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision, password]
+              properties:
+                revision: {type: string, format: uuid}
+                password: {type: string, format: password, writeOnly: true}
+      responses:
+        "204":
+          description: Change committed.
+        "400":
+          description: Invalid fields. The JSON body has 1250 ms to arrive in full once the server starts reading it. An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/AccountConflict"
+        "422":
+          $ref: "#/components/responses/InvalidAccount"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/capabilities:
+    get:
+      tags: [Formats]
+      operationId: listCapabilities
+      summary: List format pairs with current worker availability
+      responses:
+        "200":
+          description: Live availability by operation and pair. Only operators get worker identifiers.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accept_jobs, formats]
+                properties:
+                  accept_jobs: {type: boolean}
+                  gallery: {$ref: "#/components/schemas/GalleryDefaults"}
+                  formats:
+                    type: array
+                    items:
+                      type: object
+                      required: [operation, from, to, engine, status]
+                      properties:
+                        operation: {type: string}
+                        from: {type: string}
+                        to: {type: string}
+                        engine: {type: string}
+                        status: {type: string, enum: [ready, paused, unavailable]}
+                        worker_id: {type: string, format: uuid}
+                        capability_id: {type: string}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /v1/formats:
     get:
       tags: [Formats]
@@ -2262,6 +4464,90 @@ paths:
       responses:
         "200":
           description: Registry-derived capability map.
+          headers:
+            X-Octoconv-Capabilities:
+              description: The authenticated format availability directory is enabled.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Workflows:
+              description: Client workflow access. Only administrators can publish versions and inspect the step catalog.
+              schema: {type: string, enum: [view, run, manage]}
+            X-Octoconv-Queue:
+              description: Available to operators with queue administration.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Diagnostics:
+              description: Host accepts sanitized UI diagnostics from authenticated clients.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Notifications:
+              description: Visible to operators with the built-in notification center.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Settings:
+              description: Available to authorized operators with server settings enabled.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Storage:
+              description: Available to operators with storage administration.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Audit:
+              description: Available to authorized operators on servers with an audit log.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Client-Jobs:
+              description: Available to operators on servers with per-client active job listings.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Client-Usage:
+              description: Available to operators on servers with per-client reports.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Client-Limits:
+              description: Available to operators on servers with quota management.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Users:
+              description: Administrator can manage workspace users on this installation.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Clients:
+              description: Available to operators when client management is configured.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Enrollment:
+              description: Available to operators with remote enrollment administration enabled.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Backups:
+              description: Standalone administrator backup controls. The host manager can be offline.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Worker-Packages:
+              description: Local worker packages are available to administrators. The host manager may be offline.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Media-Source:
+              description: Signed playback links for retained primary audio and video inputs.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Sync-Jobs:
+              description: POST /v1/jobs/sync can stream completed results for this caller. Normal admission checks still apply.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Preview-Settings:
+              description: Operator access to library preview settings and cache controls.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Library-Previews:
+              description: Support for dynamic library previews. Check gallery.enabled in capabilities and confirm a render pair to PNG in formats, then check accept_jobs and ready status for that pair in /v1/capabilities.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Automations:
+              description: Manage shared client rules for library events.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Library:
+              description: Client file library access. Read-only sessions see saved results.
+              schema: {type: string, enum: [read, write]}
+            X-Octoconv-EPUB-Source:
+              description: Read retained primary EPUB inputs for an owned job.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Sheet-Source:
+              description: Read retained primary XLSX and CSV inputs for an owned job.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Text-Source:
+              description: Request retained primary text inputs for an owned job.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Source-View:
+              description: Request retained primary images or PDFs for an owned job.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Workers:
+              description: Advertised only to authorized operators on servers with worker controls.
+              schema:
+                type: string
+                enum: [dispatch]
           content:
             application/json:
               schema:
@@ -2380,6 +4666,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "431":
@@ -2628,6 +4916,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "431":
@@ -3032,6 +5322,687 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /v1/system/notifications:
+    get:
+      tags: [System]
+      operationId: listNotifications
+      summary: Read the operator inbox, newest changes first
+      description: Operator only. All API keys of one operator client share read state.
+      parameters:
+        - {in: query, name: source, schema: {type: string, enum: [workers, queue, monitoring, storage]}}
+        - {in: query, name: state, schema: {type: string, enum: [active, unread, closed]}}
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 50, default: 25}}
+        - {in: query, name: cursor, schema: {type: string, pattern: '^[1-9][0-9]*$'}}
+      responses:
+        "200":
+          description: Read the operator inbox, newest changes first
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/NotificationPage"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Incident, assignment or rule revision changed. Refresh before retrying.
+        "422":
+          description: Invalid filter, revision, action or threshold.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/notifications/rules:
+    get:
+      tags: [System]
+      operationId: getNotificationRules
+      summary: Read shared incident thresholds
+      description: Operator only. All API keys of one operator client share read state.
+      responses:
+        "200":
+          description: Read shared incident thresholds
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/NotificationRules"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Incident, assignment or rule revision changed. Refresh before retrying.
+        "422":
+          description: Invalid filter, revision, action or threshold.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    put:
+      tags: [System]
+      operationId: setNotificationRules
+      summary: Save shared incident thresholds
+      description: Operator only. All API keys of one operator client share read state.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/NotificationRules"}
+      responses:
+        "200":
+          description: Save shared incident thresholds
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/NotificationRules"}
+        "400":
+          description: >-
+            Invalid, duplicate or missing fields. The JSON body has 1250 ms to arrive in full once the server starts reading it.
+            An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Incident, assignment or rule revision changed. Refresh before retrying.
+        "422":
+          description: Invalid filter, revision, action or threshold.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/notifications/read-all:
+    post:
+      tags: [System]
+      operationId: readAllNotifications
+      summary: Mark notifications read through the last observed version
+      description: Operator only. All API keys of one operator client share read state.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [through]
+              properties:
+                through: {type: string, pattern: '^[1-9][0-9]*$'}
+      responses:
+        "204":
+          description: Operation completed.
+        "400":
+          description: >-
+            Invalid, duplicate or missing fields. The JSON body has 1250 ms to arrive in full once the server starts reading it.
+            An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Incident, assignment or rule revision changed. Refresh before retrying.
+        "422":
+          description: Invalid filter, revision, action or threshold.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/notifications/{id}:
+    post:
+      tags: [System]
+      operationId: updateNotification
+      summary: Change read state or take or release responsibility
+      description: Operator only. All API keys of one operator client share read state.
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, version, assignment]
+              properties:
+                assignment: {type: string, format: uuid}
+                action: {type: string, enum: [read, unread, claim, release]}
+                version: {type: string, pattern: '^[1-9][0-9]*$'}
+      responses:
+        "204":
+          description: Operation completed.
+        "400":
+          description: >-
+            Invalid, duplicate or missing fields. The JSON body has 1250 ms to arrive in full once the server starts reading it.
+            An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Incident, assignment or rule revision changed. Refresh before retrying.
+        "422":
+          description: Invalid filter, revision, action or threshold.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/settings:
+    get:
+      tags: [System]
+      operationId: getServerSettings
+      summary: Read installation policy and the responding Core replica's limits
+      responses:
+        "200":
+          description: Operator-only settings. Byte counts are decimal strings.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ServerSettings"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    put:
+      tags: [System]
+      operationId: saveServerSettings
+      summary: Update installation settings using the revision from GET
+      description: Operator only. Use null to reset an override. The existing queue continues during a submission pause.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ServerPolicy"}
+      responses:
+        "200":
+          description: Committed policy and effective limits.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ServerSettings"}
+        "400":
+          description: >-
+            Invalid JSON or fields. The JSON body has 1250 ms to arrive in full once the server starts reading it.
+            An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+        "409":
+          description: Policy changed. Fetch the latest revision before editing again.
+        "422":
+          description: Setting outside the supported range or host ceiling.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/settings/previews:
+    get:
+      tags: [System]
+      operationId: getLibraryPreviewSettings
+      summary: Read installation preview policy and local cache statistics
+      responses:
+        "200":
+          description: Shared policy and local cache statistics.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LibraryPreviewSettings"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    put:
+      tags: [System]
+      operationId: saveLibraryPreviewSettings
+      summary: Replace the installation preview policy using the current revision
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/LibraryPreviewPolicy"}
+      responses:
+        "200":
+          description: Shared policy and local cache statistics.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LibraryPreviewSettings"}
+        "400":
+          description: >-
+            Invalid or incomplete request. The JSON body has 1250 ms to arrive in full once the server starts reading it.
+            An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+        "409":
+          description: Settings changed. Read the latest revision before retrying.
+        "422":
+          description: Setting outside the supported range.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/settings/previews/clear:
+    post:
+      tags: [System]
+      operationId: clearLibraryPreviewCache
+      summary: Invalidate completed library previews on all replicas
+      description: Operator only. Replicas apply the change on their next preview or cache settings request. Pending jobs and files remain intact.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision]
+              properties:
+                revision: {$ref: "#/components/schemas/LibraryPreviewPolicy/properties/revision"}
+      responses:
+        "200":
+          description: Shared policy and local cache statistics.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LibraryPreviewSettings"}
+        "400":
+          description: >-
+            Invalid or incomplete request. The JSON body has 1250 ms to arrive in full once the server starts reading it.
+            An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+        "409":
+          description: Settings changed. Read the latest revision before retrying.
+        "422":
+          description: Setting outside the supported range.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/queue:
+    get:
+      tags: [System]
+      operationId: listOperatorQueue
+      summary: List queued Worker Protocol jobs across clients
+      description: Operators only. Higher priority first, then creation time and ID. State counts cover every page and ignore the state filter.
+      parameters:
+        - {in: query, name: engine, schema: {type: string}}
+        - {in: query, name: state, schema: {type: string, enum: [waiting, delayed, paused]}}
+        - {in: query, name: priority, schema: {type: integer, enum: [-1, 0, 1]}}
+        - {in: query, name: q, description: Literal client name substring or job or client UUID prefix up to 128 bytes., schema: {type: string}}
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+        - {in: query, name: cursor, schema: {type: string}}
+      responses:
+        "200":
+          description: Queue snapshot. Worker availability, quotas and deadlines still apply.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [snapshot_at, waiting, delayed, paused, jobs, next_cursor]
+                properties:
+                  snapshot_at: {type: string, format: date-time}
+                  waiting: {type: integer}
+                  delayed: {type: integer}
+                  paused: {type: integer}
+                  jobs:
+                    type: array
+                    items: {$ref: "#/components/schemas/QueuedJob"}
+                  next_cursor: {type: [string, "null"]}
+        "400":
+          description: Invalid cursor.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          description: Invalid filter or control value.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/queue/{job_id}/priority:
+    put:
+      tags: [System]
+      operationId: setQueuedJobPriority
+      summary: Set low (-1), normal (0) or high (1) priority
+      description: Operator only. Use the opaque revision from the current queue page.
+      parameters:
+        - {in: path, name: job_id, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision, priority]
+              properties:
+                revision: {type: string, minLength: 1, maxLength: 32}
+                priority: {type: integer, enum: [-1, 0, 1]}
+      responses:
+        "204":
+          description: Operation completed. Refresh the queue before another change.
+        "400":
+          description: >-
+            Invalid JSON or fields. The JSON body has 1250 ms to arrive in full once the server starts reading it.
+            An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+        "409":
+          description: Job changed, expired or left the queue.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          description: Invalid filter or control value.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/queue/{job_id}/pause:
+    post:
+      tags: [System]
+      operationId: pauseQueuedJob
+      summary: Pause dispatch without extending the job deadline
+      description: Operator only. Use the opaque revision from the current queue page.
+      parameters:
+        - {in: path, name: job_id, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision]
+              properties:
+                revision: {type: string, minLength: 1, maxLength: 32}
+      responses:
+        "204":
+          description: Operation completed. Refresh the queue before another change.
+        "400":
+          description: >-
+            Invalid JSON or fields. The JSON body has 1250 ms to arrive in full once the server starts reading it.
+            An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+        "409":
+          description: Job changed, expired or left the queue.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          description: Invalid filter or control value.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/queue/{job_id}/resume:
+    post:
+      tags: [System]
+      operationId: resumeQueuedJob
+      summary: Resume dispatch without bypassing a retry delay
+      description: Operator only. Use the opaque revision from the current queue page.
+      parameters:
+        - {in: path, name: job_id, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision]
+              properties:
+                revision: {type: string, minLength: 1, maxLength: 32}
+      responses:
+        "204":
+          description: Operation completed. Refresh the queue before another change.
+        "400":
+          description: >-
+            Invalid JSON or fields. The JSON body has 1250 ms to arrive in full once the server starts reading it.
+            An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+        "409":
+          description: Job changed, expired or left the queue.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          description: Invalid filter or control value.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/queue/{job_id}/cancel:
+    post:
+      tags: [System]
+      operationId: cancelQueuedJob
+      summary: Cancel a queued protocol job
+      description: Operator only. Use the opaque revision from the current queue page.
+      parameters:
+        - {in: path, name: job_id, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision]
+              properties:
+                revision: {type: string, minLength: 1, maxLength: 32}
+      responses:
+        "204":
+          description: Operation completed. Refresh the queue before another change.
+        "400":
+          description: >-
+            Invalid JSON or fields. The JSON body has 1250 ms to arrive in full once the server starts reading it.
+            An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+        "409":
+          description: Job changed, expired or left the queue.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          description: Invalid filter or control value.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/storage:
+    get:
+      tags: [System]
+      operationId: getStoragePolicy
+      summary: Read the operator file expiration settings
+      responses:
+        "200":
+          description: Read the operator file expiration settings.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/StoragePolicy"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Storage or database unavailable. A usage scan may already be running.
+
+  /v1/system/storage/usage:
+    get:
+      tags: [System]
+      operationId: getStorageUsage
+      summary: Count live objects and bytes by prefix for operators
+      responses:
+        "200":
+          description: Count live objects and bytes by prefix for operators.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/StorageUsage"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Storage or database unavailable. A usage scan may already be running.
+
+  /v1/system/storage/retention:
+    put:
+      tags: [System]
+      operationId: updateStorageRetention
+      summary: Set file expiration for this installation
+      description: Operator only. Reducing a lifetime or enabling expiration affects existing files. Pass both default_days values when custom is false.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision, custom, uploads_days, results_days, confirm_shorter]
+              properties:
+                revision: {type: string, format: uuid}
+                custom: {type: boolean}
+                uploads_days: {$ref: "#/components/schemas/StorageDays"}
+                results_days: {$ref: "#/components/schemas/StorageDays"}
+                confirm_shorter: {type: boolean, description: Required true when shortening a lifetime or retrying an unconfirmed change.}
+      responses:
+        "200":
+          description: Set file expiration for this installation.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/StoragePolicy"}
+        "202":
+          description: Revision committed, application unconfirmed. Check the latest revision and storage access before retrying. A newer change can supersede this one.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/StoragePolicy"}
+        "400":
+          description: >-
+            Invalid JSON or missing, duplicate or unexpected fields.
+            The JSON body has 1250 ms to arrive in full once the server starts reading it.
+            An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "409":
+          description: Stale revision or a queued or active job uses the affected prefix. No new revision committed.
+        "422":
+          description: Invalid lifetime, default mismatch or missing confirmation.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Storage or database unavailable. A usage scan may already be running.
+
+  /v1/system/audit:
+    get:
+      tags: [System]
+      operationId: listOperatorEvents
+      summary: Read committed administrative changes
+      description: Operator-only. Latest event IDs first. Use next_cursor to continue with the same filters.
+      parameters:
+        - {name: include, in: query, description: Include notification events in the combined audit stream., schema: {type: string, enum: [notifications]}}
+        - {name: category, in: query, schema: {type: string, enum: [client, key, limits, worker, preset, workflow, job, storage, settings, notifications]}}
+        - {name: source, in: query, schema: {type: string, enum: [api, cli]}}
+        - {name: period, in: query, description: Inclusive UTC days ending today. Omit for all time., schema: {type: string, enum: [today, 7d, 30d]}}
+        - {name: actor_id, in: query, schema: {type: string, format: uuid}}
+        - {name: target_id, in: query, schema: {type: string, format: uuid}}
+        - {name: q, in: query, description: Literal name or UUID substring up to 256 UTF-8 bytes., schema: {type: string}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+        - {name: cursor, in: query, schema: {type: string, pattern: '^[1-9][0-9]*$'}}
+      responses:
+        "200":
+          description: Read-only event history. Responses must not be cached.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [events, next_cursor]
+                properties:
+                  events:
+                    type: array
+                    items: {$ref: "#/components/schemas/OperatorEvent"}
+                  next_cursor: {type: [string, "null"]}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          description: Invalid or repeated filter or cursor.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /v1/system/usage:
     get:
       tags: [System]
@@ -3258,6 +6229,877 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /v1/system/clients:
+    get:
+      tags: [System]
+      operationId: listSystemClients
+      summary: List clients and key metadata without credentials
+      description: Operator-only. Responses must not be cached.
+      responses:
+        "200":
+          description: Client directory.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [clients]
+                properties:
+                  clients:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/SystemClient"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Unknown client or key, unavailable administration, or caller lacks operator rights.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+    post:
+      tags: [System]
+      operationId: createSystemClient
+      summary: Create a client and return its primary key once
+      description: Operator-only. Responses must not be cached.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClientName"
+      responses:
+        "201":
+          description: Single disclosure of the new API key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IssuedClientKey"
+        "400":
+          description: Malformed or oversized request. The JSON body has 1250 ms to arrive in full once the server starts reading it. An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Unknown client or key, unavailable administration, or caller lacks operator rights.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Read-only account, disabled client or key name already in use.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Invalid or reserved name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/clients/{client_id}/keys:
+    post:
+      tags: [System]
+      operationId: issueSystemClientKey
+      summary: Issue an additional named key for an enabled client
+      description: Operator-only. Operator accounts are read-only. Active names must be unique per client. The names primary and secondary are reserved. Responses must not be cached.
+      parameters:
+        - name: client_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClientName"
+      responses:
+        "201":
+          description: Single disclosure of the new API key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IssuedClientKey"
+        "400":
+          description: Malformed or oversized request. The JSON body has 1250 ms to arrive in full once the server starts reading it. An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Unknown client or key, unavailable administration, or caller lacks operator rights.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Read-only account, disabled client or key name already in use.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: Invalid or reserved name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/clients/{client_id}/active-jobs:
+    get:
+      tags: [System]
+      operationId: listSystemClientActiveJobs
+      summary: View one client's queued and running jobs
+      description: Operator-only. Read-only metadata, oldest first by creation time and job ID. Each request reads a fresh snapshot.
+      parameters:
+        - name: client_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: status
+          in: query
+          schema: {type: string, enum: [active, queued]}
+        - name: engine
+          in: query
+          schema: {type: string}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+        - name: cursor
+          in: query
+          schema: {type: string}
+      responses:
+        "200":
+          description: Current job page and per-engine counters. Empty arrays for idle clients.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ClientActiveJobs"}
+        "400":
+          description: Invalid cursor or mismatched client or filters.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          description: Invalid, repeated or unknown query parameter.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/clients/{client_id}/usage:
+    get:
+      tags: [System]
+      operationId: getSystemClientUsage
+      summary: Read daily outcomes, data volume, processing time and current workload for one client
+      description: Operator-only. The response is private and must not be cached.
+      parameters:
+        - name: client_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: period
+          in: query
+          description: Inclusive UTC window ending today. An empty value selects today.
+          schema: {type: string, enum: [today, 7d, 30d, ""], default: today}
+      responses:
+        "200":
+          description: Usage for this client across all its API keys. Both lists are empty for an idle client.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ClientUsageReport"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          description: Invalid or repeated period filter.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/clients/{client_id}/limits:
+    get:
+      tags: [System]
+      operationId: getSystemClientLimits
+      summary: Read the enforcement mode and per-engine quotas for a client
+      description: Operator-only. The server-wide override disables rejections without clearing configured limits.
+      parameters:
+        - name: client_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        "200":
+          description: Current configuration. Null means unlimited and zero is explicit.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ClientLimits"
+                  - type: object
+                    required: [client_id, quota_enforcement_disabled]
+                    properties:
+                      client_id: {type: string, format: uuid}
+                      quota_enforcement_disabled: {type: boolean}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    put:
+      tags: [System]
+      operationId: putSystemClientLimits
+      summary: Atomically replace all known engine limits and the client enforcement mode
+      description: Operator-only. Send only revision, enforcement_mode and limits. Read-only operator accounts cannot be changed.
+      parameters:
+        - name: client_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/ClientLimits"
+              unevaluatedProperties: false
+      responses:
+        "204":
+          description: Saved. Fetch again before editing.
+        "400":
+          description: Malformed or oversized request. The JSON body has 1250 ms to arrive in full once the server starts reading it. An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "422":
+          description: Invalid limits, mode or engine set.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Protected client or stale revision.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/clients/{client_id}/antivirus:
+    parameters:
+      - name: client_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      tags: [System]
+      operationId: getClientAntivirus
+      summary: Read a managed client's antivirus policy
+      responses:
+        "200":
+          description: Current policy
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AntivirusPolicy"}
+        "400":
+          description: Malformed request or invalid file count.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "403":
+          description: Access denied.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "404":
+          description: Resource unavailable or owned by a different client.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "409":
+          description: Policy changed or the selected account is protected.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "422":
+          description: Invalid policy or scanning disabled for this client.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "429":
+          description: Too many requests or all intake slots are busy.
+          headers:
+            Retry-After: {schema: {type: integer}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          description: Internal error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+
+    put:
+      tags: [System]
+      operationId: setClientAntivirus
+      summary: Change a managed client's antivirus policy as an operator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [mode, expected_mode]
+              properties:
+                expected_mode: {type: string, enum: [disabled, optional, required]}
+                mode: {type: string, enum: [disabled, optional, required]}
+      responses:
+        "200":
+          description: Updated policy
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AntivirusPolicy"}
+        "400":
+          description: Malformed or oversized request. The JSON body has 1250 ms to arrive in full once the server starts reading it. An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          description: Authentication required.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "403":
+          description: Access denied.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "404":
+          description: Resource unavailable or owned by a different client.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "409":
+          description: Policy changed or the selected account is protected.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "422":
+          description: Invalid policy or scanning disabled for this client.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "429":
+          description: Too many requests or all intake slots are busy.
+          headers:
+            Retry-After: {schema: {type: integer}}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          description: Internal error.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+
+  /v1/system/clients/{client_id}/access:
+    put:
+      tags: [System]
+      operationId: setSystemClientAccess
+      summary: Suspend or restore authentication without deleting jobs or reviving revoked keys
+      description: Operator-only. Operator accounts are read-only. Responses must not be cached.
+      parameters:
+        - name: client_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled]
+              properties:
+                enabled: {type: boolean}
+      responses:
+        "204":
+          description: Change applied.
+        "400":
+          description: Malformed or oversized request. The JSON body has 1250 ms to arrive in full once the server starts reading it. An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Unknown client or key, unavailable administration, or caller lacks operator rights.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Read-only account, disabled client or key name already in use.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/clients/{client_id}/keys/{key_id}:
+    delete:
+      tags: [System]
+      operationId: revokeSystemClientKey
+      summary: Permanently revoke a key by its opaque ID
+      description: Operator-only. Operator accounts are read-only. Responses must not be cached.
+      parameters:
+        - name: client_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: key_id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        "204":
+          description: Change applied.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Unknown client or key, unavailable administration, or caller lacks operator rights.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Read-only account, disabled client or key name already in use.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/workers/{worker_id}/enrollment:
+    get:
+      tags: [System]
+      operationId: getWorkerEnrollment
+      summary: List unexpired remote certificates and unused invitations for one worker
+      description: Operator-only. Requires Standalone enrollment administration. Do not cache responses.
+      parameters:
+        - name: worker_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        "200":
+          description: The list excludes local credentials, ticket secrets and certificate contents.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkerEnrollment"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Caller, role, remote administration or credential unavailable.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Enrollment service unavailable. Refresh the list before retrying.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+
+  /v1/system/workers/{worker_id}/invitations:
+    post:
+      tags: [System]
+      operationId: issueWorkerInvitation
+      summary: Download a private one-time invitation for an allowed role
+      description: Operator-only. Requires Standalone enrollment administration. Do not cache responses.
+      parameters:
+        - name: worker_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ttl_seconds]
+              properties:
+                ttl_seconds: {type: integer, minimum: 1, maximum: 3600}
+      responses:
+        "201":
+          description: Save the JSON response body as a private join-token.json file. It cannot be retrieved again.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkerInvitation"}
+        "400":
+          description: Malformed or oversized request. The JSON body has 1250 ms to arrive in full once the server starts reading it. An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "422":
+          description: Invalid invitation lifetime.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Caller, role, remote administration or credential unavailable.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Enrollment service unavailable. Refresh the list before retrying.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+
+  /v1/system/workers/{worker_id}/invitations/{ref}:
+    delete:
+      tags: [System]
+      operationId: cancelWorkerInvitation
+      summary: Cancel an unused invitation before redemption
+      description: Operator-only. Requires Standalone enrollment administration. Do not cache responses.
+      parameters:
+        - name: worker_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: ref
+          in: path
+          required: true
+          schema: {type: string, pattern: '^[0-9a-f]{64}$'}
+      responses:
+        "204":
+          description: Access withdrawn.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Caller, role, remote administration or credential unavailable.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Enrollment service unavailable. Refresh the list before retrying.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+
+  /v1/system/workers/{worker_id}/certificates/{serial}:
+    delete:
+      tags: [System]
+      operationId: revokeWorkerCertificate
+      summary: Revoke a remote replica and its certificate renewals
+      description: Operator-only. Requires Standalone enrollment administration. Do not cache responses.
+      parameters:
+        - name: worker_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+        - name: serial
+          in: path
+          required: true
+          schema: {type: string, pattern: '^[1-9][0-9]{0,39}$'}
+      responses:
+        "204":
+          description: Access withdrawn.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Caller, role, remote administration or credential unavailable.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Enrollment service unavailable. Refresh the list before retrying.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+
+  /v1/system/backups:
+    get:
+      tags: [System]
+      operationId: getBackupStatus
+      summary: Read the latest host backup snapshot
+      responses:
+        "200":
+          description: Current status.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BackupStatus"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      tags: [System]
+      operationId: startBackupAction
+      summary: Create an encrypted cold backup or verify an existing copy
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision, confirm, action, archive]
+              properties:
+                revision: {type: string, format: uuid}
+                confirm: {type: boolean, const: true}
+                action: {type: string, enum: [create, verify]}
+                archive: {type: string, description: Empty for creation or a name shown by the manager.}
+      responses:
+        "202":
+          description: Request sent. Check the operation ID after reconnecting. Do not automatically retry.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BackupOperation"}
+        "400":
+          description: Invalid JSON body. The JSON body has 1250 ms to arrive in full once the server starts reading it. A body still incomplete then is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+        "409":
+          description: State changed or busy.
+        "422":
+          description: Invalid options or missing confirmation.
+        "503":
+          description: Host manager offline.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    put:
+      tags: [System]
+      operationId: configureBackupSchedule
+      summary: Set daily UTC time, retention and monitoring policy
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision, confirm, daily, at, keep, max_age_hours]
+              properties:
+                revision: {type: string, format: uuid}
+                confirm: {type: boolean, const: true}
+                daily: {type: boolean}
+                at: {type: string, description: HH:MM UTC}
+                keep: {type: integer, minimum: 0, maximum: 365, description: Zero or 2 through 365.}
+                max_age_hours: {type: integer, minimum: 0, maximum: 8760}
+      responses:
+        "202":
+          description: Request sent. Check the operation ID after reconnecting. Do not automatically retry.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/BackupOperation"}
+        "400":
+          description: Invalid JSON body. The JSON body has 1250 ms to arrive in full once the server starts reading it. A body still incomplete then is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+        "409":
+          description: State changed or busy.
+        "422":
+          description: Invalid options or missing confirmation.
+        "503":
+          description: Host manager offline.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /v1/system/worker-packages:
+    get:
+      tags: [System]
+      operationId: listWorkerPackages
+      summary: List local worker packages and the latest host operation
+      responses:
+        "200":
+          description: Administrator snapshot. Packages are null when the host is offline.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [online, revision, packages]
+                properties:
+                  online: {type: boolean}
+                  revision: {type: string}
+                  packages:
+                    type: [array, "null"]
+                    items: {$ref: "#/components/schemas/StandaloneWorkerPackage"}
+                  operation: {$ref: "#/components/schemas/WorkerInstallation"}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Local installation controls unavailable or administrator access required.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      tags: [System]
+      operationId: installWorkerPackage
+      summary: Request a local installation or update from the current catalog
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [profile, action, revision]
+              properties:
+                profile: {type: string}
+                action: {type: string, enum: [install, update]}
+                revision: {type: string, format: uuid}
+      responses:
+        "202":
+          description: Accepted for execution. Poll the catalog for the outcome.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WorkerInstallation"}
+        "400":
+          description: >-
+            Invalid request body. The JSON body has 1250 ms to arrive in full once the server starts reading it.
+            An incomplete body is answered with this 400 (invalid_request, invalid JSON body) and the connection closes.
+        "409":
+          description: Another operation is active or the selection no longer matches the catalog.
+        "413":
+          description: Request too large.
+        "503":
+          description: The host manager is offline.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Local installation controls unavailable or administrator access required.
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /v1/system/workers:
     get:
       tags: [System]
@@ -3272,7 +7114,26 @@ paths:
         than 30 seconds ago. A missed heartbeat does not close the session.
         A non-operator receives 404. The body has no session token and no
         file link.
+      parameters:
+        - name: include
+          in: query
+          description: Add dispatch state to each worker. The default response omits it.
+          schema:
+            type: string
+            enum: [dispatch]
+        - name: window
+          in: query
+          description: With include=dispatch, request job outcomes, resource history, sessions and queue depth.
+          schema:
+            type: string
+            enum: [1h, 24h, 7d]
       responses:
+        "400":
+          description: Invalid time window or missing include=dispatch.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "200":
           description: Workers and their open sessions.
           content:
@@ -3296,6 +7157,72 @@ paths:
               example:
                 error: preset not found
                 code: unknown_preset
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/workers/{worker_id}/disable:
+    post:
+      tags: [System]
+      operationId: disableSystemWorker
+      summary: Pause new work across all replicas
+      description: >-
+        Operator-only. Idempotent for active identities.
+        Running attempts can complete and certificates can renew. Queued work keeps its original deadlines.
+      parameters:
+        - name: worker_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: The requested dispatch state is set.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Caller is not an operator or the identity is missing, inactive or revoked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/workers/{worker_id}/enable:
+    post:
+      tags: [System]
+      operationId: enableSystemWorker
+      summary: Resume new work for a paused worker
+      description: >-
+        Operator-only. Idempotent for active identities.
+        Does not restore a removed profile or revoked identity. Sessions already draining remain drained.
+      parameters:
+        - name: worker_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: The requested dispatch state is set.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Caller is not an operator or the identity is missing, inactive or revoked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "431":
@@ -3339,6 +7266,90 @@ paths:
               example:
                 error: preset not found
                 code: unknown_preset
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/workflows:
+    get:
+      tags: [Jobs]
+      operationId: listGrantedWorkflows
+      summary: List the workflow versions granted to the current client
+      responses:
+        "200":
+          description: Assigned chains with current availability and minimum processing budgets in seconds. No grants for other clients.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [workflows]
+                properties:
+                  workflows:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, version, steps, available, budget_seconds]
+                      properties:
+                        name: {type: string}
+                        version: {type: integer, minimum: 1}
+                        available: {type: boolean}
+                        budget_seconds: {type: integer, minimum: 0}
+                        steps:
+                          type: array
+                          minItems: 2
+                          maxItems: 8
+                          items:
+                            type: object
+                            required: [source_format, target_format]
+                            properties:
+                              source_format: {type: string}
+                              target_format: {type: string}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/system/workflows/catalog:
+    get:
+      tags: [System]
+      operationId: listWorkflowSteps
+      summary: List approved single-file transitions for the workflow builder
+      responses:
+        "200":
+          description: Administrator only. Every step accepts one source, produces one primary and accepts an empty parameters object.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [client_id, steps]
+                properties:
+                  client_id: {type: string, format: uuid}
+                  steps:
+                    type: array
+                    items:
+                      type: object
+                      required: [capability_id, capability_version, engine, operation, source_format, target_format, budget_seconds]
+                      properties:
+                        capability_id: {type: string}
+                        capability_version: {type: integer, minimum: 1}
+                        engine: {type: string}
+                        operation: {type: string}
+                        source_format: {type: string}
+                        target_format: {type: string}
+                        budget_seconds: {type: integer, minimum: 0}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "431":
@@ -3419,6 +7430,8 @@ paths:
                     format: uuid
                 steps:
                   type: array
+                  minItems: 2
+                  maxItems: 8
                   items:
                     type: object
                     additionalProperties: false
@@ -3450,7 +7463,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/WorkflowDefinition"
         "400":
-          description: The body is not one JSON object.
+          description: >-
+            Supply a single JSON object of at most 8192 bytes.
+            The JSON body has 1250 ms to arrive in full once the server starts reading it.
+            An oversized, malformed or incomplete body is answered with this 400 (invalid_request, invalid JSON body).
+            The connection closes if the deadline expires.
           content:
             application/json:
               schema:

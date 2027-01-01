@@ -2,9 +2,13 @@ package api
 
 import (
 	"bytes"
+	"encoding/json"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -44,6 +48,17 @@ func TestCreateJobCADOptsRejections(t *testing.T) {
 		{"unit on convert", `{"assume_unit":"inch"}`, errcode.OptsNotApplicable},
 		{"dimensions on convert", `{"dimensions":true}`, errcode.OptsNotApplicable},
 		{"dimensions false on convert", `{"dimensions":false}`, errcode.OptsNotApplicable},
+		{"progressive on convert", `{"progressive":true}`, errcode.OptsNotApplicable},
+		{"non-boolean progressive", `{"progressive":1}`, errcode.InvalidOptions},
+		{"mode on convert", `{"render_mode":"technical"}`, errcode.OptsNotApplicable},
+		{"unknown mode", `{"render_mode":"draft"}`, errcode.InvalidOptions},
+		{"null mode", `{"render_mode":null}`, errcode.InvalidOptions},
+		{"material on convert", `{"material":"steel"}`, errcode.OptsNotApplicable},
+		{"color on convert", `{"color":"black"}`, errcode.OptsNotApplicable},
+		{"finish on convert", `{"finish":"anodized"}`, errcode.OptsNotApplicable},
+		{"unknown material", `{"material":"gold"}`, errcode.InvalidOptions},
+		{"non-string color", `{"color":123}`, errcode.InvalidOptions},
+		{"null finish", `{"finish":null}`, errcode.InvalidOptions},
 		{"dimensions string", `{"dimensions":"true"}`, errcode.InvalidOptions},
 		{"dimensions null", `{"dimensions":null}`, errcode.InvalidOptions},
 	}
@@ -70,7 +85,7 @@ func TestCreateJobCADOptsRejections(t *testing.T) {
 	}
 }
 
-func TestCreateJobCADDimensionsAreRefused(t *testing.T) {
+func TestCreateJobCADDimensionsRequireUpdatedManifest(t *testing.T) {
 	for _, raw := range []string{`{"dimensions":false}`, `{"dimensions":true}`} {
 		repo, store, q := &fakeRepo{}, &fakeStorage{}, &fakeQueue{}
 		rec := postCADRender(t, repo, store, q, "in.step", readCADFixture(t, "public/LM8UU.step"), raw)
@@ -88,6 +103,11 @@ func postCADRender(t *testing.T, repo *fakeRepo, store *fakeStorage, q *fakeQueu
 	t.Helper()
 	srv, _ := newTestServer(repo, store, q)
 	admitCADCatalog(srv)
+	return postCADRenderOnServer(t, srv, filename, data, opts)
+}
+
+func postCADRenderOnServer(t *testing.T, srv *Server, filename string, data []byte, opts string) *httptest.ResponseRecorder {
+	t.Helper()
 	var b bytes.Buffer
 	w := multipart.NewWriter(&b)
 	fw, err := w.CreateFormFile("file", filename)
@@ -159,7 +179,7 @@ func TestCreateJobRenderIsAcceptedForEachCADSource(t *testing.T) {
 	}
 }
 
-func TestCreateJobRenderOptionsAreRefused(t *testing.T) {
+func TestCreateJobRenderOptionsRequireUpdatedManifest(t *testing.T) {
 	cases := []struct {
 		name     string
 		filename string
@@ -167,6 +187,8 @@ func TestCreateJobRenderOptionsAreRefused(t *testing.T) {
 		opts     string
 	}{
 		{"step", "in.step", "public/LM8UU.step", ` { "size" : 512, "view":"top" }`},
+		{"mode", "in.step", "public/LM8UU.step", `{"render_mode":"realistic"}`},
+		{"surface", "in.step", "public/LM8UU.step", `{"material":"copper","color":"black","finish":"polished"}`},
 		{"iges", "in.iges", "synthetic/surfaces_only.iges", `{"quality":"draft"}`},
 		{"stl", "in.stl", "public/nasa-hubble-all-pieces.stl", `{"background":"transparent"}`},
 	}
@@ -213,6 +235,10 @@ func TestCreateJobDXFRenderViewOrQualityIsOptsNotApplicable(t *testing.T) {
 		`{"background":"transparent","quality":"draft"}`,
 		`{"dimensions":true}`,
 		`{"dimensions":false}`,
+		`{"render_mode":"technical"}`,
+		`{"material":"copper"}`,
+		`{"color":"blue"}`,
+		`{"finish":"matte_powder_coat"}`,
 	} {
 		t.Run(opts, func(t *testing.T) {
 			repo, store, q := &fakeRepo{}, &fakeStorage{}, &fakeQueue{}
@@ -367,6 +393,10 @@ func TestCreateJobDWGRenderViewOrQualityIsOptsNotApplicable(t *testing.T) {
 		`{"background":"transparent","quality":"draft"}`,
 		`{"dimensions":true}`,
 		`{"dimensions":false}`,
+		`{"render_mode":"technical"}`,
+		`{"material":"copper"}`,
+		`{"color":"blue"}`,
+		`{"finish":"matte_powder_coat"}`,
 	} {
 		t.Run(opts, func(t *testing.T) {
 			repo, store, q := &fakeRepo{}, &fakeStorage{}, &fakeQueue{}
@@ -380,4 +410,178 @@ func TestCreateJobDWGRenderWithSizeBackgroundAndUnitIsRefused(t *testing.T) {
 	repo, store, q := &fakeRepo{}, &fakeStorage{}, &fakeQueue{}
 	rec := postDWGJob(t, repo, store, q, "png", "render", " {\n \"assume_unit\" : \"mm\", \"background\":\"transparent\",  \"size\": 2048 } ")
 	assertRenderRefusedBeforeAnySideEffect(t, rec, repo, store, q, errcode.OptsNotApplicable)
+}
+
+func TestCreateJobCADRenderOptionsRejectUnknownCapabilityVersion(t *testing.T) {
+	repo, store, q := &fakeRepo{}, &fakeStorage{}, &fakeQueue{}
+	srv, _ := newTestServer(repo, store, q)
+	match := cadMatch("octoconv.render.cad", convert.OperationRender)
+	match.CapabilityVersion = 4
+	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: match})
+	rec := postCADRenderOnServer(t, srv, "in.step", readCADFixture(t, "synthetic/units_inch.step"), `{"material":"steel"}`)
+	assertRenderRefusedBeforeAnySideEffect(t, rec, repo, store, q, errcode.OptsNotApplicable)
+}
+
+func TestCreateJobCADRenderModeRequiresManifestSupport(t *testing.T) {
+	repo, store, q := &fakeRepo{}, &fakeStorage{}, &fakeQueue{}
+	srv, _ := newTestServer(repo, store, q)
+	match := cadMatch("octoconv.render.cad", convert.OperationRender)
+	match.CapabilityVersion = 2
+	match.ParameterSchema = []byte(`{"type":"object","additionalProperties":false,"properties":{"material":{"type":"string"}}}`)
+	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: match})
+	rec := postCADRenderOnServer(t, srv, "in.step", readCADFixture(t, "synthetic/units_inch.step"), `{"render_mode":"technical"}`)
+	assertRenderRefusedBeforeAnySideEffect(t, rec, repo, store, q, errcode.InvalidOptions)
+}
+
+func TestCreateJobCADAutoViewRequiresManifestSupport(t *testing.T) {
+	repo, store, q := &fakeRepo{}, &fakeStorage{}, &fakeQueue{}
+	srv, _ := newTestServer(repo, store, q)
+	match := cadMatch("octoconv.render.cad", convert.OperationRender)
+	match.CapabilityVersion = 2
+	match.ParameterSchema = []byte(`{"type":"object","additionalProperties":false,"properties":{"view":{"type":"string","enum":["iso","top"]}}}`)
+	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: match})
+	rec := postCADRenderOnServer(t, srv, "in.step", readCADFixture(t, "synthetic/units_inch.step"), `{"view":"auto"}`)
+	assertRenderRefusedBeforeAnySideEffect(t, rec, repo, store, q, errcode.InvalidOptions)
+}
+
+func TestCreateJobCADRenderWithPublishedManifest(t *testing.T) {
+	raw, err := os.ReadFile("../../docs/worker-protocol/examples/positive/manifest-cad-render.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest struct {
+		Capabilities []struct {
+			ID      string          `json:"id"`
+			Version int             `json:"version"`
+			Schema  json.RawMessage `json:"parameter_schema"`
+		} `json:"capabilities"`
+	}
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.Capabilities) != 1 {
+		t.Fatalf("expected one capability, got %d", len(manifest.Capabilities))
+	}
+	capability := manifest.Capabilities[0]
+	match := cadMatch(capability.ID, convert.OperationRender)
+	match.CapabilityVersion = capability.Version
+	match.ParameterSchema = capability.Schema
+	for _, source := range []string{"stl", "iges"} {
+		t.Run(source+" rejects embedded STEP colors before dispatch", func(t *testing.T) {
+			repo, store, q := &fakeRepo{}, &fakeStorage{}, &fakeQueue{}
+			srv, _ := newTestServer(repo, store, q)
+			srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: match})
+			fixture := map[string]string{"iges": "synthetic/surfaces_only.iges", "stl": "public/nasa-hubble-all-pieces.stl"}[source]
+			rec := postCADRenderOnServer(t, srv, "in."+source, readCADFixture(t, fixture), `{"color":"source"}`)
+			assertRenderRefusedBeforeAnySideEffect(t, rec, repo, store, q, errcode.OptsNotApplicable)
+		})
+	}
+	t.Run("STL rejects solid overrides before dispatch", func(t *testing.T) {
+		repo, store, q := &fakeRepo{}, &fakeStorage{}, &fakeQueue{}
+		srv, _ := newTestServer(repo, store, q)
+		srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: match})
+		stl := readCADFixture(t, "public/nasa-hubble-all-pieces.stl")
+		rec := postCADRenderOnServer(t, srv, "in.stl", stl, `{"body_surfaces":[{"body":0,"color":"blue"}]}`)
+		assertRenderRefusedBeforeAnySideEffect(t, rec, repo, store, q, errcode.OptsNotApplicable)
+	})
+	t.Run("STL rejects tessellation quality before dispatch", func(t *testing.T) {
+		repo, store, q := &fakeRepo{}, &fakeStorage{}, &fakeQueue{}
+		srv, _ := newTestServer(repo, store, q)
+		srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: match})
+		stl := readCADFixture(t, "public/nasa-hubble-all-pieces.stl")
+		rec := postCADRenderOnServer(t, srv, "in.stl", stl, `{"render_mode":"realistic","quality":"standard"}`)
+		assertRenderRefusedBeforeAnySideEffect(t, rec, repo, store, q, errcode.OptsNotApplicable)
+	})
+	for _, tc := range []struct {
+		name, source, fixture, opts string
+	}{
+		{"brushed steel", "stl", "public/nasa-hubble-all-pieces.stl", `{"finish":"brushed"}`},
+		{"blasted plate", "iges", "synthetic/surfaces_only.iges", `{"finish":"sandblasted","render_mode":"technical"}`},
+		{"mixed metal finishes", "step", "synthetic/units_inch.step", `{"finish":"sandblasted","body_surfaces":[{"body":0,"material":"aluminum","finish":"brushed"}]}`},
+		{"STEP body finishes", "step", "synthetic/units_inch.step", `{"body_surfaces":[{"body":0,"material":"copper","finish":"polished"}]}`},
+		{"IGES body color", "iges", "synthetic/surfaces_only.iges", `{"body_surfaces":[{"body":0,"color":"blue"}]}`},
+		{"STEP surface colors", "step", "synthetic/units_inch.step", `{"color":"source","view":"auto"}`},
+		{"automatic STEP camera", "step", "synthetic/units_inch.step", `{"view":"auto"}`},
+		{"automatic STL camera", "stl", "public/nasa-hubble-all-pieces.stl", `{"view":"auto","render_mode":"realistic","dimensions":false}`},
+		{"automatic IGES camera", "iges", "synthetic/surfaces_only.iges", `{"view":"auto","background":"transparent"}`},
+		{"all STEP options", "step", "synthetic/units_inch.step", `{"view":"top","size":512,"quality":"fine","background":"transparent","assume_unit":"cm","dimensions":false,"render_mode":"technical","material":"copper","color":"blue","finish":"polished"}`},
+		{"progressive STEP", "step", "synthetic/units_inch.step", `{"progressive":true}`},
+		{"progressive realistic IGES", "iges", "synthetic/surfaces_only.iges", `{"render_mode":"realistic","progressive":true}`},
+		{"progressive technical STL", "stl", "public/nasa-hubble-all-pieces.stl", `{"render_mode":"technical","progressive":true}`},
+		{"IGES realistic", "iges", "synthetic/surfaces_only.iges", `{"render_mode":"realistic"}`},
+		{"STL technical", "stl", "public/nasa-hubble-all-pieces.stl", `{"render_mode":"technical"}`},
+		{"IGES material", "iges", "synthetic/surfaces_only.iges", `{"material":"aluminum"}`},
+		{"STL color and finish", "stl", "public/nasa-hubble-all-pieces.stl", `{"color":"black","finish":"anodized"}`},
+		{"no options", "step", "synthetic/units_inch.step", `{}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, store, q := &fakeRepo{}, &fakeStorage{}, &fakeQueue{}
+			srv, _ := newTestServer(repo, store, q)
+			srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: match})
+			rec := postCADRenderOnServer(t, srv, "in."+tc.source, readCADFixture(t, tc.fixture), tc.opts)
+			if rec.Code != http.StatusAccepted {
+				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+			}
+			if repo.created == nil || repo.created.CapabilityID != "octoconv.render.cad" || repo.created.CapabilityVersion != 3 ||
+				repo.created.DispatchOwner != "protocol" || q.enqueueCalls != 0 {
+				t.Fatalf("expected a job pinned to the v3 model render worker, got %+v", repo.created)
+			}
+			var want map[string]any
+			if err := json.Unmarshal([]byte(tc.opts), &want); err != nil {
+				t.Fatal(err)
+			}
+			var echo struct {
+				Opts map[string]any `json:"opts"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &echo); err != nil {
+				t.Fatal(err)
+			}
+			if !maps.EqualFunc(repo.created.Opts, want, reflect.DeepEqual) || !maps.EqualFunc(echo.Opts, want, reflect.DeepEqual) {
+				t.Fatalf("stored %+v, echoed %+v, want %+v", repo.created.Opts, echo.Opts, want)
+			}
+			if len(want) == 0 && echo.Opts != nil {
+				t.Fatal("empty opts must be omitted from the response")
+			}
+		})
+	}
+}
+
+func TestCADAutomaticViewCannotBeAdvertisedAsV2(t *testing.T) {
+	if cadProtocolJob(convert.EngineCAD, convert.OperationRender, "octoconv.render.cad", 2, map[string]any{"view": "auto"}) {
+		t.Fatal("auto admitted on a legacy model worker")
+	}
+	if !cadProtocolJob(convert.EngineCAD, convert.OperationRender, "octoconv.render.cad", 2, map[string]any{"view": "iso"}) {
+		t.Fatal("existing v2 parameters stopped working")
+	}
+}
+
+func TestCADSourceColorsRequireV3(t *testing.T) {
+	if cadProtocolJob(convert.EngineCAD, convert.OperationRender, "octoconv.render.cad", 2, map[string]any{"color": "source"}) {
+		t.Fatal("source color admitted on a legacy model worker")
+	}
+}
+
+func TestCADBodySurfacesRequireV3(t *testing.T) {
+	opts := map[string]any{"body_surfaces": []any{map[string]any{"body": 0, "material": "steel"}}}
+	if cadProtocolJob(convert.EngineCAD, convert.OperationRender, "octoconv.render.cad", 2, opts) {
+		t.Fatal("body surfaces admitted on a legacy model worker")
+	}
+}
+
+func TestCADMetalFinishesRequireManifestSupport(t *testing.T) {
+	for _, finish := range []string{"brushed", "sandblasted"} {
+		t.Run(finish, func(t *testing.T) {
+			if cadProtocolJob(convert.EngineCAD, convert.OperationRender, "octoconv.render.cad", 2, map[string]any{"finish": finish}) {
+				t.Fatal("legacy worker admitted a new finish")
+			}
+			repo, store, q := &fakeRepo{}, &fakeStorage{}, &fakeQueue{}
+			srv, _ := newTestServer(repo, store, q)
+			match := cadMatch("octoconv.render.cad", convert.OperationRender)
+			match.CapabilityVersion = 3
+			match.ParameterSchema = []byte(`{"type":"object","properties":{"finish":{"type":"string","enum":["bare","polished","anodized","matte_powder_coat"]}},"additionalProperties":false}`)
+			srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: match})
+			rec := postCADRenderOnServer(t, srv, "in.step", readCADFixture(t, "synthetic/units_inch.step"), `{"finish":"`+finish+`"}`)
+			assertRenderRefusedBeforeAnySideEffect(t, rec, repo, store, q, errcode.InvalidOptions)
+		})
+	}
 }

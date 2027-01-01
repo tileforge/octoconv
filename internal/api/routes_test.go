@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/tileforge/octoconv/internal/accounts"
 )
 
 // TestByIP_NotEvadedByForwardedForSpoofing reproduces Gap 2 (RATE-03 /
@@ -125,5 +127,30 @@ func TestHealthRoutesBodyIdenticalToMainRouter(t *testing.T) {
 	}
 	if !bytes.Equal(rec1.Body.Bytes(), rec2.Body.Bytes()) {
 		t.Fatalf("body mismatch: Routes()=%s, HealthRoutes()=%s", rec1.Body.String(), rec2.Body.String())
+	}
+}
+
+func TestHealthReportsLocalLoginMode(t *testing.T) {
+	srv, _ := newTestServer(&fakeRepo{}, &fakeStorage{}, &fakeQueue{})
+	var original []byte
+	for _, tc := range []struct{ origin, want string }{
+		{"", "disabled"}, {"https://workspace.example", "enabled"}, {"", "disabled"},
+	} {
+		if err := srv.SetWorkspace(accounts.New(nil, nil), tc.origin); err != nil {
+			t.Fatal(err)
+		}
+		for _, handler := range []http.Handler{srv.Routes(), srv.HealthRoutes()} {
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+			if got := response.Header().Get("X-Octoconv-Local-Login"); got != tc.want {
+				t.Fatalf("local login = %q, want %q", got, tc.want)
+			}
+			if original == nil {
+				original = response.Body.Bytes()
+			}
+			if response.Code != 200 || !bytes.Equal(original, response.Body.Bytes()) {
+				t.Fatal("login discovery changed the health response")
+			}
+		}
 	}
 }

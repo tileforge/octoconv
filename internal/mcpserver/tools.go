@@ -64,11 +64,15 @@ func classifyAPIError(err error) error {
 
 // ConvertFileInput is the input to the convert_file tool.
 type ConvertFileInput struct {
+	RevisionPath string         `json:"revision_path,omitempty" jsonschema:"For compare only. Use path and revision_path for two revisions of the same format. Set target_format to glb for STEP or png for PDF and DXF. Set opts.align for rigid STEP alignment or drawing translation. PDF accepts one-based opts.page and opts.revision_page. get_job_status returns the report and preview."`
+	DataPath     string         `json:"data_path,omitempty" jsonschema:"For operation template, path to a JSON object file. Pass the DOCX template in path and set target_format to docx or pdf."`
+	ImagePaths   []string       `json:"image_paths,omitempty" jsonschema:"Optional local PNG or JPEG files for operation template. Match each basename to its value in the JSON data."`
+	Preview      map[string]any `json:"preview,omitempty" jsonschema:"optional conversion previews. Set enabled to true, sizes to up to three edges from 64 to 1280, format to webp or png, and animated to true only for video. Retrieve extra files with get_job_status."`
 	Path         string         `json:"path" jsonschema:"absolute or relative path to an existing local regular file to convert"`
-	Operation    string         `json:"operation,omitempty" jsonschema:"operation to perform on the file, defaults to convert when omitted: convert is a plain format conversion; sanitize rebuilds the file with the enumerated classes of construct removed and adds a report output (docs/SANITIZE.md); render draws a CAD file (step, iges, stl, dxf or dwg) as a png and adds a measurements output. The operations key of the list_supported_formats/GET /v1/formats response lists the pairs each operation serves; docs/CAD.md describes render and the cad class"`
+	Operation    string         `json:"operation,omitempty" jsonschema:"operation to perform on the file, defaults to convert when omitted. Set operation=optimize to reduce JPEG, PNG, WebP, PDF, MP4, MOV, MKV, WebM, MP3, M4A or OGG files. Use the same target_format as the source. Set operation=cutout for JPEG, PNG or WebP background removal to PNG or WebP. Set operation=diagram for Mermaid, PlantUML or Graphviz DOT to SVG or PNG with optional opts.background and PNG-only opts.scale. Set operation=tabular for CSV, XLSX, JSON and Parquet tables, using opts.sheet on XLSX input or opts.delimiter for CSV. Set operation=searchable with target_format pdf for scanned PDFs and images, using opts.language for OCR. Set operation=drawing to generate a PDF or SVG sheet from STEP, IGES or STL. Convert is a plain format conversion; sanitize rebuilds the file with the enumerated classes of construct removed and adds a report output (docs/SANITIZE.md); render creates a PNG preview for the pairs in operations.render. For operations.storyboard, select video frames as PNG, WebP or JSON using selection scene, interval or auto, columns, rows, width and timestamps. Omit opts for non-CAD previews. CAD files (step, iges, stl, dxf or dwg) can also produce optional measurements. With target_format zip, archive packs the file into a ZIP. The operations key of the list_supported_formats/GET /v1/formats response lists the pairs each operation serves; docs/CAD.md describes render and the cad class"`
 	TargetFormat string         `json:"target_format,omitempty" jsonschema:"desired output format, e.g. jpg/png/webp -- provide exactly one of target_format or preset, never both, never neither"`
 	Preset       string         `json:"preset,omitempty" jsonschema:"name of a saved conversion preset to apply -- provide exactly one of target_format or preset, never both, never neither"`
-	Opts         map[string]any `json:"opts,omitempty" jsonschema:"engine-specific conversion options; only meaningful alongside target_format, not preset. For the cad class the options are view, size, quality, background, assume_unit, dimensions and layout. The dimensions boolean applies only to 3D render operations (step, iges or stl), defaults to true, and returns an unannotated PNG when false. layout names one paper layout of a dxf or dwg -- see docs/CAD.md for their values, defaults and which operation and format accepts each"`
+	Opts         map[string]any `json:"opts,omitempty" jsonschema:"Engine-specific options for target_format. Omit opts when using a preset. Media optimization defaults to lossless remuxing and can return the original file. Only with explicit mode=lossy may you set level to light, balanced (default) or strong. Video keeps its resolution and copies audio. Media does not accept quality or custom flags. For a drawing set operation=drawing and send STEP, IGES or STL with target_format pdf or svg. Choose opts.sheet a3 or a4, opts.projection first_angle or third_angle, opts.hidden_lines and optional STL opts.assume_unit. For operation repair send one STL, target_format stl, and optionally fill_holes true to cap triangular openings. CAD render options include view, size, quality, background, assume_unit, dimensions, render_mode, material, color, finish and layout. For STEP, IGES or STL renders to PNG, set render_mode to technical for simple shading or realistic for reflections and texture. Set progressive to true to request an optional draft before the final preview. Use finish brushed for directional grain or sandblasted for a fine matte texture in realistic mode. Set view to auto to select a camera by visible area and surface relief, or omit view for iso. Set color to source for embedded STEP surface colors. STEP and IGES accept body_surfaces entries with a zero-based body index from measurements.bodies and one or more overrides for material, color and finish. If render_mode is omitted, supplying any surface option selects realistic. Otherwise the default is technical. The dimensions boolean applies only to these 3D renders and defaults to true. Use false for an unannotated PNG. Use layout to name a paper layout of a DXF or DWG. See docs/CAD.md for values, defaults and applicable formats."`
 	// Optional. Without it an agent could READ a correlation id on jobs
 	// created elsewhere and never SET one on its own conversions (codex,
 	// PR #23).
@@ -105,6 +109,22 @@ func convertFileHandler(c *Client) mcp.ToolHandlerFor[ConvertFileInput, ConvertF
 			return nil, ConvertFileOutput{}, err
 		}
 
+		files, err := in.templateFiles()
+		if err != nil {
+			return nil, ConvertFileOutput{}, err
+		}
+		var revision string
+		if in.Operation == "compare" {
+			if in.RevisionPath == "" {
+				return nil, ConvertFileOutput{}, errors.New("compare requires revision_path")
+			}
+			revision, err = sanitizeInputPath(in.RevisionPath)
+			if err != nil {
+				return nil, ConvertFileOutput{}, err
+			}
+		} else if in.RevisionPath != "" {
+			return nil, ConvertFileOutput{}, errors.New("revision_path requires compare")
+		}
 		var rawOpts string
 		if len(in.Opts) > 0 {
 			b, err := json.Marshal(in.Opts)
@@ -117,6 +137,9 @@ func convertFileHandler(c *Client) mcp.ToolHandlerFor[ConvertFileInput, ConvertF
 		onTick := progressTicker(ctx, req)
 
 		result, err := c.ConvertBlocking(ctx, CreateRequest{
+			Preview:       in.Preview,
+			TemplateFiles: files,
+			RevisionPath:  revision,
 			FilePath:      path,
 			Operation:     in.Operation,
 			Target:        in.TargetFormat,

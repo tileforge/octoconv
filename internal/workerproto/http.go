@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -35,14 +37,21 @@ const (
 
 // Handler serves worker session routes.
 type Handler struct {
-	repo               *Repo
-	jobsRepo           *jobs.Repo
-	store              objectStore
-	imageAttemptBudget time.Duration
-	engineBudgets      map[string]time.Duration
-	progressDeliverer  progressDeliverer
-	progressSecret     []byte
-	progressTimeout    time.Duration
+	observe                     WorkerObserver
+	diagnostics                 func(http.Handler) http.Handler
+	renewalTransport            http.RoundTripper
+	rotationDir                 string
+	repo                        *Repo
+	jobsRepo                    *jobs.Repo
+	store                       objectStore
+	imageAttemptBudget          time.Duration
+	engineBudgets               map[string]time.Duration
+	optimizeLimits              map[string]int64
+	progressDeliverer           progressDeliverer
+	progressSecret              []byte
+	progressTimeout             time.Duration
+	documentUncompressedCeiling uint64
+	imagePixelCeiling           uint64
 }
 
 type objectStore interface {
@@ -56,7 +65,31 @@ type objectStore interface {
 
 // NewHandler returns a handler bound to the catalog, the object store, and the image attempt budget.
 func NewHandler(repo *Repo, jobsRepo *jobs.Repo, store objectStore, imageAttemptBudget time.Duration) *Handler {
-	return &Handler{repo: repo, jobsRepo: jobsRepo, store: store, imageAttemptBudget: imageAttemptBudget}
+	h := &Handler{repo: repo, jobsRepo: jobsRepo, store: store, imageAttemptBudget: imageAttemptBudget}
+	h.SetOptimizeLimits(nil)
+	return h
+}
+
+// SetRotationDir points at the issuer-controlled manifests volume. Workers
+// can never tell Core which other serial to retire.
+func (h *Handler) SetRotationDir(root string) { h.rotationDir = root }
+
+func (h *Handler) predecessor(id uuid.UUID, serial string) (string, error) {
+	if h.rotationDir == "" {
+		return "", nil
+	}
+	raw, err := os.ReadFile(filepath.Join(h.rotationDir, id.String(), "rotations", serial))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	prev := string(raw)
+	if len(prev) == 0 || len(prev) > 48 || prev == serial || strings.Trim(prev, "0123456789") != "" {
+		return "", errors.New("invalid rotation record")
+	}
+	return prev, nil
 }
 
 // SetProgressWebhook installs the detached client progress-webhook delivery.
@@ -65,6 +98,28 @@ func (h *Handler) SetProgressWebhook(d progressDeliverer, secret []byte, timeout
 	h.progressDeliverer = d
 	h.progressSecret = append([]byte(nil), secret...)
 	h.progressTimeout = timeout
+}
+
+func (h *Handler) SetDocumentUncompressedCeiling(n uint64) {
+	h.documentUncompressedCeiling = n
+}
+
+func (h *Handler) documentCeiling() uint64 {
+	if h.documentUncompressedCeiling == 0 {
+		return 500 << 20
+	}
+	return h.documentUncompressedCeiling
+}
+
+func (h *Handler) SetImagePixelCeiling(n uint64) {
+	h.imagePixelCeiling = n
+}
+
+func (h *Handler) imagePixels() uint64 {
+	if h.imagePixelCeiling == 0 {
+		return 100_000_000
+	}
+	return h.imagePixelCeiling
 }
 
 // SetEngineBudgets sets the attempt budget used for each engine class.
@@ -80,18 +135,28 @@ func (h *Handler) SetEngineBudgets(budgets map[string]time.Duration) {
 	h.engineBudgets = copied
 }
 
+// SetDiagnostics attaches Core's optional request diagnostics before Routes is built.
+func (h *Handler) SetDiagnostics(m func(http.Handler) http.Handler) { h.diagnostics = m }
+
 // Routes returns the worker router. It is not mounted on the client API.
 func (h *Handler) Routes() http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
+	if h.diagnostics != nil {
+		r.Use(h.diagnostics)
+	}
+	if h.renewalTransport != nil {
+		r.Post(RenewalPath, h.handleRenewal)
+	}
 	r.Post("/worker/v1/sessions", h.handleHello)
 	r.Post("/worker/v1/sessions/{id}/heartbeat", h.handleHeartbeat)
 	r.Post("/worker/v1/sessions/{id}/pull", h.handlePull)
 	r.Delete("/worker/v1/sessions/{id}", h.handleDelete)
 	r.Post("/worker/v1/attempts/{id}/lease", h.handleLease)
 	r.Post("/worker/v1/attempts/{id}/progress", h.handleProgress)
+	r.Post("/worker/v1/attempts/{id}/preview", h.handleCADPreview)
 	r.Post("/worker/v1/attempts/{id}/fail", h.handleFail)
 	r.Post("/worker/v1/attempts/{id}/complete", h.handleComplete)
 	r.Post("/worker/v1/attempts/{id}/stopped", h.handleStopped)
@@ -180,14 +245,29 @@ func (h *Handler) handleHello(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusBadRequest, "invalid_message")
 		return
 	}
-	approved, found, err := h.repo.approvedDigest(r.Context(), certID)
+	approved, err := h.repo.approvedManifest(r.Context(), certID)
 	if err != nil {
 		writeCode(w, http.StatusInternalServerError, "invalid_message")
 		return
 	}
-	if !found || approved != req.ManifestSHA256 {
+	if approved.digest == "" {
+		writeCode(w, http.StatusUnauthorized, "session_closed")
+		return
+	}
+	if approved.digest != req.ManifestSHA256 {
 		writeCode(w, http.StatusForbidden, "manifest_mismatch")
 		return
+	}
+	// Older binaries hash any configured manifest. The model renderer also
+	// supplies the digest embedded at build time for v3 and later.
+	if approved.requireCADBuild {
+		var ext struct {
+			Digest string `json:"cad_render_manifest_sha256"`
+		}
+		if json.Unmarshal(req.Extensions, &ext) != nil || ext.Digest != approved.digest {
+			writeCode(w, http.StatusForbidden, "manifest_mismatch")
+			return
+		}
 	}
 	serial, err := certSerial(leaf)
 	if err != nil {
@@ -203,6 +283,11 @@ func (h *Handler) handleHello(w http.ResponseWriter, r *http.Request) {
 		writeCode(w, http.StatusUnauthorized, "session_closed")
 		return
 	}
+	prev, err := h.predecessor(certID, serial)
+	if err != nil {
+		writeCode(w, http.StatusInternalServerError, "invalid_message")
+		return
+	}
 	wire, tokenHash, err := NewSessionToken()
 	if err != nil {
 		writeCode(w, http.StatusInternalServerError, "invalid_message")
@@ -210,13 +295,19 @@ func (h *Handler) handleHello(w http.ResponseWriter, r *http.Request) {
 	}
 	sessionID := uuid.New()
 	if err := h.repo.openSession(r.Context(), newSession{
-		ID:        sessionID,
-		WorkerID:  certID,
-		TokenHash: tokenHash,
-		Serial:    serial,
-		IssuerSHA: issuerSHA256(leaf),
-		FreeSlots: int(slots),
-	}); err != nil {
+		ManifestSHA: approved.digest,
+		CertExpires: &leaf.NotAfter,
+		ID:          sessionID,
+		WorkerID:    certID,
+		TokenHash:   tokenHash,
+		Serial:      serial,
+		Predecessor: prev,
+		IssuerSHA:   issuerSHA256(leaf),
+		FreeSlots:   int(slots),
+	}); errors.Is(err, ErrWorkerNotFound) {
+		writeCode(w, http.StatusUnauthorized, "session_closed")
+		return
+	} else if err != nil {
 		writeCode(w, http.StatusInternalServerError, "invalid_message")
 		return
 	}
@@ -274,7 +365,7 @@ func (h *Handler) finishSession(w http.ResponseWriter, r *http.Request, closeSes
 	}
 	control := freshControl()
 	if !closeSession {
-		draining, err := h.repo.touchHeartbeat(r.Context(), sess.ID)
+		draining, err := h.repo.touchHeartbeat(r.Context(), sess.ID, heartbeatResources(req.Extensions))
 		if err != nil {
 			writeCode(w, http.StatusInternalServerError, "invalid_message")
 			return

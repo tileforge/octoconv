@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/minio/minio-go/v7/pkg/lifecycle"
 )
 
 // TestRoundTrip exercises upload -> download -> presigned GET against a live
@@ -102,9 +103,13 @@ func TestNewRejectsUnrecognizedUseSSL(t *testing.T) {
 	})
 }
 
-// TestLifecycleConfig exercises the pure lifecycleConfig builder against the
+// TestLifecycleConfig exercises the default lifecycle builder against the
 // behaviors locked in by D-10/D-11 and Pitfall 3 — no live MinIO needed.
 func TestLifecycleConfig(t *testing.T) {
+	lifecycleConfig := func(ttl time.Duration) *lifecycle.Configuration {
+		days := defaultDays(ttl)
+		return retentionRules(days, days)
+	}
 	t.Run("168h produces two 7-day Enabled rules on uploads/ and results/", func(t *testing.T) {
 		cfg := lifecycleConfig(168 * time.Hour)
 		if len(cfg.Rules) != 2 {

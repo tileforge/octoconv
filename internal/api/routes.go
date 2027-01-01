@@ -4,17 +4,16 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
-	"github.com/tileforge/octoconv/internal/auth"
 	"github.com/tileforge/octoconv/internal/ratelimit"
 )
 
 // Routes builds the chi router for the API. /healthz stays outside the /v1
-// group and requires no API key (D-09); every /v1 route requires a valid key
-// via auth.Middleware — hard cutover (D-08), no unauthenticated path.
+// routes and requires no API key. Except for the rate-limited local login,
+// /v1 requests require an integration key or a verified browser session.
 //
 // The /v1 middleware order is deliberate: ratelimit.ByIP runs FIRST as a
-// coarse pre-auth flood guard (before any DB lookup), then auth.Middleware
-// resolves the client, then ratelimit.PerClient — keyed on the now-resolved
+// coarse pre-auth flood guard (before any DB lookup), then authenticate
+// resolves the client by key or session, then ratelimit.PerClient — keyed on the now-resolved
 // client_id — enforces the fair per-client quota.
 //
 // Pre-auth IP identity comes from middleware.ClientIPFromRemoteAddr, which
@@ -40,13 +39,39 @@ func (s *Server) Routes() chi.Router {
 	r.Use(middleware.ClientIPFromRemoteAddr)
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
+	if s.diagnostics != nil {
+		r.Use(s.diagnostics.Middleware)
+	}
 
 	r.Get("/healthz", s.handleHealth)
+	r.With(ratelimit.ByIP(min(s.ipRateRPM, 15))).Post("/v1/auth/login", s.handleLogin)
+	// Isolate optional error bursts from jobs, including when multiple clients
+	// share one proxy IP. Disabled hosts retain the original shared budget.
+	budget := func(ip, client int) chi.Middlewares {
+		return chi.Middlewares{ratelimit.ByIP(ip), s.authenticate, ratelimit.PerClient(client)}
+	}
+	ordinary := budget(s.ipRateRPM, s.clientRateRPM)
+	reports := ordinary
+	if s.diagnostics.UIEnabled() {
+		reports = budget(min(20, s.ipRateRPM), min(10, s.clientRateRPM))
+	}
+	r.With(reports...).Post("/v1/diagnostics/ui", s.handleUIDiagnostics)
 	r.Route("/v1", func(r chi.Router) {
-		r.Use(ratelimit.ByIP(s.ipRateRPM))
-		r.Use(auth.Middleware(s.resolver))
-		r.Use(ratelimit.PerClient(s.clientRateRPM))
+		r.Use(ordinary...)
+		r.Get("/auth/session", s.handleSession)
+		r.Post("/auth/logout", s.handleLogout)
+		r.Post("/auth/password", s.handlePassword)
+		r.Route("/system/users", func(r chi.Router) {
+			r.Use(s.requireOperator)
+			r.Get("/", s.handleUsers)
+			r.Post("/", s.handleCreateUser)
+			r.Put("/{user_id}/access", s.handleUserAccess)
+			r.Post("/{user_id}/password", s.handleResetUserPassword)
+		})
+		r.Get("/scan/{id}", s.handleScanReport)
+		r.Get("/scan", s.handleScan)
 		r.Post("/jobs", s.handleCreateJob)
+		r.Post("/jobs/sync", s.handleSyncJob)
 		r.Post("/jobs/archive", s.handleArchive)
 		// POST /v1/inspect (Plan 58-07, INSP-01..INSP-06): a dedicated
 		// sub-group so this route carries an extra layer the rest of
@@ -73,11 +98,31 @@ func (s *Server) Routes() chi.Router {
 		// shared pool) this move preserves unchanged.
 		r.Group(func(r chi.Router) {
 			r.Use(s.inspectRateLimit())
+			r.Post("/scan", s.handleScan)
 			r.Post("/inspect", s.handleInspect)
 		})
+		r.Group(func(r chi.Router) {
+			r.Use(s.libraryGate)
+			r.Get("/library", s.listLibrary)
+			r.Get("/library/rules", s.listAutomation)
+			r.Post("/library/rules", s.createAutomation)
+			r.Put("/library/rules/{rule_id}", s.editAutomation)
+			r.Delete("/library/rules/{rule_id}", s.deleteAutomation)
+			r.Post("/library/folders", s.createFolder)
+			r.Post("/library/files", s.saveLibrary)
+			r.Post("/library/upload", s.uploadLibrary)
+			r.Get("/library/{file_id}/content", s.downloadLibrary)
+			r.Put("/library/{file_id}", s.updateLibrary)
+			r.Delete("/library/{file_id}", s.deleteLibrary)
+
+		})
+		r.With(s.previewGate).Get("/files/{file_id}/preview", s.handleDynamicPreview)
+		r.Post("/library/{file_id}/jobs", s.handleRepeat)
 		r.Get("/jobs", s.handleListJobs)
 		r.Get("/jobs/{id}", s.handleGetJob)
 		r.Get("/jobs/{id}/workflow", s.handleJobWorkflow)
+		r.Get("/jobs/{id}/source", s.handleViewSource)
+		r.Get("/jobs/{id}/media-source", s.handleMediaSource)
 		r.Get("/jobs/{id}/repeat", s.handleRepeatMetadata)
 		r.Post("/jobs/{id}/repeat", s.handleRepeat)
 		// GET /jobs/{id}/events (PUSH-01, Phase 42): SSE progress stream.
@@ -89,6 +134,8 @@ func (s *Server) Routes() chi.Router {
 		r.Get("/jobs/{id}/events", s.handleJobEvents)
 		r.Post("/jobs/{id}/cancel", s.handleCancelJob)
 		r.Get("/formats", s.handleListFormats)
+		r.Get("/capabilities", s.handleCapabilities)
+		r.Get("/workflows", s.handleGrantedWorkflows)
 		r.Route("/presets", func(r chi.Router) {
 			r.Post("/", s.handleCreatePreset)
 			r.Get("/", s.handleListPresets)
@@ -116,6 +163,40 @@ func (s *Server) Routes() chi.Router {
 			r.Put("/{name}", s.handleUpdateSystemPreset)
 			r.Delete("/{name}", s.handleDeactivateSystemPreset)
 		})
+		r.Route("/system/notifications", func(r chi.Router) {
+			r.Use(s.requireOperations)
+			r.Get("/", s.handleNotifications)
+			r.Get("/rules", s.handleNotificationRules)
+			r.Put("/rules", s.handleSaveNotificationRules)
+			r.Post("/read-all", s.handleReadAll)
+			r.Post("/{id}", s.handleNotificationAction)
+		})
+		r.Route("/system/settings", func(r chi.Router) {
+			r.Use(s.requireOperator)
+			r.Get("/", s.handleServerSettings)
+			r.Put("/", s.handleSaveServerSettings)
+			r.Get("/previews", s.handlePreviewSettings)
+			r.Put("/previews", s.handleChangePreviews)
+			r.Post("/previews/clear", s.handleChangePreviews)
+		})
+		r.Route("/system/queue", func(r chi.Router) {
+			r.Use(s.requireOperations)
+			r.Get("/", s.handleQueue)
+			r.Put("/{job_id}/priority", s.handleQueuePriority)
+			r.Post("/{job_id}/pause", s.handleQueuePause)
+			r.Post("/{job_id}/resume", s.handleQueueResume)
+			r.Post("/{job_id}/cancel", s.handleQueueCancel)
+		})
+		r.Route("/system/storage", func(r chi.Router) {
+			r.Use(s.requireOperator)
+			r.Get("/", s.handleStoragePolicy)
+			r.Get("/usage", s.handleStorageUsage)
+			r.Put("/retention", s.handleSaveRetention)
+		})
+		r.Route("/system/audit", func(r chi.Router) {
+			r.Use(s.requireOperator)
+			r.Get("/", s.handleAuditLog)
+		})
 		// /v1/system/usage (OPSV-01/OPSV-02, Plan 53-04): a sibling of the
 		// /system/presets block above, registered INSIDE a requireOperator
 		// sub-router -- never as a bare top-level /v1 route. It reuses the
@@ -126,16 +207,43 @@ func (s *Server) Routes() chi.Router {
 			r.Use(s.requireOperator)
 			r.Get("/", s.handleSystemUsage)
 		})
-		// /v1/system/workers sits behind the same requireOperator gate.
+		// Operators can manage dispatch. Enrollment remains administrator-only.
 		// A non-operator receives the no-leak 404, never 403.
+		r.With(s.requireOperator).Get("/system/backups", s.handleBackups)
+		r.With(s.requireOperator).Post("/system/backups", s.handleBackupAction)
+		r.With(s.requireOperator).Put("/system/backups", s.handleBackupPolicy)
+		r.With(s.requireOperator).Get("/system/worker-packages", s.handleWorkerPackages)
+		r.With(s.requireOperator).Post("/system/worker-packages", s.handleInstallWorker)
 		r.Route("/system/workers", func(r chi.Router) {
-			r.Use(s.requireOperator)
+			r.Use(s.requireOperations)
 			r.Get("/", s.handleSystemWorkers)
 			r.Post("/{worker_id}/drain", s.handleSystemWorkerDrain)
+			r.Post("/{worker_id}/disable", s.handleSystemWorkerDisable)
+			r.Post("/{worker_id}/enable", s.handleSystemWorkerEnable)
+			r.With(s.requireOperator).Get("/{worker_id}/enrollment", s.handleWorkerEnrollment)
+			r.With(s.requireOperator).Post("/{worker_id}/invitations", s.handleIssueInvitation)
+			r.With(s.requireOperator).Delete("/{worker_id}/invitations/{ref}", s.handleCancelInvitation)
+			r.With(s.requireOperator).Delete("/{worker_id}/certificates/{serial}", s.handleRevokeCertificate)
+		})
+		r.Route("/system/clients", func(r chi.Router) {
+			r.Use(s.requireOperator)
+			r.Use(s.requireClientAdmin)
+			r.Get("/", s.handleSystemClients)
+			r.Post("/", s.handleCreateClient)
+			r.Get("/{client_id}/antivirus", s.handleClientAntivirus)
+			r.Put("/{client_id}/antivirus", s.handleClientAntivirus)
+			r.Put("/{client_id}/access", s.handleClientAccess)
+			r.Get("/{client_id}/active-jobs", s.handleClientActiveJobs)
+			r.Get("/{client_id}/usage", s.handleClientUsage)
+			r.Get("/{client_id}/limits", s.handleClientLimits)
+			r.Put("/{client_id}/limits", s.handleSaveClientLimits)
+			r.Post("/{client_id}/keys", s.handleIssueClientKey)
+			r.Delete("/{client_id}/keys/{key_id}", s.handleRevokeClientKey)
 		})
 		r.Route("/system/workflows", func(r chi.Router) {
 			r.Use(s.requireOperator)
 			r.Get("/", s.handleSystemWorkflows)
+			r.Get("/catalog", s.handleWorkflowCatalog)
 			r.Post("/", s.handleSystemWorkflowPublish)
 		})
 	})

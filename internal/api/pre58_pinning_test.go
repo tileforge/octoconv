@@ -39,6 +39,9 @@ package api
 //     operations.convert и ключ engines сравниваются с golden ПОБАЙТНО, как
 //     и раньше, так что любое другое изменение по-прежнему валит тест.
 //
+// Позднее появились render и archive. Для archive допустима только
+// пара files → zip. Без одобренного ImagePDF старые пары не меняются.
+//
 // Перегенерация golden-байт остаётся запрещённой: снимок «как было до фазы
 // 58» перестаёт быть таким снимком в момент, когда его переписывают.
 //
@@ -148,7 +151,7 @@ func TestPre58GoldenListFormats(t *testing.T) {
 //     here, and that claim is what Phase 57's Classes() filter was written to
 //     make true.
 //   - operations.convert must be byte-identical.
-//   - operations may gain "sanitize" and "render" and nothing else.
+//   - operations may gain "sanitize", "render" and the pinned archive operation.
 func assertFormatsGolden58ModuloSanitize(t *testing.T, got []byte) {
 	t.Helper()
 	const path = "testdata/pre58_formats.golden.json"
@@ -212,10 +215,13 @@ func assertFormatsGolden58ModuloSanitize(t *testing.T, got []byte) {
 		if _, pinned := goldenTop.Operations[key]; pinned {
 			continue
 		}
-		if key != "sanitize" && key != convert.OperationRender {
+		if key != "sanitize" && key != convert.OperationRender && key != convert.OperationArchive {
 			t.Errorf("operations gained key %q, which is outside the permitted exceptions "+
 				"listed at the top of this file", key)
 		}
+	}
+	if got := string(liveTop.Operations[convert.OperationArchive]); got != `{"archive":{"pairs":[["files","zip"]]}}` {
+		t.Errorf("unexpected archive operation %s", got)
 	}
 	if _, ok := liveTop.Operations[convert.OperationRender]; !ok {
 		t.Errorf("the live body has no %q operation -- this comparator permits it, so its absence "+

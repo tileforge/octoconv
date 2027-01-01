@@ -1,0 +1,58 @@
+name: Standalone installation
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - octoconv
+      - deploy/standalone/**
+      - mise.toml
+      - scripts/standalone_backup*.py
+      - scripts/test_standalone*.py
+      - scripts/mise-test.sh
+      - scripts/standalone_load.py
+      - scripts/standalone_k6.py
+      - scripts/k6/**
+      - internal/e2e/testdata/sample.docx
+      - internal/convert/testdata/cad/**/*.step
+      - internal/backups/**
+      - internal/api/backups*.go
+      - scripts/standalone_workers.py
+      - internal/workerinstall/**
+      - cmd/standalone/installer.go
+      - scripts/standalone_setup.py
+      - scripts/standalone-release-check.sh
+      - scripts/standalone_ui_image.py
+      - internal/accounts/bootstrap.go
+      - cmd/manage-clients/main.go
+      - scripts/standalone-install-check.sh
+      - .github/workflows/standalone-install.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: standalone-install-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  install-update:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install age for encrypted backup checks
+        run: sudo apt-get update && sudo apt-get install -y age
+      - name: Check load profiles, polling and artifact validation
+        run: node --test scripts/k6/*.test.mjs
+      - name: Check installer and backup safeguards
+        run: python3 -B -m unittest discover -s scripts -p 'test_standalone*.py'
+      - name: Install, update, back up and restore a job with its original identity
+        run: bash scripts/standalone-install-check.sh

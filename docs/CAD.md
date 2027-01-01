@@ -1,19 +1,19 @@
 # CAD class
 
-The `cad` engine converts and previews 3D models (STEP, IGES, STL) and 2D drawings (DXF). A client uploads a
-file to `POST /v1/jobs` with a `target`, an optional `operation` (`convert` by default, or `render`) and
-optional `opts`, and reads the result from `GET /v1/jobs/{id}`. This document is the client contract of the
-class: what it accepts, what it returns, the limits it enforces and the codes it fails with. Tests in
-`internal/convert` and `internal/worker` hold every table here equal to the code, in both directions.
+The `cad` engine converts and previews 3D models and 2D drawings. It also compares STEP, PDF and DXF revisions and repairs STL meshes.
+Upload files to `POST /v1/jobs` with a `target` and optional `opts`. The default operation is `convert`.
+Use `render` for a preview or `compare` with two files for a comparison. Read the result from
+`GET /v1/jobs/{id}`. The operations available on a particular installation depend on its workers.
 
 ## Formats
 
 | format | aliases | operations |
 |---|---|---|
-| `step` | `stp` | `convert`, `render` |
-| `iges` | `igs` | `convert`, `render` |
-| `stl` | — | `render` |
-| `dxf` | — | `convert`, `render` |
+| `step` | `stp` | `convert`, `render`, `compare`, `drawing` |
+| `iges` | `igs` | `convert`, `render`, `drawing` |
+| `stl` | — | `convert`, `render`, `repair`, `drawing` |
+| `dxf` | — | `convert`, `render`, `compare` |
+| `pdf` | — | `compare` |
 | `dwg` | — | `convert`, `render` |
 
 An alias is accepted wherever a format is, in the upload's extension and in `target`, and in any letter case.
@@ -26,6 +26,19 @@ A DWG whose header is `AC10` plus two digits is format `dwg`. A pre-R2.5 signatu
 |---|---|---|
 | `convert` | `step` | `stl` |
 | `convert` | `iges` | `stl` |
+| `convert` | `step` | `glb` |
+| `drawing` | `step` | `pdf` |
+| `drawing` | `step` | `svg` |
+| `drawing` | `iges` | `pdf` |
+| `drawing` | `iges` | `svg` |
+| `drawing` | `stl` | `pdf` |
+| `drawing` | `stl` | `svg` |
+| `repair` | `stl` | `stl` |
+| `compare` | `step` | `glb` |
+| `compare` | `dxf` | `png` |
+| `compare` | `pdf` | `png` |
+| `convert` | `iges` | `glb` |
+| `convert` | `stl` | `glb` |
 | `convert` | `dxf` | `svg` |
 | `convert` | `dxf` | `pdf` |
 | `convert` | `dwg` | `svg` |
@@ -37,8 +50,20 @@ A DWG whose header is `AC10` plus two digits is format `dwg`. A pre-R2.5 signatu
 | `render` | `dxf` | `png` |
 | `render` | `dwg` | `png` |
 
-A 3D `convert` writes a binary STL in millimetres. A DXF `convert` draws the drawing to SVG or PDF. A DWG `convert` draws it to SVG, PDF or a square PNG and writes no measurements document. A `render`
-draws a square PNG preview and writes the measurements document beside it (see Outputs). Any other pair is
+For `drawing`, enable [`cad-drawing`](API.md#create-a-drawing-sheet). The output
+is a vector PDF or SVG with overall dimensions and a JSON report. Views are
+derived from the display mesh. Use the sheet for reference.
+
+For `repair`, enable [`cad-repair` for STL](API.md#repair-an-stl-mesh). The output is a new binary STL and a required JSON report. `fill_holes` defaults to false.
+
+For `compare`, enable `cad-diff` for STEP or [`caddraw-diff` for PDF and DXF](API.md#compare-drawings). For `convert`, the `glb` target appears in `GET /v1/formats` when the v2 CAD conversion manifest is approved.
+It produces a self-contained glTF 2.0 binary with world-space solids, STEP face colors when
+available and a 64 MiB output limit. Coordinates are in metres with Y up. STL files form a single node, even with disconnected parts. Each coordinate
+is interpreted as one millimetre. Measurements in the viewer are approximate distances
+on the tessellated geometry. Request a PNG render for the original measurement report.
+
+The `stl` target writes a binary STL in millimetres. A DXF `convert` draws the drawing to SVG or PDF. A DWG `convert` draws it to SVG, PDF or a square PNG and writes no measurements document. A `render`
+draws a square PNG preview and computes its measurements (see Outputs). Any other pair is
 `unsupported_conversion`.
 
 ## Render options
@@ -47,33 +72,76 @@ draws a square PNG preview and writes the measurements document beside it (see O
 
 | option | values | default |
 |---|---|---|
-| `view` | `iso`, `front`, `back`, `left`, `right`, `top`, `bottom` | `iso` |
+| `view` | `iso`, `front`, `back`, `left`, `right`, `top`, `bottom`, `auto` | `iso` |
 | `size` | `256..2048` | `1280` |
 | `quality` | `draft`, `standard`, `fine` | `standard` |
 | `background` | `opaque`, `transparent` | `opaque` |
 | `assume_unit` | `mm`, `cm`, `m`, `inch`, `foot`, `micrometre` | `none` |
+| `progressive` | `true`, `false` | `false` |
 | `dimensions` | `true`, `false` | `true` |
+| `render_mode` | `technical`, `realistic` | `technical` unless a surface option is supplied |
+| `material` | `steel`, `copper`, `aluminum` | `steel` |
+| `color` | `natural`, `blue`, `black`, `source` | `natural` |
+| `finish` | `bare`, `polished`, `anodized`, `matte_powder_coat`, `brushed`, `sandblasted` | `bare` |
+| `body_surfaces` | `1..127` entries | `none` |
 | `layout` | `1..255` characters | `none` |
 
 `size` is the edge of the square PNG in pixels, an integer. `quality` is the tessellation density of a STEP or
 IGES model. An IGES model with no solid is sewn at tolerance 1e-6 before meshing. Sewing runs for IGES only,
 and a volume is reported only when every face joins a closed valid solid (docs/MEASUREMENTS.md).
 `background` `opaque` is white #FFFFFF; `transparent` leaves the background at alpha 0.
-The shaded picture draws crease, boundary and non-manifold edges, and the view silhouette where a
-front face meets a face turned away from the camera. Triangle edges of a smooth surface stay hidden.
 `assume_unit` names the unit of a file that declares none; its default `none` assumes nothing, and it never
 overrides a declared unit (docs/MEASUREMENTS.md, Unit sources). An unknown option, a value outside its set or
 a `size` outside the range is `invalid_options`.
 
+For STEP, IGES and STL previews, `{"view":"auto"}` lets the worker select one of the seven fixed
+views using estimates of visible area and surface relief. The part and its dimensions use that camera.
+Omitting `view` keeps the isometric view. Automatic selection requires version 3 of the model render capability and a manifest listing `auto`.
+
+For STEP, IGES and STL previews, `render_mode` controls lighting. The `technical` mode uses simple
+shading to show the model's shape, color and surface roughness. The `realistic` mode adds studio
+reflections, soft shadows and surface texture. If a sheet projects to less than one pixel in the selected view,
+the preview shows a thin profile in the surface color.
+
+An explicit `render_mode` always wins. If you omit it, the worker selects `realistic` when you supply
+`material`, `color`, `finish` or `body_surfaces`, even at their default values. Otherwise it selects `technical`.
+For example, `opts={"color":"blue"}` gives a realistic preview, and
+`opts={"render_mode":"technical","color":"blue"}` gives a blue technical preview.
+
+For STEP previews with model render capability version 3, use `opts={"color":"source"}` to read embedded surface colors. Both lighting modes
+preserve the color differences between faces and components. The chosen material and finish still
+control shading. Faces without a color use the natural tint. Source transparency is ignored.
+Other formats reject `source`. A named color sets the default for the whole model.
+
+For STEP and IGES with model render capability version 3, `body_surfaces` overrides the material, color or finish of individual solids.
+Use each zero-based `body` index from the measurements `bodies` array once. Indices refer to the current
+file and can change on re-export. Omitted properties inherit the model settings. An index outside the
+model fails during processing. STL has no indexed CAD solids. Supplying overrides selects realistic
+lighting unless `render_mode` is explicit.
+
+```json
+{"body_surfaces":[{"body":0,"material":"copper","finish":"polished"},{"body":1,"material":"aluminum","color":"blue","finish":"anodized"}]}
+```
+
+For brushed steel, submit `opts={"material":"steel","finish":"brushed"}`. Brushing follows the longest
+axis of the model bounds and turns along the next longest axis on end faces. Choose `sandblasted` for a fine grain without a preferred direction and
+softer reflections. Realistic lighting shows both textures. Technical lighting uses their roughness
+without adding grain. The preview scales grain to the model, so it does not represent a measured
+surface roughness. Both finishes require a v3 manifest that advertises them, including in `body_surfaces`.
+
+`natural` shows the selected metal's color for bare, polished, brushed, sandblasted and anodized surfaces. A natural matte
+powder coat is neutral gray. For blue anodized aluminum, submit
+`operation=render`, `target=png`, and `opts={"material":"aluminum","color":"blue","finish":"anodized"}`.
+The surface settings affect only the PNG. Model geometry and measurements come from the input file.
+
 `dimensions` adds overall bounding-box dimension lines and a `Size: X × Y × Z unit` heading to a 3D
-preview. It is a boolean, not a string. Dimensions are enabled by default; use `{"dimensions":false}`
-for the original unannotated PNG. This changes the default appearance of 3D render jobs, including
-jobs whose stored options omit `dimensions`; existing stored images are unchanged.
+preview. Dimensions are enabled by default. Set the boolean `dimensions` to `false` to render the
+selected surface without dimension lines or a heading.
 When the measurements document includes `bodies`, the same kind of line is drawn for each solid box,
 at most 12 boxes, largest diagonal first. A box that matches the overall box is omitted. The heading
 stays the overall size. An STL has no per-solid boxes, so its preview stays overall-only.
 
-Values and units come from the same measurements document returned with the PNG, in X, Y, Z order.
+Values and units come from the worker's measurements document, in X, Y, Z order.
 They describe the axis-aligned bounding box in the file's coordinates, not hole diameters or tolerances.
 Labels use two decimal places with a redundant trailing zero removed; very small or large values use
 four significant digits, with scientific notation when needed. Unknown units are labeled `units unspecified`; units
@@ -88,42 +156,104 @@ The annotation font is the embedded Go Regular font. DXF drawings retain their o
 | operation | format | accepted options |
 |---|---|---|
 | `convert` | `step` | `quality` |
+| `drawing` | `step` | `sheet`, `projection`, `hidden_lines` |
+| `drawing` | `iges` | `sheet`, `projection`, `hidden_lines` |
+| `drawing` | `stl` | `sheet`, `projection`, `hidden_lines`, `assume_unit` |
+| `repair` | `stl` | `fill_holes` |
+| `compare` | `step` | `align` |
+| `compare` | `dxf` | `align` |
+| `compare` | `pdf` | `align`, `page`, `revision_page` |
 | `convert` | `iges` | `quality` |
+| `convert` | `stl` | — |
 | `convert` | `dxf` | `layout` |
 | `convert` | `dwg` | `layout` |
-| `render` | `step` | `view`, `size`, `quality`, `background`, `assume_unit`, `dimensions` |
-| `render` | `iges` | `view`, `size`, `quality`, `background`, `assume_unit`, `dimensions` |
-| `render` | `stl` | `view`, `size`, `background`, `assume_unit`, `dimensions` |
+| `render` | `step` | `view`, `size`, `quality`, `background`, `assume_unit`, `dimensions`, `progressive`, `render_mode`, `material`, `color`, `finish`, `body_surfaces` |
+| `render` | `iges` | `view`, `size`, `quality`, `background`, `assume_unit`, `dimensions`, `progressive`, `render_mode`, `material`, `color`, `finish`, `body_surfaces` |
+| `render` | `stl` | `view`, `size`, `background`, `assume_unit`, `dimensions`, `progressive`, `render_mode`, `material`, `color`, `finish` |
 | `render` | `dxf` | `size`, `background`, `assume_unit`, `layout` |
 | `render` | `dwg` | `size`, `background`, `assume_unit`, `layout` |
 
-A well-formed option outside this table for its operation and format is refused at create with 422
+For 3D model renders with options, use an approved version 2 or 3 model render worker whose
+manifest lists those options. The API rejects `render_mode` before storing the upload if the
+manifest lacks support for it. The version 1 model renderer, `caddraw-render` and
+`caddraw-convert` for DXF/DWG, and `cad-convert` accept only omitted or empty `opts`.
+The `cad-drawing` profile has its own version 1 contract. Pass `sheet`, `projection`,
+`hidden_lines` and, for STL only, `assume_unit` inside `opts`. Invalid drawing options
+return `422 invalid_options`.
+
+For `render` and `convert`, a well-formed option outside this table for its operation and format is refused at create with 422
 `opts_not_applicable`, before the upload is stored. A DXF or DWG is drawn top-down, so `view` does not apply to it.
 `layout` names one paper layout. It is 1 to 255 characters and is not a closed set. Omitted, the drawing stays in
 model space, except when model space has nothing drawable and exactly one paper layout has a top view: that sheet
 is drawn. A name draws that layout even when model space has geometry and when several sheets exist. `Model` and a
 name that is not in the file fail the drawing. `layout` does not apply to a STEP, IGES, or STL file.
 
+## Optional progressive preview
+
+For STEP, IGES and STL renders, send `opts={"progressive":true,"render_mode":"realistic"}` or use technical mode. Both modes use the same option. Omitting it or setting it to false requests only the final image. The approved v3 model manifest must advertise the option. Older manifests reject an enabled request.
+
+Open the authenticated `GET /v1/jobs/{id}/events` stream as soon as the job is accepted. A named `preview_ready` event can arrive between progress updates.
+
+```text
+event: preview_ready
+data: {"event":"preview_ready","quality":"draft","final":false,"width":512,"height":512,"attempt":1,"url":"https://storage.example/draft.png","expires_at":"2026-12-19T12:00:00Z"}
+```
+
+Download the PNG immediately using the signed URL without forwarding the API key. Discard the draft on cancellation, failure or retry. When the job reaches `done`, fetch the normal job status and replace the draft with the image at `download_url`. Ignore late draft downloads once the final image is ready. Treat the URL as a temporary bearer credential.
+
+The worker draws one unannotated technical frame from the final mesh after import. Its side length is half the requested size, clamped to 256–512 pixels. The worker skips it for a 256 px target, a STEP cache hit or a short remaining deadline. It can also be absent if validation, storage or delivery fails. A reconnect during the same active attempt can repeat the event. A client must always handle completion without a draft.
+
+The draft is separate from `outputs`. It expires after 60 seconds and the protocol reconciler removes expired objects. A draft failure does not change the requested mode, dimensions, measurements or the final checks. Progressive jobs spend extra time on a second draw.
+
+## Cylindrical holes and chamfers
+
+STEP exports to GLB can include diameter, depth, axis and through or blind
+classification in `asset.extras.features`. It can also contain countersinks,
+counterbores, drill points, straight edge chamfers, flat-bottom pockets,
+slots and constant-radius blends. CAD Diff compares these features across
+revisions. See [STEP hole recognition](API.md#step-hole-recognition)
+for units, matching rules, worker versions and limitations.
+
+## STEP bill of materials
+
+STEP to GLB can include a grouped parts list and a tree of placed instances.
+CAD Diff can also report changes to the parts list. See [STEP bill of materials](API.md#step-bill-of-materials)
+for indexing, material and mass conventions, and the limits of anonymous part matching.
+
+## Compare STEP revisions
+
+The optional `cad-diff` role accepts `operation=compare` and `target=glb`
+with two STEP parts or self-contained assemblies. It compares the occupied
+volume of all placed solids in each file. The only option is a boolean `align`,
+off by default. See [input order, limitations and report fields](API.md#compare-step-revisions).
+
 ## Outputs
 
 | role | format | when |
 |---|---|---|
-| `primary` | the requested target: `stl` for a 3D `convert`, `svg` or `pdf` for a DXF `convert`, `svg`, `pdf` or `png` for a DWG `convert`, `png` for every `render` | every successful job |
-| `measurements` | `json`, the document of docs/MEASUREMENTS.md | every successful `render`, never a `convert` |
+| `report` | `json` | every successful `compare` |
+| `preview` | `png` | every successful `compare` |
+| `primary` | `glb` for a `compare`, the requested target: `stl` or `glb` for a 3D `convert`, `svg` or `pdf` for a DXF `convert`, `svg`, `pdf` or `png` for a DWG `convert`, `png` for every `render` | every successful job |
+| `measurements` | `json`, the document of docs/MEASUREMENTS.md | optional on a successful `render` |
 
-The two outputs of a `render` are written together or not at all. The worker validates the measurements
-document before it uploads anything, uploads the PNG and the JSON, and only then records both outputs in one
-transaction and marks the job `done`. A render that fails at any step records neither, so a client never sees
-a PNG without its measurements or the other way round.
+For STEP, IGES and STL renders, the scheduler supplies a second upload link when the approved
+version 3 model worker declares `measurements`. The worker computes the measurements before uploading
+the PNG. The API validates the JSON before publishing both files together. The document may include
+`billet_volume` in cubic model units and `material_utilization` as a fraction.
+See [Stock estimates](MEASUREMENTS.md#stock-estimates) for the calculation and limits.
+
+On a successful render, `download_url` always points to the PNG. To retrieve the JSON, look in the
+`outputs` array returned by `GET /v1/jobs/{id}` and follow the `url` of the item with `role` equal to `measurements`.
+When only the PNG is available, the response omits `outputs`. This includes version 1 model renders
+and drawing renders.
 
 ## Stages
 
-A `cad` job reports the stage it is in. `GET /v1/jobs/{id}`, every `progress` event of
-`GET /v1/jobs/{id}/events` and every progress webhook of a `cad` job carry three keys: `stage`, the word of
-the current stage; `stage_index`, its position in the job's route, counted from 1; and `stage_count`, the
-length of the route. `progress_pct` and `eta_seconds` of a `cad` job are always null, from `queued` to the
-terminal status: the stage is the progress of this class. A job of any other class carries none of the three
-keys.
+CAD comparisons report job status without individual stage events. A `convert` or `render` job reports its stage through `GET /v1/jobs/{id}` and progress snapshots on
+`GET /v1/jobs/{id}/events`. CAD jobs do not support progress webhooks. Each snapshot includes
+the stage name (`stage`), its one-based position (`stage_index`) and the route length
+(`stage_count`). Other engines omit those fields. For CAD, `progress_pct` and `eta_seconds`
+stay null throughout the job, including after completion.
 
 The three keys are null while the job is `queued` and before its first stage starts. A new attempt and a
 return to the queue reset them to null, and the route starts again from 1. On `done`, `failed` and
@@ -136,6 +266,9 @@ before the event of the current state.
 |---|---|---|---|---|
 | `convert` | `step` | `stl` | `guard` → `mesh` → `judge` | `3` |
 | `convert` | `iges` | `stl` | `guard` → `mesh` → `judge` | `3` |
+| `convert` | `step` | `glb` | `guard` → `mesh` → `judge` | `3` |
+| `convert` | `iges` | `glb` | `guard` → `mesh` → `judge` | `3` |
+| `convert` | `stl` | `glb` | `mesh` → `judge` | `2` |
 | `convert` | `dxf` | `svg` | `guard` → `dxf` → `ink` | `3` |
 | `convert` | `dxf` | `pdf` | `guard` → `dxf` → `ink` → `rsvg` → `judge` | `5` |
 | `render` | `step` | `png` | `guard` → `mesh` → `render` → `judge` | `4` |
@@ -167,6 +300,7 @@ route ends there and a `done` job reads `ink` 3/3. `dwg` → `svg` also has no `
 | `step` | `render` | 66060288 | 63 | 66060288 |
 | `iges` | `convert` | 125829120 | 120 | 125829120 |
 | `iges` | `render` | 125829120 | 120 | 125829120 |
+| `stl` | `convert` | 190840832 | 182 | 190840832 |
 | `stl` | `render` | 190840832 | 182 | 190840832 |
 | `dxf` | `convert` | 123731968 | 118 | 123731968 |
 | `dxf` | `render` | 123731968 | 118 | 123731968 |
