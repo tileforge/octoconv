@@ -82,12 +82,12 @@ test -s "$tmp/header"
 api() { curl --fail --silent --show-error --noproxy '*' --max-time 20 -H "@$tmp/header" "$@"; }
 base="http://127.0.0.1:$API_PORT/v1"
 wait_job() {
-    local job=$1
+    local job=$1 expected=${2:-done}
     for _ in {1..90}; do
         api "$base/jobs/$job" > "$tmp/result"
         case "$(jq -er .status "$tmp/result")" in
-            done) return ;;
-            failed|canceled) jq '{status,error_code}' "$tmp/result"; exit 1 ;;
+            "$expected") return ;;
+            done|failed|canceled) jq '{status,error_code}' "$tmp/result"; exit 1 ;;
         esac
         sleep 2
     done
@@ -145,6 +145,22 @@ if [[ "$family" == image || "$family" == document || "$family" == av ]]; then
 fi
 
 if [[ "$family" == image ]]; then
+    # A JPEG decoder can successfully read just the first picture. Check
+    # the same file on its own so a missing codec cannot satisfy the guard.
+    sample=internal/convert/testdata/sanitize/exif_gps.jpg
+    fmt=jpg
+    wait_pair optimize image jpg jpg
+    check_optimization
+    cat "$sample" "$sample" > "$tmp/joined.jpg"
+    for mode in lossless lossy; do
+        rejected=$(api -F operation=optimize -F target=jpg -F "opts={\"mode\":\"$mode\"}" \
+            -F "file=@$tmp/joined.jpg" "$base/jobs" | jq -er .job_id)
+        wait_job "$rejected" failed
+        jq -e '.error_code == "engine_error" and .error_message == "expected a valid single-frame image"
+               and .download_url == null and (.outputs | length) == 0' "$tmp/result" >/dev/null
+    done
+    echo "Verified single-frame JPEG and refusal of concatenated pictures in both modes"
+
     # Cross both archive modes with a real worker conversion. The public
     # catalog advertises only files -> zip, even while unpacking internally.
     wait_pair archive archive files zip
