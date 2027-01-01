@@ -10,6 +10,8 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
+	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -37,6 +39,7 @@ func TestExtract_OnePngZipPacksWebpAndAcceptsOnlyOnPack(t *testing.T) {
 		t.Fatalf("unpack pull %d: %s", status, resp)
 	}
 	unpack := decodeOneAssignment(t, resp)
+	assertArchiveAssignment(t, unpack, archiveLive.manifest, "docs/photo.png")
 	if got, err := jsonUUID(unpack["job_id"]); err != nil || got != jobID {
 		t.Fatalf("unpack job %v %v", got, err)
 	}
@@ -119,6 +122,7 @@ func TestExtract_OnePngZipPacksWebpAndAcceptsOnlyOnPack(t *testing.T) {
 		t.Fatalf("pack pull %d: %s", status, resp)
 	}
 	pack := decodeOneAssignment(t, resp)
+	assertArchiveAssignment(t, pack, archiveLive.manifest)
 	if got, err := jsonUUID(pack["job_id"]); err != nil || got != jobID {
 		t.Fatalf("pack job %v %v", got, err)
 	}
@@ -238,6 +242,7 @@ type extractionPair struct {
 	pairID     string
 	pairEngine string
 	operation  string
+	opts       map[string]any
 }
 
 func insertExtractionJob(t *testing.T, pool *pgxpool.Pool, store *memStore, clientID uuid.UUID, zipBytes []byte) uuid.UUID {
@@ -254,6 +259,9 @@ func insertExtractionJobFor(t *testing.T, pool *pgxpool.Pool, store *memStore, c
 	if operation == "" {
 		operation = "convert"
 	}
+	if pair.opts == nil {
+		pair.opts = map[string]any{}
+	}
 	opts, err := json.Marshal(map[string]any{
 		"archive_extraction": map[string]any{
 			"phase":                   "unpack",
@@ -263,7 +271,7 @@ func insertExtractionJobFor(t *testing.T, pool *pgxpool.Pool, store *memStore, c
 			"source":                  pair.source,
 			"target":                  pair.target,
 			"operation":               operation,
-			"opts":                    map[string]any{},
+			"opts":                    pair.opts,
 			"entries":                 []any{},
 			"next":                    0,
 		},
@@ -322,7 +330,7 @@ func TestExtractionResultName_OneExtension(t *testing.T) {
 	}
 }
 
-func TestExtract_TwoEntriesSerialAndProgressKept(t *testing.T) {
+func TestExtract_TwoZipEntriesSerialAndProgressKept(t *testing.T) {
 	ln := startWorkerListener(t)
 	clearArchiveClaimJobs(t, ln.pool)
 	archiveLive := ln.hello(t, archiveClaimManifest(t))
@@ -342,6 +350,7 @@ func TestExtract_TwoEntriesSerialAndProgressKept(t *testing.T) {
 		t.Fatalf("unpack pull %d: %s", status, resp)
 	}
 	unpack := decodeOneAssignment(t, resp)
+	assertArchiveAssignment(t, unpack, archiveLive.manifest, "docs/photo.png", "docs/scan.png")
 	if got, err := jsonUUID(unpack["job_id"]); err != nil || got != jobID {
 		t.Fatalf("unpack job %v %v", got, err)
 	}
@@ -422,6 +431,7 @@ func TestExtract_TwoEntriesSerialAndProgressKept(t *testing.T) {
 		t.Fatalf("pack pull %d: %s", status, resp)
 	}
 	pack := decodeOneAssignment(t, resp)
+	assertArchiveAssignment(t, pack, archiveLive.manifest)
 	if got, err := jsonUUID(pack["job_id"]); err != nil || got != jobID {
 		t.Fatalf("pack job %v %v", got, err)
 	}
@@ -691,6 +701,44 @@ func TestExtract_ResultPathCollisionFailsBeforePack(t *testing.T) {
 	})
 }
 
+func TestArchiveZipMemberNames(t *testing.T) {
+	t.Run("duplicate", func(t *testing.T) {
+		expectClaimRefusal(t, extractMemberZip(t, []namedMember{
+			{name: "docs/a.png", body: extractPNG()},
+			{name: "docs/a.png", body: extractPNG()},
+		}))
+	})
+	t.Run("invalid UTF-8", func(t *testing.T) {
+		expectClaimRefusal(t, storedZip(t, "docs/\xff.png", extractPNG()))
+	})
+	t.Run("preserve exact names without UTF-8 flag", func(t *testing.T) {
+		names := []string{"資料/café.png", "資料/cafe\u0301.png", "資料/\ufffd.png", "A.png", "a.png"}
+		var buf bytes.Buffer
+		zw := zip.NewWriter(&buf)
+		for _, name := range names {
+			w, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store, NonUTF8: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.Write(extractPNG()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		ln := startWorkerListener(t)
+		clearArchiveClaimJobs(t, ln.pool)
+		live := ln.hello(t, archiveClaimManifest(t))
+		insertExtractionJob(t, ln.pool, live.store, insertClient(t, ln.pool), buf.Bytes())
+		status, resp := pullOnce(t, live, 1)
+		if status != http.StatusOK {
+			t.Fatalf("unpack pull %d: %s", status, resp)
+		}
+		assertArchiveAssignment(t, decodeOneAssignment(t, resp), live.manifest, names...)
+	})
+}
+
 func TestExtract_NoFileMembersFails(t *testing.T) {
 	t.Run("empty", func(t *testing.T) {
 		expectClaimRefusal(t, emptyZip(t))
@@ -703,7 +751,7 @@ func TestExtract_NoFileMembersFails(t *testing.T) {
 		var buf bytes.Buffer
 		zw := zip.NewWriter(&buf)
 		for i := 0; i < 33; i++ {
-			w, err := zw.Create("f" + strings.Repeat("x", 0) + string(rune('a'+i%26)) + ".txt")
+			w, err := zw.Create("f" + strconv.Itoa(i) + ".txt")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -813,6 +861,10 @@ func expectClaimRefusal(t *testing.T, zipBytes []byte) {
 	if jobStatusOf(t, ln.pool, jobID) != "failed" || jobErrorCode(t, ln.pool, jobID) != "engine_error" {
 		t.Fatalf("status %s code %s", jobStatusOf(t, ln.pool, jobID), jobErrorCode(t, ln.pool, jobID))
 	}
+	var message string
+	if err := ln.pool.QueryRow(t.Context(), `SELECT error_message FROM jobs WHERE id = $1`, jobID).Scan(&message); err != nil || message != "invalid archive member" {
+		t.Fatalf("archive refusal %q: %v", message, err)
+	}
 	if outputCount(t, ln.pool, jobID) != 0 {
 		t.Fatal("outputs")
 	}
@@ -851,6 +903,7 @@ func expectUnpackSettledOn(t *testing.T, ln workerListener, zipBytes []byte, pai
 		t.Fatalf("unpack pull %d: %s", status, resp)
 	}
 	unpack := decodeOneAssignment(t, resp)
+	assertArchiveAssignment(t, unpack, archiveLive.manifest)
 	attemptID, err := jsonUUID(unpack["attempt_id"])
 	if err != nil {
 		t.Fatal(err)
@@ -1040,6 +1093,7 @@ func claimUnpackAttempt(t *testing.T) (workerListener, liveSession, uuid.UUID, u
 		t.Fatalf("unpack pull %d: %s", status, resp)
 	}
 	unpack := decodeOneAssignment(t, resp)
+	assertArchiveAssignment(t, unpack, archiveLive.manifest)
 	if got, err := jsonUUID(unpack["job_id"]); err != nil || got != jobID {
 		t.Fatalf("unpack job %v %v", got, err)
 	}
@@ -1076,6 +1130,34 @@ func assertTerminalUnpublished(t *testing.T, pool *pgxpool.Pool, jobID uuid.UUID
 	}
 }
 
+func TestArchiveZipStoryboardClaim(t *testing.T) {
+	ln := startWorkerListener(t)
+	manifest, err := os.ReadFile("../../cmd/standalone/manifests/manifest-av-storyboard.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	av := ln.hello(t, manifest)
+	clip := []byte("\x00\x00\x00\x18ftypisom")
+	raw := extractMemberZip(t, []namedMember{{name: "video/clip.mp4", body: clip}})
+	job := expectUnpackSettledOn(t, ln, raw, extractionPair{
+		source: "mp4", target: "webp", operation: convert.OperationStoryboard,
+		pairID: StoryboardCapability, pairEngine: convert.EngineAV,
+		opts: map[string]any{"selection": "auto", "timestamps": false},
+	}, [][]byte{clip}, "queued")
+	status, resp := pullOnce(t, av, 1)
+	if status != http.StatusOK {
+		t.Fatalf("storyboard pull %d: %s", status, resp)
+	}
+	assignment := decodeOneAssignment(t, resp)
+	if id, err := jsonUUID(assignment["job_id"]); err != nil || id != job.id {
+		t.Fatalf("storyboard job %v %v", id, err)
+	}
+	var opts map[string]any
+	if err := json.Unmarshal(assignment["parameters"], &opts); err != nil || len(opts) != 2 || opts["selection"] != "auto" || opts["timestamps"] != false {
+		t.Fatalf("storyboard parameters %s: %v", assignment["parameters"], err)
+	}
+}
+
 func TestExtract_SanitizePairDropsReport(t *testing.T) {
 	ln := startWorkerListener(t)
 	clearArchiveClaimJobs(t, ln.pool)
@@ -1093,6 +1175,7 @@ func TestExtract_SanitizePairDropsReport(t *testing.T) {
 		t.Fatalf("unpack pull %d: %s", status, resp)
 	}
 	unpack := decodeOneAssignment(t, resp)
+	assertArchiveAssignment(t, unpack, archiveLive.manifest)
 	attemptID, err := jsonUUID(unpack["attempt_id"])
 	if err != nil {
 		t.Fatal(err)
@@ -1156,6 +1239,7 @@ func TestExtract_SanitizePairDropsReport(t *testing.T) {
 		t.Fatalf("pack pull %d: %s", status, resp)
 	}
 	pack := decodeOneAssignment(t, resp)
+	assertArchiveAssignment(t, pack, archiveLive.manifest)
 	var paths struct {
 		Paths []string `json:"paths"`
 	}
@@ -1189,6 +1273,7 @@ func TestExtract_QuotaFailureCommits(t *testing.T) {
 			t.Fatalf("unpack pull %d: %s", status, resp)
 		}
 		unpack := decodeOneAssignment(t, resp)
+		assertArchiveAssignment(t, unpack, archiveLive.manifest)
 		attemptID, err := jsonUUID(unpack["attempt_id"])
 		if err != nil {
 			t.Fatal(err)
@@ -1225,6 +1310,7 @@ func TestExtract_QuotaFailureCommits(t *testing.T) {
 			t.Fatalf("unpack pull %d: %s", status, resp)
 		}
 		unpack := decodeOneAssignment(t, resp)
+		assertArchiveAssignment(t, unpack, archiveLive.manifest)
 		attemptID, err := jsonUUID(unpack["attempt_id"])
 		if err != nil {
 			t.Fatal(err)
@@ -1276,6 +1362,7 @@ func TestExtract_UnpackQuotaChargesZipNotZero(t *testing.T) {
 		t.Fatalf("unpack pull %d: %s", status, resp)
 	}
 	unpack := decodeOneAssignment(t, resp)
+	assertArchiveAssignment(t, unpack, archiveLive.manifest)
 	attemptID, err := jsonUUID(unpack["attempt_id"])
 	if err != nil {
 		t.Fatal(err)

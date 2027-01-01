@@ -67,7 +67,7 @@ func TestRepairRefusesArchiveBeforeUpload(t *testing.T) {
 	srv.engineTimeouts = map[string]time.Duration{convert.EngineCAD: 300 * time.Second, convert.EngineArchive: 120 * time.Second}
 	srv.SetCapabilityCatalog(&fakeCatalog{allow: func(op, from, to string) (workerproto.Match, bool) {
 		if op == convert.OperationArchive && from == "files" && to == "zip" {
-			return archiveMatch(), true
+			return archiveMatch(t), true
 		}
 		if op == workerproto.RepairOperation && workerproto.RepairPair(from, to) {
 			return workerproto.Match{CapabilityID: workerproto.RepairCapability, CapabilityVersion: 1, ClientOperation: op, LegacyOperation: op, LegacyEngine: convert.EngineCAD, ParameterSchema: []byte("{}")}, true

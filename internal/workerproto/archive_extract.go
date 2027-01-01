@@ -12,6 +12,7 @@ import (
 	"math"
 	"path"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -140,7 +141,8 @@ func zipFileMemberNames(r io.ReaderAt, size int64) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read zip: %w", errBadArchive)
 	}
-	names := make([]string, 0, len(zr.File))
+	names := make([]string, 0, min(len(zr.File), jobs.MaxInputParts))
+	seen := make(map[string]struct{})
 	var declared uint64
 	for _, file := range zr.File {
 		if file.Mode()&fs.ModeSymlink != 0 {
@@ -155,6 +157,12 @@ func zipFileMemberNames(r io.ReaderAt, size int64) ([]string, error) {
 		if err := validateExtractionName(file.Name); err != nil {
 			return nil, fmt.Errorf("read zip: %w", errBadArchive)
 		}
+		// The worker compares file names with the JSON assignment byte for byte.
+		// Invalid UTF-8 would be replaced during marshaling.
+		if _, duplicate := seen[file.Name]; duplicate || !utf8.ValidString(file.Name) || len(names) >= jobs.MaxInputParts {
+			return nil, fmt.Errorf("read zip: %w", errBadArchive)
+		}
+		seen[file.Name] = struct{}{}
 		if file.Flags&1 != 0 || (file.Method != zip.Store && file.Method != zip.Deflate) {
 			return nil, fmt.Errorf("read zip: %w", errBadArchive)
 		}
@@ -174,7 +182,7 @@ func zipFileMemberNames(r io.ReaderAt, size int64) ([]string, error) {
 		}
 		names = append(names, file.Name)
 	}
-	if len(names) == 0 || len(names) > jobs.MaxInputParts {
+	if len(names) == 0 {
 		return nil, fmt.Errorf("read zip: %w", errBadArchive)
 	}
 	return names, nil

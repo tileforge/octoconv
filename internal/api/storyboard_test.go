@@ -1,6 +1,7 @@
 package api
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/json"
 	"mime/multipart"
@@ -115,5 +116,43 @@ func TestStoryboardStatusOptIn(t *testing.T) {
 		if got, ok := result["operation"]; got != tc.want || ok != (tc.want != nil) {
 			t.Errorf("operation %s with query %q: got %v (present %t), want %v", tc.op, tc.query, got, ok, tc.want)
 		}
+	}
+}
+
+func TestArchiveStoryboardAdmission(t *testing.T) {
+	repo, store, q := &fakeRepo{}, &fakeStorage{}, &fakeQueue{}
+	srv, _ := newTestServer(repo, store, q)
+	srv.SetCapabilityCatalog(&fakeCatalog{allow: func(op, from, to string) (workerproto.Match, bool) {
+		if op == convert.OperationArchive && from == "files" && to == "zip" {
+			return archiveMatch(t), true
+		}
+		if op == convert.OperationStoryboard && from == "mp4" && to == "webp" {
+			return manifestMatch(t, "../../cmd/standalone/manifests/manifest-av-storyboard.json"), true
+		}
+		return workerproto.Match{}, false
+	}})
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	mustWriteZipEntry(t, zw, "video/clip.mp4", string(mp4BytesFixture()))
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	body, ct := multipartFields(t, "videos.zip", buf.Bytes(), map[string]string{
+		"operation": "storyboard", "source": "mp4", "target": "webp", "opts": `{"selection":"auto","timestamps":false}`,
+	})
+	req := authed(httptest.NewRequest("POST", "/v1/jobs", body))
+	req.Header.Set("Content-Type", ct)
+	rec := httptest.NewRecorder()
+	srv.Routes().ServeHTTP(rec, req)
+	if rec.Code != 202 || repo.created == nil || repo.created.CapabilityID != "octoconv.archive.zip" {
+		t.Fatalf("status %d, job %+v: %s", rec.Code, repo.created, rec.Body)
+	}
+	ex, ok := repo.created.Opts["archive_extraction"].(map[string]any)
+	if !ok || ex["operation"] != convert.OperationStoryboard || ex["pair_capability_id"] != workerproto.StoryboardCapability {
+		t.Fatalf("extraction %#v", ex)
+	}
+	opts, ok := ex["opts"].(map[string]any)
+	if !ok || opts["selection"] != "auto" || opts["timestamps"] != false {
+		t.Fatalf("storyboard options %#v", opts)
 	}
 }

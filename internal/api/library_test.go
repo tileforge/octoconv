@@ -295,7 +295,7 @@ func TestLibraryArchive(t *testing.T) {
 	repo := &repeatRepoFake{}
 	store := libraryFake()
 	srv, resolver := newTestServer(repo, store, &fakeQueue{})
-	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch()})
+	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch(t)})
 	lib := library.Library{Client: resolver.client.ID, Store: store}
 	data := "saved note"
 	e, err := lib.Add(t.Context(), library.Entry{Kind: library.Upload, Name: "note.txt", Format: "txt", Size: int64(len(data))}, func(key string) error {
