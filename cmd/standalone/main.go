@@ -282,13 +282,19 @@ func configure(ctx context.Context, workers []worker) error {
 	return nil
 }
 
-// Existing approvals are immutable. Keep the exact previous CAD manifest
-// usable for restarts and joins without granting new pairs to a v1 worker.
+// Existing approvals are immutable. Restarts and joins must retain the
+// exact bytes approved for that identity, even after the default changes.
 //
 //go:embed cad-convert-v1.json
 var cadConvertV1 []byte
 
+//go:embed archive-zip-pack-v1.json
+var archiveZipPackV1 []byte
+
 func trustedManifest(w worker, installed []byte) ([]byte, error) {
+	if w.role == "archive" && bytes.Equal(installed, archiveZipPackV1) {
+		return archiveZipPackV1, nil
+	}
 	if w.role == "cad-convert" && bytes.Equal(installed, cadConvertV1) {
 		return cadConvertV1, nil
 	}

@@ -266,9 +266,9 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-86879035cc8c"
+      OCTOCONV_WORKER_VERSION: "git-34af94b9b442"
     build:
-      context: https://github.com/tileforge/octoconv-worker-archive.git#86879035cc8c7222fac28ab64a024158e182c1cc
+      context: https://github.com/tileforge/octoconv-worker-archive.git#34af94b9b4424fef17cfac58f82ef7d821903d2b
     entrypoint: ["/bin/sh", "/launcher", "worker", "ARCHIVE", "/usr/local/bin/archive-worker"]
     volumes:
       - tls-archive:/identity:ro

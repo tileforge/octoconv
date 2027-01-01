@@ -72,6 +72,8 @@ if [[ "$1" == worker-av ]]; then
       -loglevel error -f lavfi -i testsrc2=size=320x240:rate=5 -t 2 -c:v mpeg4 \
       -movflags frag_keyframe+empty_moov -f mp4 pipe:1 > "$source_file"
 fi
+# The extra role must use its own pinned image, outside the image-worker override.
+if [[ "$family" == image ]]; then roles+=(archive); fi
 dc up -d --wait --build "${roles[@]}"
 dc exec -T core cat /identity/ca.crt > "$tmp/ca.crt"
 dc exec -T core /bin/sh /launcher clients create preview-check > "$tmp/client"
@@ -140,6 +142,43 @@ if [[ "$family" == image || "$family" == document || "$family" == av ]]; then
         check_optimization -F 'opts={"mode":"lossy","level":"balanced"}'
     fi
     echo "Verified $family optimization"
+fi
+
+if [[ "$family" == image ]]; then
+    # Cross both archive modes with a real worker conversion. The public
+    # catalog advertises only files -> zip, even while unpacking internally.
+    wait_pair archive archive files zip
+    wait_pair convert image png jpg
+    files=(internal/e2e/testdata/sample.png internal/e2e/testdata/text_sample.png)
+    packed=$(api -F operation=archive -F target=zip \
+        -F "file=@${files[0]}" -F path=sample.png \
+        -F "file=@${files[1]}" -F path=nested/text_sample.png "$base/jobs" | jq -er .job_id)
+    wait_job "$packed"
+    download_result "$(jq -er .download_url "$tmp/result")" "$tmp/input.zip"
+    converted=$(api -F operation=convert -F source=png -F target=jpg \
+        -F "file=@$tmp/input.zip" "$base/jobs" | jq -er .job_id)
+    wait_job "$converted"
+    download_result "$(jq -er .download_url "$tmp/result")" "$tmp/output.zip"
+    python3 - "$tmp" "${files[@]}" <<'PYZIP'
+from pathlib import Path
+from sys import argv
+from zipfile import ZipFile
+
+root = Path(argv[1])
+names = ["sample.png", "nested/text_sample.png"]
+with ZipFile(root / "input.zip") as original, ZipFile(root / "output.zip") as result:
+    if sorted(original.namelist()) != sorted(names):
+        raise SystemExit("Archive pack changed member paths")
+    if sorted(result.namelist()) != sorted(name[:-4] + ".jpg" for name in names):
+        raise SystemExit("Converted ZIP has unexpected member paths")
+    for name, path in zip(names, argv[2:]):
+        if original.read(name) != Path(path).read_bytes():
+            raise SystemExit("Archive pack changed input bytes")
+        data = result.read(name[:-4] + ".jpg")
+        if not data.startswith(b"\xff\xd8\xff") or not data.endswith(b"\xff\xd9"):
+            raise SystemExit("Missing JPEG data after ZIP extraction")
+print("Verified ZIP pack, extraction, per-member conversion and repack")
+PYZIP
 fi
 
 if [[ "$family" == image-cutout ]]; then

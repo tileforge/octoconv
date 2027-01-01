@@ -106,6 +106,11 @@ with status 0. Check `docker compose logs bootstrap configure` if either fails.
 
 ## Update
 
+New installations approve the ZIP manifest for both packing and internal
+extraction. Upgrading keeps the exact manifest and identity already approved
+for the archive worker. Leave the installed manifest files intact. The
+public operation stays `archive` with the `files` to `zip` pair.
+
 In **Управление → Резервные копии**, administrators can request an
 encrypted backup, inspect history, verify archives and configure a daily
 UTC schedule with optional rotation. Enable the host process with
