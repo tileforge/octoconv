@@ -116,6 +116,8 @@ func (s *Server) Routes() chi.Router {
 			r.Delete("/library/{file_id}", s.deleteLibrary)
 
 		})
+		r.With(s.searchGate).Get("/library/{file_id}/similar", s.similarFiles)
+		r.With(s.searchGate).Post("/library/search/reindex", s.reindexLibrary)
 		r.With(s.previewGate).Get("/files/{file_id}/preview", s.handleDynamicPreview)
 		r.Post("/library/{file_id}/jobs", s.handleRepeat)
 		r.Get("/jobs", s.handleListJobs)

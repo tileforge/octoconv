@@ -150,6 +150,7 @@ func (s *Server) updateLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.notifyAutomation(w, lib, entry)
+	s.notifySearch(lib.Client)
 	writeJSON(w, 200, entry)
 }
 
@@ -164,6 +165,7 @@ func (s *Server) deleteLibrary(w http.ResponseWriter, r *http.Request) {
 		libraryError(w, err)
 		return
 	}
+	s.forgetSearch(lib.Client, chi.URLParam(r, "file_id"), version)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -263,6 +265,7 @@ func (s *Server) uploadLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.notifyAutomation(w, lib, entry)
+	s.notifySearch(lib.Client)
 	writeJSON(w, 201, entry)
 }
 
@@ -328,6 +331,7 @@ func (s *Server) saveLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.notifyAutomation(w, lib, entry)
+	s.notifySearch(lib.Client)
 	writeJSON(w, 201, entry)
 }
 

@@ -179,6 +179,41 @@ bytes in storage after the index hides the file. Subsequent saves, uploads
 and folder creation retry removal of up to four pending objects. Abandoned
 write reservations become eligible after ten minutes.
 
+## Library search
+
+Look for `X-Octoconv-Library-Search: v1` on `GET /v1/formats`.
+Search is optional and uses your existing library permissions. The server
+takes the client identity from authentication. It checks current file
+versions and access again before returning results.
+
+```http
+GET /v1/library/{file_id}/similar?mode=duplicates&limit=10
+```
+
+| Mode | What ranks first |
+|---|---|
+| `duplicates` (default) | Other files with the same SHA-256, including renamed copies in any format. |
+| `shape` | STEP/STP copies, then parts with similar proportions and hole features regardless of scale. |
+| `size` | As for shape, with an additional penalty for differences in physical scale. |
+
+`limit` accepts 1 to 20. Each item in `matches` has a `file` entry,
+`match` (`duplicate` or `similar`) and a `score` from 0 to 1. Only
+`duplicate` means the digests matched. Even a similarity score of 1
+does not prove two parts are identical. For similar parts, `scale` is
+the cube root of the volume ratio (candidate over source), and
+`holes_delta` is the difference in detected hole counts.
+
+`status` describes the selected file. With `indexing`, retry later.
+With `unavailable`, try duplicates instead. `ready` may include partial
+results. Compare `indexed` with `total` for the current mode and visible
+files, including the selected file. Invalid solids can remain unindexed
+for geometry. A hidden or missing file returns 404. On 503 retry later.
+
+Writers can send `POST /v1/library/search/reindex` without a body. It
+clears the client's derived index and returns `202 {"status":"indexing"}`.
+Rebuilding can submit new CAD jobs subject to normal quotas. Uploads and
+downloads continue if Search goes offline.
+
 ## Dynamic file previews
 
 Before requesting thumbnails automatically, check both permissions and

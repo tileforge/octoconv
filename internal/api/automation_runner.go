@@ -41,7 +41,7 @@ func (s *Server) StartLibraryAutomation(ctx context.Context, enabled func(contex
 	go func() {
 		defer close(done)
 		scanned := make(chan struct{})
-		go func() { defer close(scanned); a.sweep(ctx) }()
+		go func() { defer close(scanned); sweepLibraries(ctx, a.store, a.wake, 2*time.Minute, "automation") }()
 		for {
 			select {
 			case <-ctx.Done():
@@ -73,20 +73,20 @@ func (s *Server) notifyAutomation(w http.ResponseWriter, lib library.Library, e 
 	}
 }
 
-func (a *automationRunner) sweep(ctx context.Context) {
-	ticker := time.NewTicker(2 * time.Minute)
+func sweepLibraries(ctx context.Context, store automationStore, wake chan<- uuid.UUID, period time.Duration, task string) {
+	ticker := time.NewTicker(period)
 	defer ticker.Stop()
 	for {
-		err := a.store.WalkLibraries(ctx, func(id uuid.UUID) bool {
+		err := store.WalkLibraries(ctx, func(id uuid.UUID) bool {
 			select {
 			case <-ctx.Done():
 				return false
-			case a.wake <- id:
+			case wake <- id:
 				return true
 			}
 		})
 		if err != nil && ctx.Err() == nil {
-			log.Print("library automation scan failed")
+			log.Printf("library %s scan failed", task)
 		}
 		select {
 		case <-ctx.Done():

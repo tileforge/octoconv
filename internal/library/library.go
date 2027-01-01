@@ -6,6 +6,7 @@ package library
 import (
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -101,6 +102,10 @@ func ValidName(name string) bool {
 }
 
 func (l Library) read(ctx context.Context) (catalog, string, error) {
+	return l.readCatalog(ctx, false)
+}
+
+func (l Library) readCatalog(ctx context.Context, strict bool) (catalog, string, error) {
 	data, etag, err := l.Store.ReadLibraryIndex(ctx, l.Client)
 	if err != nil {
 		return catalog{}, "", err
@@ -109,7 +114,14 @@ func (l Library) read(ctx context.Context) (catalog, string, error) {
 		return catalog{Schema: 1, Entries: make(map[string]Entry), Pending: make(map[string]time.Time)}, "", nil
 	}
 	var c catalog
-	if etag == "" || json.Unmarshal(data, &c) != nil || (c.Schema != 1 && c.Schema != 2) || c.Entries == nil || c.Pending == nil {
+	if strict {
+		// Reject duplicate object keys, unknown fields and invalid UTF-8 before
+		// interpreting an index as the complete set of files to retain.
+		err = jsonv2.Unmarshal(data, &c, jsonv2.RejectUnknownMembers(true))
+	} else {
+		err = json.Unmarshal(data, &c)
+	}
+	if etag == "" || err != nil || (c.Schema != 1 && c.Schema != 2) || c.Entries == nil || c.Pending == nil {
 		return catalog{}, "", errors.New("invalid library index")
 	}
 	for id, e := range c.Entries {
@@ -369,4 +381,38 @@ func (l Library) Add(ctx context.Context, e Entry, write func(string) error) (En
 		return nil
 	})
 	return e, err
+}
+
+// Snapshot returns all visible files from a single catalog generation.
+// Reconciliation may drop missing files, so reject the entire snapshot
+// when even one entry cannot be represented faithfully.
+func (l Library) Snapshot(ctx context.Context) (map[string]Entry, error) {
+	c, _, err := l.readCatalog(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	if len(c.Entries)+len(c.Pending) > MaxEntries {
+		return nil, ErrFull
+	}
+	files := make(map[string]Entry, len(c.Entries))
+	for id, e := range c.Entries {
+		if !catalogID(id) || !catalogID(e.Version) || (e.FolderID != "" && c.Entries[e.FolderID].Kind != Folder) {
+			return nil, ErrInvalid
+		}
+		if e.Kind == Folder {
+			continue
+		}
+		if e.Size == 0 || (e.Kind != Upload && e.Kind != Source && e.Kind != Result) {
+			return nil, ErrInvalid
+		}
+		if l.visible(e) {
+			files[id] = e
+		}
+	}
+	return files, nil
+}
+
+func catalogID(text string) bool {
+	id, err := uuid.Parse(text)
+	return err == nil && id != uuid.Nil && id.String() == text
 }
