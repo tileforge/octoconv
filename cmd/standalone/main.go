@@ -170,7 +170,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	owner := owners{app: nobody, store: minioUser, remote: remote}
+	owner := owners{app: nobody, appGID: nobody, store: minioUser, remote: remote}
 	switch os.Args[1] {
 	case "init":
 		err = owner.provision("/provision", workers, time.Now(), true)

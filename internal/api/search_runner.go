@@ -9,11 +9,12 @@ import (
 )
 
 type searchRunner struct {
-	index   *search.Client
-	store   automationStore
-	enabled func(context.Context, uuid.UUID) (bool, error)
-	wake    chan uuid.UUID
-	removed chan searchRemoval
+	index       *search.Client
+	store       automationStore
+	enabled     func(context.Context, uuid.UUID) (bool, error)
+	interrupted func()
+	wake        chan uuid.UUID
+	removed     chan searchRemoval
 }
 
 type searchRemoval struct {
@@ -21,14 +22,15 @@ type searchRemoval struct {
 	file  search.Ref
 }
 
-func (s *Server) StartLibrarySearch(ctx context.Context, index *search.Client, enabled func(context.Context, uuid.UUID) (bool, error)) <-chan struct{} {
+func (s *Server) StartLibrarySearch(ctx context.Context, index *search.Client, enabled func(context.Context, uuid.UUID) (bool, error), interrupted func()) <-chan struct{} {
 	done := make(chan struct{})
 	store, ok := s.storage.(automationStore)
 	if !ok || enabled == nil || index == nil {
 		close(done)
 		return done
 	}
-	a := &searchRunner{index: index, store: store, enabled: enabled, wake: make(chan uuid.UUID, 128), removed: make(chan searchRemoval, 128)}
+	a := &searchRunner{index: index, store: store, enabled: enabled, interrupted: interrupted,
+		wake: make(chan uuid.UUID, 128), removed: make(chan searchRemoval, 128)}
 	s.search = a
 	go func() {
 		defer close(done)
@@ -65,11 +67,7 @@ func (s *Server) forgetSearch(owner uuid.UUID, id, version string) {
 
 func (s *Server) runSearch(ctx context.Context) {
 	a := s.search
-	type retry struct {
-		owner uuid.UUID
-		due   time.Time
-	}
-	pending := make(map[retry]struct{})
+	pending := make(searchRetries)
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
@@ -80,19 +78,14 @@ func (s *Server) runSearch(ctx context.Context) {
 			_ = a.index.Forget(ctx, removed.owner, removed.file)
 			s.notifySearch(removed.owner)
 		case now := <-ticker.C:
-			for r := range pending {
-				if !now.Before(r.due) {
-					delete(pending, r)
-					s.notifySearch(r.owner)
-				}
-			}
+			pending.wakeDue(now, a.wake)
 		case owner := <-a.wake:
 			more, delay := s.dispatchSearch(ctx, owner)
 			if more {
 				s.notifySearch(owner)
 			}
-			if delay > 0 && len(pending) < 1024 {
-				pending[retry{owner, time.Now().Add(time.Duration(delay) * time.Second)}] = struct{}{}
+			if delay > 0 {
+				pending.schedule(owner, time.Now().Add(time.Duration(delay)*time.Second))
 			}
 		}
 	}

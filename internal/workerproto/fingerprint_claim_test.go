@@ -9,9 +9,68 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/tileforge/octoconv/internal/convert"
 	"github.com/tileforge/octoconv/internal/jobs"
 	"github.com/tileforge/octoconv/internal/storage"
 )
+
+func enqueueFingerprint(t *testing.T, ln workerListener, clientID uuid.UUID, size int64) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	_, err := jobs.NewRepo(ln.pool).Create(t.Context(), jobs.CreateParams{
+		ID: id, ClientID: clientID, Operation: FingerprintOperation, Engine: "cad",
+		SourceFormat: "step", TargetFormat: "json", DispatchOwner: "protocol", ProtocolAttemptBudget: time.Minute,
+		CapabilityID: FingerprintCapability, CapabilityVersion: 1, Opts: map[string]any{},
+		Input: jobs.Input{Format: "step", Filename: "in.stp", ObjectKey: storage.InputKey(id, 0, "in.stp"), SizeBytes: size},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func TestFingerprintClaimPastOversizedInputs(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		limit int64
+	}{
+		{"STEP ceiling", convert.CADMaxSTEPBytes},
+		{"reduced upload cap", 1 << 20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ln := startWorkerListener(t)
+			t.Cleanup(func() { resetWorkerState(t, ln.pool) })
+			live := ln.hello(t, readPositiveFixture(t, "manifest-cad-fingerprint.json"))
+			client := insertClient(t, ln.pool)
+			var oversized []uuid.UUID
+			for range 32 {
+				oversized = append(oversized, enqueueFingerprint(t, ln, client, tc.limit+1))
+			}
+			id := enqueueFingerprint(t, ln, client, tc.limit)
+			if tc.limit < convert.CADMaxSTEPBytes {
+				setCap := func(mib any) {
+					t.Helper()
+					if _, err := ln.pool.Exec(t.Context(), "UPDATE server_settings SET upload_mib=$1 WHERE singleton", mib); err != nil {
+						t.Fatal(err)
+					}
+				}
+				defer setCap(nil)
+				setCap(tc.limit >> 20)
+			}
+			status, body := pullOnce(t, live, 1)
+			var pull pullWire
+			if status != 200 || json.Unmarshal(body, &pull) != nil || len(pull.Assignments) != 1 || pull.Assignments[0].JobID != id.String() {
+				t.Fatalf("expected eligible fingerprint job %s on first pull: %d %s", id, status, body)
+			}
+			for _, job := range oversized {
+				if jobStatusOf(t, ln.pool, job) != "queued" {
+					t.Fatalf("oversized job %s left queue", job)
+				}
+			}
+		})
+	}
+}
 
 func TestFingerprintClaim(t *testing.T) {
 	ln := startWorkerListener(t)
@@ -27,25 +86,24 @@ func TestFingerprintClaim(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		found := false
 		for _, o := range owners {
-			if o.CapabilityID == FingerprintCapability && (o.State == "ready") != ready {
+			if o.CapabilityID != FingerprintCapability {
+				continue
+			}
+			if (o.State == "ready") != ready {
 				t.Fatalf("wrong status %+v", o)
 			}
+			found = found || (o.Source == "step" && o.Target == "json" && o.WorkerID == m.WorkerID)
+		}
+		if ready && !found {
+			t.Fatal("ready STEP fingerprint owner missing")
 		}
 	}
 	check(false)
 	live := ln.hello(t, readPositiveFixture(t, "manifest-cad-fingerprint.json"))
 	check(true)
-	id := uuid.New()
-	_, err := jobs.NewRepo(ln.pool).Create(ctx, jobs.CreateParams{
-		ID: id, ClientID: insertClient(t, ln.pool), Operation: FingerprintOperation, Engine: "cad",
-		SourceFormat: "step", TargetFormat: "json", DispatchOwner: "protocol", ProtocolAttemptBudget: time.Minute,
-		CapabilityID: FingerprintCapability, CapabilityVersion: 1, Opts: map[string]any{},
-		Input: jobs.Input{Format: "step", Filename: "in.stp", ObjectKey: storage.InputKey(id, 0, "in.stp"), SizeBytes: 1024},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	id := enqueueFingerprint(t, ln, insertClient(t, ln.pool), 1024)
 	update := func(q string, v uuid.UUID) {
 		t.Helper()
 		if _, err := ln.pool.Exec(ctx, q, v); err != nil {

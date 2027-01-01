@@ -24,7 +24,7 @@ func TestSearchSweepCancellation(t *testing.T) {
 		seen <- struct{}{}
 		writeJSON(w, 200, map[string]any{"item": nil})
 	})
-	done := f.s.StartLibrarySearch(ctx, client, f.s.search.enabled)
+	done := f.s.StartLibrarySearch(ctx, client, f.s.search.enabled, nil)
 	select {
 	case <-seen:
 	case <-time.After(3 * time.Second):
@@ -72,7 +72,7 @@ func TestSearchScheduledPoll(t *testing.T) {
 		}
 	})
 	ctx, cancel := context.WithCancel(t.Context())
-	done := f.s.StartLibrarySearch(ctx, client, f.s.search.enabled)
+	done := f.s.StartLibrarySearch(ctx, client, f.s.search.enabled, nil)
 	defer func() { cancel(); <-done }()
 	wait := func() time.Time {
 		select {

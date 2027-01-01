@@ -10,7 +10,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/tileforge/octoconv/internal/jobs"
 	"github.com/tileforge/octoconv/internal/library"
-	"github.com/tileforge/octoconv/internal/storage"
 	"github.com/tileforge/octoconv/internal/workerproto"
 )
 
@@ -41,19 +40,26 @@ func (s *Server) pollFingerprint(ctx context.Context, lib library.Library, id uu
 		return nil, searchTerminal
 	}
 	r, err := lib.Store.Download(ctx, o.ObjectKey)
-	if errors.Is(err, storage.ErrNotFound) {
-		return nil, searchTerminal
-	}
 	if err != nil {
-		return nil, searchRetry
+		return nil, fingerprintReadFailure(ctx, lib.Store, o.ObjectKey)
 	}
-	defer r.Close()
 	raw, err := io.ReadAll(io.LimitReader(repeatContextReader{ctx, r}, workerproto.MaxFingerprintOutput+1))
+	_ = r.Close()
 	if err != nil {
-		return nil, searchRetry
+		return nil, fingerprintReadFailure(ctx, lib.Store, o.ObjectKey)
 	}
 	if _, err := workerproto.ParseFingerprint(raw); err != nil || int64(len(raw)) != o.SizeBytes {
 		return nil, searchTerminal
 	}
 	return raw, 0
+}
+
+// MinIO can surface lifecycle deletion on either Stat or the first Read.
+func fingerprintReadFailure(ctx context.Context, store library.Store, key string) int {
+	if probe, ok := store.(repeatStorage); ok && ctx.Err() == nil {
+		if exists, err := probe.ObjectExists(ctx, key); err == nil && !exists {
+			return searchTerminal
+		}
+	}
+	return searchRetry
 }

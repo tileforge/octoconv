@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
-	"log"
 	"time"
 
 	"github.com/google/uuid"
@@ -25,7 +24,9 @@ const (
 func (s *Server) dispatchSearch(parent context.Context, owner uuid.UUID) (more bool, delay int) {
 	defer func() {
 		if recover() != nil {
-			log.Print("library indexing interrupted")
+			if s.search.interrupted != nil {
+				s.search.interrupted()
+			}
 			more, delay = false, searchRetry
 		}
 	}()
@@ -63,12 +64,19 @@ func (s *Server) dispatchSearch(parent context.Context, owner uuid.UUID) (more b
 	// Give even a timed-out admission a bounded chance to persist its job ID.
 	finish, stop := context.WithTimeout(context.WithoutCancel(parent), 8*time.Second)
 	defer stop()
-	current, err := lib.File(finish, item.ID)
+	check, cancelCheck := context.WithTimeout(finish, 4*time.Second)
+	current, err := lib.File(check, item.ID)
+	cancelCheck()
 	if errors.Is(err, library.ErrMissing) || (err == nil && current.Version != item.Version) {
 		_ = a.index.Forget(finish, owner, item.Ref)
 		return true, 0
 	}
 	if err != nil {
+		// Preserve the job under its version and lease to avoid readmission.
+		if out.JobID != nil {
+			out.RetrySeconds = searchRetry
+			_ = a.index.Complete(finish, owner, out)
+		}
 		return false, searchRetry
 	}
 	if err = a.index.Complete(finish, owner, out); err != nil {

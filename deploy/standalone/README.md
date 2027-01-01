@@ -428,8 +428,15 @@ The default stack keeps Core on `postgres:18`. The optional
 from a pinned public revision and runs a separate PostgreSQL 18 database
 with pgvector. The offline bootstrap generates independent credentials
 in two Docker volumes. Core shares a token with Search, which alone shares
-the database password with `search-db`. Both links use internal networks.
-Keep ports 8080 and 5432 of these two services unpublished.
+the database password with `search-db`. Only Search and its database join
+the internal `search-store` network. Keep the database port unpublished.
+
+Core connects to Search through `unix:///run/search-api/search.sock`.
+Bootstrap sets the socket directory to mode `0700` and owner `65534:65534`.
+Search listens only on this socket, and Core mounts the volume read-only.
+For a custom deployment, set `SEARCH_URL` to an HTTPS origin for a remote
+service. Core accepts plain HTTP only on loopback and ignores proxy
+settings and redirects.
 
 **For a fresh workspace**, choose **Поиск по форме** in [guided setup](#guided-setup)
 to install Search and the `cad-fingerprint` worker. For the API alone,
@@ -478,7 +485,10 @@ an outage. After recovery Core retries pending work. A writer can rebuild
 the current client's index in the workspace or with
 `POST /v1/library/search/reindex`. This also retries failed geometry.
 Backups omit Search storage and credentials. After recovery, enable the
-overlay again to recreate them from the restored library.
+overlay again to rebuild the index from the restored library. The installer
+requires both `search-pgdata` and `search-db-secret` to exist or both to be
+absent. If only one remains, restore its matching volume before restarting
+or use a fresh pair of Search volumes to rebuild the index.
 
 To roll back, let outstanding jobs finish, then run `docker compose down`
 from `deploy/standalone` with the original settings. Keep all volumes.

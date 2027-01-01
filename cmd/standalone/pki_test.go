@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -24,7 +25,7 @@ func installation(t *testing.T) (string, owners, time.Time) {
 			t.Fatal(err)
 		}
 	}
-	return root, owners{app: os.Geteuid(), store: os.Geteuid()}, time.Now().UTC().Truncate(time.Second)
+	return root, owners{app: os.Geteuid(), appGID: os.Getegid(), store: os.Geteuid()}, time.Now().UTC().Truncate(time.Second)
 }
 
 func read(t *testing.T, root string, names ...string) []byte {
@@ -369,7 +370,7 @@ func TestSearchSecretsOnUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	db := read(t, root, "db/password")
-	for _, dir := range []string{"search", "search-db"} {
+	for _, dir := range []string{"search", "search-db", "search-api"} {
 		if err := os.Mkdir(filepath.Join(root, dir), 0755); err != nil {
 			t.Fatal(err)
 		}
@@ -377,6 +378,14 @@ func TestSearchSecretsOnUpgrade(t *testing.T) {
 	t.Setenv("PROVISION_SEARCH", "true")
 	if err := bootstrap(); err != nil {
 		t.Fatal(err)
+	}
+	dir, err := os.Stat(filepath.Join(root, "search-api"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stat := dir.Sys().(*syscall.Stat_t)
+	if dir.Mode().Perm() != 0700 || int(stat.Uid) != owner.app || int(stat.Gid) != owner.appGID {
+		t.Fatalf("unsafe socket directory: %s %d:%d", dir.Mode(), stat.Uid, stat.Gid)
 	}
 	token, password := read(t, root, "search/token"), read(t, root, "search-db/password")
 	if len(token) != 64 || len(password) != 64 || bytes.Equal(token, password) || bytes.Equal(password, db) {

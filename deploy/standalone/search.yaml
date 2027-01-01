@@ -4,6 +4,7 @@ services:
     environment:
       PROVISION_SEARCH: "true"
     volumes:
+      - search-api:/provision/search-api
       - search-token:/provision/search
       - search-db-secret:/provision/search-db
 
@@ -12,28 +13,30 @@ services:
       SEARCH_ENABLED: "true"
       SEARCH_TOKEN_FILE: /run/search/token
       SEARCH_VECTOR_BACKEND: pgvector
-      SEARCH_URL: http://search:8080
-    networks: [search-api]
+      SEARCH_URL: unix:///run/search-api/search.sock
     volumes:
+      - search-api:/run/search-api:ro
       - search-token:/run/search:ro
 
   search:
     build:
-      context: https://github.com/tileforge/octoconv-search.git#8214ea368fc26dfe80b96bcf96265f1c42c9da0c
+      context: https://github.com/tileforge/octoconv-search.git#4ba149edf37ea0839c5aa2584a77c7236e550e27
     depends_on:
       search-db: { condition: service_healthy }
     restart: unless-stopped
-    networks: [search-api, search-store]
+    networks: [search-store]
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     environment:
+      SEARCH_SOCKET: /run/search-api/search.sock
       SEARCH_TOKEN_FILE: /run/search/token
       DB_HOST: search-db
       DB_NAME: search
       DB_USER: search
       DB_PASSWORD_FILE: /run/database/password
     volumes:
+      - search-api:/run/search-api
       - search-token:/run/search:ro
       - search-db-secret:/run/database:ro
 
@@ -57,16 +60,13 @@ services:
       retries: 25
 
 networks:
-  search-api:
-    internal: true
-    ipam:
-      config: [{subnet: "${STANDALONE_SUBNET_PREFIX:-10.232.254}.144/28"}]
   search-store:
     internal: true
     ipam:
       config: [{subnet: "${STANDALONE_SUBNET_PREFIX:-10.232.254}.160/28"}]
 
 volumes:
+  search-api:
   search-token:
   search-db-secret:
   search-pgdata:

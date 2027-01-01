@@ -268,6 +268,24 @@ class Settings(unittest.TestCase):
                 with self.assertRaises(app.InstallError):
                     app.check_project(model(), updating=update)
 
+    def test_search_database_and_password_must_coexist(self):
+        current = model()
+        current["volumes"].update({
+            "search-api": {"name": "local_search-api"},
+            "search-token": {"name": "local_search-token"},
+            "search-db-secret": {"name": "custom_password"},
+            "search-pgdata": {"name": "custom_database"},
+        })
+        core = ["local_" + key for key in app.PERSISTENT]
+        for present, missing in [("custom_password", "custom_database"), ("custom_database", "custom_password")]:
+            with patch.object(app, "output", side_effect=["", "\n".join(core + [present])]):
+                with self.assertRaisesRegex(app.InstallError, missing):
+                    app.check_project(current, updating=True)
+        for pair in [[], ["custom_password", "custom_database"]]:
+            with patch.object(app, "output", side_effect=["", "\n".join(core + pair)]):
+                target = app.check_project(current, updating=True)
+                self.assertEqual(set(target["volumes"]), set(app.PERSISTENT))
+
     def test_missing_existing_remote_grants_stop_update(self):
         remote = model()
         remote["volumes"]["invitations"] = {"name": "local_invitations"}

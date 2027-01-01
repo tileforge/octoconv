@@ -444,7 +444,9 @@ func main() {
 	wfStore.SetJobs(jobsRepo)
 	srv.SetWorkflows(wfStore)
 	automationDone := srv.StartLibraryAutomation(ctx, clientRepo.Enabled)
-	searchDone := srv.StartLibrarySearch(ctx, index, clientRepo.Enabled)
+	searchDone := srv.StartLibrarySearch(ctx, index, clientRepo.Enabled, func() {
+		log.Print("library indexing interrupted")
+	})
 	depth.SetProtocolBacklog(func() (map[string]metrics.Backlog, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()

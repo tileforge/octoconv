@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/tileforge/octoconv/internal/accounts"
@@ -13,11 +14,19 @@ func (s *Server) searchAuthorized(w http.ResponseWriter, r *http.Request, lib li
 	ctx := r.Context()
 	if session, ok := sessionOf(r); ok && s.accounts != nil {
 		current, err := s.accounts.Resolve(ctx, session.SessionID, cookieValue(r))
+		if err != nil && !errors.Is(err, accounts.ErrDenied) {
+			searchUnavailable(w)
+			return false
+		}
 		if err == nil && current.ID == session.ID && current.ClientID == lib.Client && current.Revision == session.Revision && current.Role == session.Role {
 			return true
 		}
 	} else if key, ok := auth.ParseAPIKey(r.Header.Get("Authorization")); ok {
 		client, err := s.resolver.ResolveClient(ctx, key)
+		if err != nil && !errors.Is(err, auth.ErrInvalidKey) {
+			searchUnavailable(w)
+			return false
+		}
 		if err == nil && client != nil && client.ID == lib.Client {
 			return true
 		}
