@@ -17,7 +17,12 @@ out of reports.
 3. Check the **Standalone installation** workflow on both Linux runners.
    It exercises a fresh install, update and encrypted recovery with a
    retained job and a new ZIP. Run its shell script only on disposable hosts.
-4. Run [the Standalone pair check](CONTAINER-IMAGES.md#verify-the-standalone-pair) with `mise run release:check` and retain its JSON summary.
+4. Run [the Standalone pair check](CONTAINER-IMAGES.md#verify-the-standalone-pair)
+   with `mise run release:check` on each target platform. Save each JSON
+   summary. Check that `core` matches the candidate commit and `ui` matches
+   the SHA after `git-` in [ui-source.yaml](../deploy/standalone/ui-source.yaml).
+   Compare `version` and `tested_core` with the overlay's
+   `io.octoconv.ui-version` and `io.octoconv.tested-core` labels.
 5. For a source UI, run the UI repository's unit, proxy and browser tests
    against the pinned source. See [UI setup](../deploy/standalone/README.md#web-workspace)
    for access requirements.
