@@ -146,10 +146,14 @@ docker compose exec -T core cat /identity/ca.crt > "$ca_file"
 Submit the [sample PNG](internal/e2e/testdata/sample.png) from the same Bash session.
 
 ```bash
-API=http://127.0.0.1:8090
+# Use curl 7.76 or later for --fail-with-body.
+# Use a trusted host. Before entering a key, check that Core owns the
+# loopback port with docker compose ps core in deploy/standalone.
+# Set API_PORT to the published port if it differs from 8090.
+API="http://127.0.0.1:${API_PORT:-8090}"
 read -rs -p 'OctoConv API key ' OCTOCONV_API_KEY
 printf 'Authorization: ApiKey %s\n' "$OCTOCONV_API_KEY" |
-  curl -q --noproxy 127.0.0.1 -fsS "$API/v1/jobs" -H @- \
+  curl -q --noproxy 127.0.0.1 -sS --fail-with-body "$API/v1/jobs" -H @- \
     -F file=@../../internal/e2e/testdata/sample.png -F target=jpg
 ```
 
@@ -158,7 +162,7 @@ Replace `<job_id>` with the ID from the response. Repeat the GET until
 
 ```bash
 printf 'Authorization: ApiKey %s\n' "$OCTOCONV_API_KEY" |
-  curl -q --noproxy 127.0.0.1 -fsS "$API/v1/jobs/<job_id>" -H @-
+  curl -q --noproxy 127.0.0.1 -sS --fail-with-body "$API/v1/jobs/<job_id>" -H @-
 ```
 
 On success, replace `<download_url>` with the signed URL. Keep its host, port and query intact.
