@@ -545,8 +545,17 @@ the issuer.
 COMPOSE_PROFILES=image,cad
 ```
 
-Run `docker compose up -d --build` after a change. The archive worker is always
-included. The optional profiles use these capabilities.
+Changing profiles can restart Core. Schedule a maintenance window, stop new
+submissions, [pause active roles](#pause-for-maintenance) and wait for running
+jobs to finish. From `deploy/standalone`, apply the saved list in a subshell
+so any exported `COMPOSE_PROFILES` does not override it.
+
+```sh
+(unset COMPOSE_PROFILES && docker compose up -d --build)
+```
+
+Check worker sessions and resume only the roles you paused. The archive
+worker is always included. The optional profiles use these capabilities.
 
 | Profile | Operations |
 |---|---|
