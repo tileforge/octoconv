@@ -66,7 +66,7 @@ you need. Profiles in the same row can be enabled separately.
 | [Tectonic](https://github.com/tileforge/octoconv-worker-tectonic) | Compile LaTeX to PDF | `tectonic`, `tectonic-render` |
 | [AV](https://github.com/tileforge/octoconv-worker-av) | Transcode video, extract audio or make a storyboard | `av`, `av-render`, `av-storyboard`, `av-optimize` |
 | [Audio](https://github.com/tileforge/octoconv-worker-audio) | Transcribe speech into subtitles | `audio` |
-| [CAD](https://github.com/tileforge/octoconv-worker-cad) | Convert STEP to STL, render models or compare drawings | `cad`, `cad-diff`, `cad-repair`, `cad-drawing`, `caddraw-diff` |
+| [CAD](https://github.com/tileforge/octoconv-worker-cad) | Convert STEP to STL, render models, compare drawings or [find similar parts](deploy/standalone/README.md#library-search) | `cad`, `cad-diff`, `cad-repair`, `cad-drawing`, `cad-fingerprint`, `caddraw-diff` |
 | [Probe](https://github.com/tileforge/octoconv-worker-probe) | Rebuild a document and review the sanitization report | `probe` |
 | [Antivirus](https://github.com/tileforge/octoconv-worker-antivirus) | Scan uploads with ClamAV under a [client policy](docs/API.md#antivirus) | `antivirus` |
 

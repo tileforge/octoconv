@@ -210,6 +210,7 @@ func TestProfileSelection(t *testing.T) {
 		count    int
 	}{
 		{"", 1}, {"archive", 1}, {"image,cad,image", 6},
+		{"cad-fingerprint", 2}, {"cad,cad-fingerprint", 6},
 		{"caddraw-diff", 2}, {"cad-diff,caddraw-diff", 3}, {"cad-drawing", 2}, {"cad,cad-drawing", 6}, {"cad-repair", 2}, {"cad,cad-repair", 6}, {"cad-diff", 2}, {"cad,cad-diff", 6}, {"document-template", 2}, {"document,document-template", 3}, {"document-pdf", 2}, {"document,document-render,document-pdf", 4}, {"av-storyboard", 2}, {"av,av-render,av-storyboard", 4}, {"image-render", 2}, {"image,image-render", 3},
 		{"av-optimize", 2}, {"av,av-render,av-storyboard,av-optimize", 5},
 		{"image-render,av-render,document-render,html-render,ocr-render,pandoc-render,tectonic-render", 8},
@@ -357,5 +358,38 @@ func TestCADPendingV1ManifestSurvivesUpgrade(t *testing.T) {
 	}
 	if !bytes.Equal(read(t, root, role, "manifest.json"), cadConvertV1) || string(read(t, root, "authority", role+".id")) != id {
 		t.Fatal("interrupted approval changed on resume")
+	}
+}
+
+func TestSearchSecretsOnUpgrade(t *testing.T) {
+	root, owner, now := installation(t)
+	bootstrap := func() error { return owner.provision(root, catalog[:1], now, true) }
+	t.Setenv("PROVISION_SEARCH", "")
+	if err := bootstrap(); err != nil {
+		t.Fatal(err)
+	}
+	db := read(t, root, "db/password")
+	for _, dir := range []string{"search", "search-db"} {
+		if err := os.Mkdir(filepath.Join(root, dir), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PROVISION_SEARCH", "true")
+	if err := bootstrap(); err != nil {
+		t.Fatal(err)
+	}
+	token, password := read(t, root, "search/token"), read(t, root, "search-db/password")
+	if len(token) != 64 || len(password) != 64 || bytes.Equal(token, password) || bytes.Equal(password, db) {
+		t.Fatal("expected independent Search credentials")
+	}
+	if err := bootstrap(); err != nil {
+		t.Fatal(err)
+	}
+	for path, expected := range map[string][]byte{
+		"search/token": token, "search-db/password": password, "db/password": db,
+	} {
+		if !bytes.Equal(read(t, root, path), expected) {
+			t.Fatalf("rotated %s on restart", path)
+		}
 	}
 }

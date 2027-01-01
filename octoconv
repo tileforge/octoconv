@@ -18,8 +18,9 @@ UI_ORIGIN = "https://github.com/tileforge/octoconv-ui.git"
 UI_COMPOSE = "compose.yaml:ui-source.yaml"
 ROOT = Path(__file__).resolve().parent
 DEPLOY = ROOT / "deploy/standalone"
-# Sockets are process-local. FreshClam rebuilds its signature cache.
-REGENERATED = {"issuer-socket", "renewal-socket", "antivirus-socket", "antivirus-db"}
+# Sockets are process-local. FreshClam and the optional Search index can be rebuilt.
+REGENERATED = {"issuer-socket", "renewal-socket", "antivirus-socket", "antivirus-db",
+               "search-token", "search-db-secret", "search-pgdata"}
 PERSISTENT = ("pgdata", "objects", "authority", "db-secret", "object-secret", "api-secret",
               "tls-core", "tls-storage", "tls-archive")
 

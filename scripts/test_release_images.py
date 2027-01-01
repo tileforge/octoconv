@@ -33,6 +33,8 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual(plan["worker-antivirus"], self.services[name]["build"])
         self.assertEqual(plan["worker-docparse"], self.services["docparse"]["build"])
         self.assertEqual(plan["worker-cad"]["dockerfile"], "Dockerfile")
+        self.assertEqual(plan["worker-cad"], self.services["cad-fingerprint"]["build"])
+        self.assertIn("cad-fingerprint", images.TOOLS["worker-cad"])
         self.assertEqual(plan["worker-caddraw"]["dockerfile"], "Dockerfile.drawing")
         self.assertIn("chromium-headless-shell", plan["worker-html"]["dockerfile_inline"])
         self.assertIn("ADD --checksum=", plan["worker-tectonic"]["dockerfile_inline"])
@@ -60,7 +62,7 @@ class CatalogTests(unittest.TestCase):
                 self.assertIn(tag, smoke)
 
     def test_incomplete_or_unpinned_catalog(self):
-        for role in ["archive", "image-optimize", "document-optimize", "image-cutout", "diagram", "tabular", "ocr-searchable", "av-storyboard", "av-optimize", "document-pdf", "document-template", "caddraw-diff", "cad-drawing", "cad-repair", "cad-diff", "cad-render", "caddraw-convert", "html-render", "ocr", "image-render"]:
+        for role in ["archive", "image-optimize", "document-optimize", "image-cutout", "diagram", "tabular", "ocr-searchable", "av-storyboard", "av-optimize", "document-pdf", "document-template", "caddraw-diff", "cad-drawing", "cad-fingerprint", "cad-repair", "cad-diff", "cad-render", "caddraw-convert", "html-render", "ocr", "image-render"]:
             services = deepcopy(self.services)
             del services[role]
             with self.assertRaises(ValueError):

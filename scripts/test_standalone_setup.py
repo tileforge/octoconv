@@ -179,6 +179,14 @@ class InstallationTests(unittest.TestCase):
         with self.assertRaises(installer.InstallError):
             self.start()
 
+    def test_only_fingerprint_selection_adds_the_search_stack(self):
+        pending = dict(operator=str(uuid.uuid4()), profiles=["cad"])
+        self.assertNotIn("search.yaml", setup.config(installer, pending))
+        pending["profiles"] = ["cad-fingerprint"]
+        text = setup.config(installer, pending)
+        self.assertIn("COMPOSE_PROFILES=ui,cad-fingerprint\n", text)
+        self.assertIn("COMPOSE_FILE=compose.yaml:ui-source.yaml:accounts.yaml:search.yaml\n", text)
+
     def test_selection_covers_the_shipped_profiles(self):
         import re
         profiles = set(re.findall(r"profiles: \[([a-z-]+)\]", (installer.DEPLOY / "compose.yaml").read_text()))

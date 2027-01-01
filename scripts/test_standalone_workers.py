@@ -53,7 +53,7 @@ class WorkerManagement(unittest.TestCase):
             with self.assertRaises(ValueError):
                 host.target_version({"image":service}, "image")
 
-    def test_disabled_av_profiles_use_av_build_in_catalog(self):
+    def test_disabled_profiles_use_their_family_build_in_catalog(self):
         services = {"core": {"environment": {"WORKER_PROFILES": "ui,document"}}}
         for name, roles in host.ROLES.items():
             family = "cad" if name == "caddraw-diff" else name.split("-")[0]
@@ -74,7 +74,7 @@ class WorkerManagement(unittest.TestCase):
         self.app.read_compose.return_value = json.dumps({"services": services})
         entries, _, _ = host.catalog(self.app)
         self.assertEqual(len(entries), len(host.ROLES))
-        for profile in ("av-storyboard", "av-optimize"):
+        for profile in ("av-storyboard", "av-optimize", "cad-fingerprint"):
             with self.subTest(profile=profile):
                 entry = next(e for e in entries if e["profile"] == profile)
                 self.assertEqual(entry, dict(item, profile=profile))

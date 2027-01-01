@@ -79,6 +79,21 @@ class Archive(unittest.TestCase):
         meta["settings"]["COMPOSE_PROFILES"] = "ui,imagepdf"
         app.validate_meta(meta)
 
+    def test_search_index_is_disposable_but_enabled_worker_identity_is_required(self):
+        meta = metadata()
+        meta["settings"]["COMPOSE_PROFILES"] = "ui,cad-fingerprint"
+        workers = ("cad-fingerprint",)
+        self.assertEqual(app.read_snapshot(fixture(meta, workers=workers))[0], meta)
+        for key in ("search-token", "search-db-secret", "search-pgdata"):
+            self.assertIn(key, app.install.REGENERATED)
+        with self.assertRaises(app.Error):
+            app.read_snapshot(fixture(meta))
+        meta["volumes"].remove("tls-cad-fingerprint")
+        with self.assertRaises(app.Error):
+            app.validate_meta(meta)
+        meta["settings"]["COMPOSE_PROFILES"] = "ui,cad"
+        app.validate_meta(meta)
+
     def test_reject_empty_enabled_antivirus_identity(self):
         meta = metadata()
         meta["settings"]["COMPOSE_PROFILES"] = "ui,antivirus"
@@ -146,6 +161,7 @@ class Archive(unittest.TestCase):
             self.assertEqual(app.backup_files([*files, "sentry.yaml"]), files)
             self.assertEqual(app.backup_files([*files, "notifications.yaml", "sentry.yaml"]), files)
             self.assertEqual(app.backup_files([*files, "accounts.yaml"]), files)
+            self.assertEqual(app.backup_files([*files, "search.yaml"]), files)
         self.assertNotIn("WORKSPACE_ORIGIN", app.ENV_KEYS)
         self.assertNotIn("SENTRY_DSN", app.ENV_KEYS)
         self.assertFalse(any(k.startswith("NOTIFICATION_WEBHOOK_") for k in app.ENV_KEYS))

@@ -116,6 +116,11 @@ The restored `.env` uses the supported effective settings. Comments,
 unrelated environment variables, custom overlays, external volume drivers,
 Redis cache, IPC sockets and remote machines' own files are outside this
 snapshot. Keep separate copies of integrations and remote worker settings.
+The [Search overlay](README.md#library-search), its two credentials and the
+derived pgvector index are omitted. A configured `cad-fingerprint` worker
+retains its identity. Enable `search.yaml` again after recovery to generate
+fresh Search credentials and index the restored library.
+
 Browser accounts and session digests are in PostgreSQL. The accounts overlay
 and `WORKSPACE_ORIGIN` are omitted from the restored settings. The restore
 command writes a new recovery marker to the recovered API volume. On the

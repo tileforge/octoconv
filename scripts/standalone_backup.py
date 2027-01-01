@@ -53,7 +53,7 @@ def project_name(value):
 
 def backup_files(files):
     # External delivery and browser access are host decisions. Restore disabled.
-    return [name for name in files if name not in {"sentry.yaml", "notifications.yaml", "accounts.yaml"}]
+    return [name for name in files if name not in {"sentry.yaml", "notifications.yaml", "accounts.yaml", "search.yaml"}]
 
 
 def settings_text(meta, project):
@@ -174,6 +174,8 @@ def defer_interrupts():
 def stopped(services, volumes):
     """Stop writers before PostgreSQL. Restart only the originally running IDs."""
     data = {"postgres", "storage", "redis"}
+    if "search-db" in services:
+        data.add("search-db")
     writers = [cid for name, cid in services.items() if name not in data]
     databases = [services[key] for key in data]
     install.check_idle()
@@ -304,7 +306,7 @@ def validate_meta(meta):
     # Older backups can omit the public CA copy and identities introduced
     # later. Every enabled role still needs its provisioned credentials.
     profiles = set(meta["settings"].get("COMPOSE_PROFILES", "").split(","))
-    newer_roles = {"antivirus", "caddraw-diff", "cad-drawing", "cad-repair", "cad-diff",
+    newer_roles = {"antivirus", "caddraw-diff", "cad-drawing", "cad-fingerprint", "cad-repair", "cad-diff",
                    "image-optimize", "document-optimize", "av-optimize", "image-cutout",
                    "diagram", "tabular", "ocr-searchable"}
     optional = {"ui-ca"} | {"tls-" + role for role in newer_roles - profiles}

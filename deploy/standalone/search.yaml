@@ -1,0 +1,72 @@
+# Opt in through COMPOSE_FILE. Core must still start when Search is offline.
+services:
+  bootstrap:
+    environment:
+      PROVISION_SEARCH: "true"
+    volumes:
+      - search-token:/provision/search
+      - search-db-secret:/provision/search-db
+
+  core:
+    environment:
+      SEARCH_ENABLED: "true"
+      SEARCH_TOKEN_FILE: /run/search/token
+      SEARCH_VECTOR_BACKEND: pgvector
+      SEARCH_URL: http://search:8080
+    networks: [search-api]
+    volumes:
+      - search-token:/run/search:ro
+
+  search:
+    build:
+      context: https://github.com/tileforge/octoconv-search.git#8214ea368fc26dfe80b96bcf96265f1c42c9da0c
+    depends_on:
+      search-db: { condition: service_healthy }
+    restart: unless-stopped
+    networks: [search-api, search-store]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      SEARCH_TOKEN_FILE: /run/search/token
+      DB_HOST: search-db
+      DB_NAME: search
+      DB_USER: search
+      DB_PASSWORD_FILE: /run/database/password
+    volumes:
+      - search-token:/run/search:ro
+      - search-db-secret:/run/database:ro
+
+  search-db:
+    image: pgvector/pgvector:pg18@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d
+    restart: unless-stopped
+    networks: [search-store]
+    depends_on:
+      bootstrap: { condition: service_completed_successfully }
+    environment:
+      POSTGRES_DB: search
+      POSTGRES_USER: search
+      POSTGRES_PASSWORD_FILE: /run/database/password
+    volumes:
+      - search-db-secret:/run/database:ro
+      - search-pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "search", "-d", "search"]
+      interval: 3s
+      timeout: 3s
+      retries: 25
+
+networks:
+  search-api:
+    internal: true
+    ipam:
+      config: [{subnet: "${STANDALONE_SUBNET_PREFIX:-10.232.254}.144/28"}]
+  search-store:
+    internal: true
+    ipam:
+      config: [{subnet: "${STANDALONE_SUBNET_PREFIX:-10.232.254}.160/28"}]
+
+volumes:
+  search-token:
+  search-db-secret:
+  search-pgdata:

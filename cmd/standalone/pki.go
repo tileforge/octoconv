@@ -271,10 +271,21 @@ func (ca authority) ensureLeaf(dir string, i identity, now time.Time, create boo
 func secrets(root string, fresh bool) error {
 	// Bootstrap creates the application secrets. The renewal container
 	// has no mounts for these credentials and cannot recreate them.
-	for _, path := range []string{"db/password", "object/password", "api/salt"} {
+	if err := ensureSecrets(root, fresh, "db/password", "object/password", "api/salt"); err != nil {
+		return err
+	}
+	if os.Getenv("PROVISION_SEARCH") == "true" {
+		// The optional overlay may first be enabled on an existing deployment.
+		return ensureSecrets(root, true, "search/token", "search-db/password")
+	}
+	return nil
+}
+
+func ensureSecrets(root string, create bool, paths ...string) error {
+	for _, path := range paths {
 		name := filepath.Join(root, path)
 		data, err := os.ReadFile(name)
-		if fresh && errors.Is(err, fs.ErrNotExist) {
+		if create && errors.Is(err, fs.ErrNotExist) {
 			var token [32]byte
 			if _, err = rand.Read(token[:]); err != nil {
 				return err
