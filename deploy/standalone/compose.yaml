@@ -443,10 +443,10 @@ services:
     <<: *worker
     environment:
       <<: *worker-metrics
-      OCTOCONV_WORKER_VERSION: "git-191078e4168b"
+      OCTOCONV_WORKER_VERSION: "git-7ff5890e412e"
     profiles: [image]
     build:
-      context: https://github.com/tileforge/octoconv-worker-image.git#191078e4168b200d336d0e4ee833cbfda1798745
+      context: https://github.com/tileforge/octoconv-worker-image.git#7ff5890e412e663d5b06e6e57765aa16ef41760c
     entrypoint: ["/bin/sh", "/launcher", "worker", "IMAGE", "/usr/local/bin/image-worker"]
     volumes:
       - tls-image:/identity:ro

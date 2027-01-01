@@ -1581,8 +1581,9 @@ Both options require explicit `mode=lossy`. Core rejects mismatched targets,
 invalid options and custom FFmpeg flags before scheduling.
 
 Images and PDFs have a 100 MiB ceiling. Existing page, pixel, time and
-output limits apply. The worker rejects animated images, encrypted and
-signed PDFs and malformed files.
+output limits apply. Image optimization accepts single pictures, including
+progressive JPEGs. The worker rejects animated images, JPEGs with an MPF
+index, concatenated JPEG streams, encrypted or signed PDFs and malformed files.
 
 Audio and video have a 2 GiB ceiling per input and output. Media must have
 a known positive duration of at most four hours. Video files must contain
