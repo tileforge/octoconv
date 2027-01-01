@@ -1205,7 +1205,7 @@ materialised beside it under their own names, so `\input{preamble}`, `\bibliogra
 and `\includegraphics{fig.png}` resolve:
 
 ```bash
-curl -H "Authorization: ApiKey <raw-key>" -F target=pdf -F source=latex \
+curl -H "Authorization: ApiKey <raw-key>" -F target=pdf \
   -F file=@paper.tex -F file=@preamble.tex -F file=@refs.bib -F file=@fig.png \
   http://localhost:8090/v1/jobs
 ```
