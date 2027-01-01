@@ -31,7 +31,8 @@ addr=$(docker port "$cid" 5432/tcp)
 for _ in {1..60}; do
     if docker exec "$cid" pg_isready -h 127.0.0.1 -U postgres >/dev/null; then
         export TEST_PG_CONTAINER="$cid" TEST_PG_ADDR="$addr"
-        go test -p 1 -timeout 25m -exec "bash \"$PWD/scripts/mise-test.sh\" --package" ./... "$@"
+        # The API tests exercise real request deadlines and can take over 25 minutes.
+        go test -p 1 -timeout 45m -exec "bash \"$PWD/scripts/mise-test.sh\" --package" ./... "$@"
         exit 0
     fi
     sleep 1
