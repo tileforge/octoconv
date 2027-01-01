@@ -25,7 +25,7 @@ func TestStandaloneCatalog(t *testing.T) {
 	repo := NewRepo(pool)
 	ctx := t.Context()
 	files, err := filepath.Glob("../../cmd/standalone/manifests/*.json")
-	if err != nil || len(files) != 22 {
+	if err != nil || len(files) != 39 {
 		t.Fatalf("manifest list: %v, %v", files, err)
 	}
 	for _, file := range files {

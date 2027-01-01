@@ -19,9 +19,20 @@ func (s *Server) imagePDF(ctx context.Context) (workerproto.Match, bool, error) 
 		m.ClientOperation == convert.OperationConvert && m.LegacyEngine == "" && m.LegacyOperation == "", err
 }
 
+type fingerprintAdmissionKey struct{}
+
+// Only the library indexer may request this internal operation. Both pair
+// resolution and the normal multipart admission inherit the same context.
+func withFingerprintAdmission(ctx context.Context) context.Context {
+	return context.WithValue(ctx, fingerprintAdmissionKey{}, true)
+}
+
 // A known static pair may be returned without a pin. Each engine's
 // admission policy decides whether it requires a protocol owner.
 func (s *Server) resolveJobPair(ctx context.Context, op, source, target string) (string, workerproto.Match, bool, error) {
+	if op == workerproto.FingerprintOperation && ctx.Value(fingerprintAdmissionKey{}) != true {
+		return "", workerproto.Match{}, false, nil
+	}
 	if workerproto.IsDataOperation(op) {
 		engine := workerproto.DataRoute(op, source, target)
 		if s.catalog == nil || engine == "" || !s.previewBudgetFits(engine) {

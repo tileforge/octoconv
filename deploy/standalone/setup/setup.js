@@ -16,6 +16,7 @@ const catalog = [
   ['Изображения в PDF', 'PDF из растровых изображений', 'imagepdf', 'Создание PDF'],
   ['Drawing Diff', 'Сравнение чертежей PDF и DXF', 'caddraw-diff', 'Наложение, две ревизии и JSON'],
   ['CAD Drawing', 'Чертежи из STEP, IGES и STL', 'cad-drawing', 'PDF или SVG и отчёт JSON'],
+  ['Поиск по форме', 'Поиск копий файлов и похожих деталей STEP и STP', 'cad-fingerprint', 'Включить Search, pgvector и воркер CAD'],
   ['CAD Repair', 'Проверка и исправление сетки STL', 'cad-repair', 'STL и отчёт JSON'],
   ['CAD Diff', 'Сравнение деталей и сборок STEP', 'cad-diff', '3D, PNG и JSON'],
   ['CAD', 'STEP, IGES, STL, DXF, DWG', 'cad', 'Конвертация и превью'],

@@ -148,6 +148,7 @@ type HealthDeps struct {
 type Server struct {
 	previews        previewCache
 	automation      *automationRunner
+	search          *searchRunner
 	accounts        *accounts.Store
 	workspaceOrigin string
 	diagnostics     *diagnostics.Reporter

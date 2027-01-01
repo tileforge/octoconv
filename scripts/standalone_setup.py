@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 # Only profiles in the bundled Compose file may reach the installer.
 PROFILES = frozenset("""
-image image-render image-optimize image-cutout imagepdf antivirus docparse document document-render document-optimize document-pdf document-template cad cad-diff cad-drawing cad-repair caddraw-diff audio av av-render av-storyboard av-optimize html html-render
+image image-render image-optimize image-cutout imagepdf antivirus docparse document document-render document-optimize document-pdf document-template cad cad-diff cad-drawing cad-fingerprint cad-repair caddraw-diff audio av av-render av-storyboard av-optimize html html-render
 ocr ocr-render ocr-searchable diagram tabular pandoc pandoc-render probe tectonic tectonic-render
 """.split())
 ASSETS = {"/": ("index.html", "text/html"), "/setup.js": ("setup.js", "text/javascript"),
@@ -41,7 +41,8 @@ def submission(data):
 def config(app, pending):
     profiles = ",".join(["ui", *selection(pending["profiles"])])
     operator = uuid.UUID(pending["operator"])
-    return (f"COMPOSE_PROFILES={profiles}\nCOMPOSE_FILE={app.UI_COMPOSE}:accounts.yaml\n"
+    search = ":search.yaml" if "cad-fingerprint" in pending["profiles"] else ""
+    return (f"COMPOSE_PROFILES={profiles}\nCOMPOSE_FILE={app.UI_COMPOSE}:accounts.yaml{search}\n"
             f"OPERATOR_CLIENT_IDS={operator}\n")
 
 

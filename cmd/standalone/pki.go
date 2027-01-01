@@ -268,13 +268,31 @@ func (ca authority) ensureLeaf(dir string, i identity, now time.Time, create boo
 	return nil
 }
 
-func secrets(root string, fresh bool) error {
+func (owner owners) secrets(root string, fresh bool) error {
 	// Bootstrap creates the application secrets. The renewal container
 	// has no mounts for these credentials and cannot recreate them.
-	for _, path := range []string{"db/password", "object/password", "api/salt"} {
+	if err := ensureSecrets(root, fresh, "db/password", "object/password", "api/salt"); err != nil {
+		return err
+	}
+	if os.Getenv("PROVISION_SEARCH") == "true" {
+		// The optional overlay may first be enabled on an existing deployment.
+		dir := filepath.Join(root, "search-api")
+		if err := os.Chmod(dir, 0700); err != nil {
+			return err
+		}
+		if err := os.Chown(dir, owner.app, owner.appGID); err != nil {
+			return err
+		}
+		return ensureSecrets(root, true, "search/token", "search-db/password")
+	}
+	return nil
+}
+
+func ensureSecrets(root string, create bool, paths ...string) error {
+	for _, path := range paths {
 		name := filepath.Join(root, path)
 		data, err := os.ReadFile(name)
-		if fresh && errors.Is(err, fs.ErrNotExist) {
+		if create && errors.Is(err, fs.ErrNotExist) {
 			var token [32]byte
 			if _, err = rand.Read(token[:]); err != nil {
 				return err
@@ -293,8 +311,8 @@ func secrets(root string, fresh bool) error {
 }
 
 type owners struct {
-	app, store int
-	remote     remoteConfig
+	app, appGID, store int
+	remote             remoteConfig
 }
 
 func (owner owners) provision(root string, workers []worker, now time.Time, create bool) error {
@@ -315,7 +333,7 @@ func (owner owners) provision(root string, workers []worker, now time.Time, crea
 		return err
 	}
 	if create {
-		if err := secrets(root, fresh); err != nil {
+		if err := owner.secrets(root, fresh); err != nil {
 			return err
 		}
 	}

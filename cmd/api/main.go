@@ -41,6 +41,7 @@ import (
 	"github.com/tileforge/octoconv/internal/notifications"
 	"github.com/tileforge/octoconv/internal/presets"
 	"github.com/tileforge/octoconv/internal/queue"
+	"github.com/tileforge/octoconv/internal/search"
 	"github.com/tileforge/octoconv/internal/settings"
 	"github.com/tileforge/octoconv/internal/storage"
 	"github.com/tileforge/octoconv/internal/webhook"
@@ -117,6 +118,11 @@ func runIncidentWebhooks(ctx context.Context, s *notifications.Store, enabled bo
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	index, err := search.New(os.Getenv)
+	if err != nil {
+		log.Fatalf("library search: %v", err)
+	}
 
 	reporter, err := diagnostics.New(os.Getenv)
 	if err != nil {
@@ -438,6 +444,9 @@ func main() {
 	wfStore.SetJobs(jobsRepo)
 	srv.SetWorkflows(wfStore)
 	automationDone := srv.StartLibraryAutomation(ctx, clientRepo.Enabled)
+	searchDone := srv.StartLibrarySearch(ctx, index, clientRepo.Enabled, func() {
+		log.Print("library indexing interrupted")
+	})
 	depth.SetProtocolBacklog(func() (map[string]metrics.Backlog, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -601,6 +610,10 @@ func main() {
 	}
 	select {
 	case <-automationDone:
+	case <-shutdownCtx.Done():
+	}
+	select {
+	case <-searchDone:
 	case <-shutdownCtx.Done():
 	}
 	select {

@@ -18,8 +18,9 @@ UI_ORIGIN = "https://github.com/tileforge/octoconv-ui.git"
 UI_COMPOSE = "compose.yaml:ui-source.yaml"
 ROOT = Path(__file__).resolve().parent
 DEPLOY = ROOT / "deploy/standalone"
-# Sockets are process-local. FreshClam rebuilds its signature cache.
-REGENERATED = {"issuer-socket", "renewal-socket", "antivirus-socket", "antivirus-db"}
+# Sockets are process-local. FreshClam and the optional Search index can be rebuilt.
+REGENERATED = {"issuer-socket", "renewal-socket", "antivirus-socket", "antivirus-db",
+               "search-api", "search-token", "search-db-secret", "search-pgdata"}
 PERSISTENT = ("pgdata", "objects", "authority", "db-secret", "object-secret", "api-secret",
               "tls-core", "tls-storage", "tls-archive")
 
@@ -226,6 +227,11 @@ def check_project(model, *, updating, previous=None, fresh_only=False):
     existing = set(output("docker", "volume", "ls", "--format", "{{.Name}}").splitlines())
     if fresh_only and (owners or set(names.values()) & existing):
         return None
+    # Bootstrap can recreate the index, but a new password cannot open an existing database.
+    search_pair = {v["name"] for k, v in model["volumes"].items() if k in {"search-pgdata", "search-db-secret"}}
+    if search_pair & existing and search_pair - existing:
+        raise InstallError("Missing Search volume: " + ", ".join(sorted(search_pair - existing)) +
+                           ". Restore the matching Search database and password volumes together.")
     if updating or previous is not None or set(names.values()) & existing:
         missing = required - existing
         if missing:

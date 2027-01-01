@@ -421,6 +421,87 @@ cleanup as the [API check](#client-access).
 To disable the UI, run `docker compose stop ui` before removing `ui`
 from the profile list. The API and workers can keep running.
 
+## Library search
+
+The default stack keeps Core on `postgres:18`. The optional
+[Search overlay](search.yaml) builds [OctoConv Search](https://github.com/tileforge/octoconv-search)
+from a pinned public revision and runs a separate PostgreSQL 18 database
+with pgvector. The offline bootstrap generates independent credentials
+in two Docker volumes. Core shares a token with Search, which alone shares
+the database password with `search-db`. Only Search and its database join
+the internal `search-store` network. Keep the database port unpublished.
+
+Core connects to Search through `unix:///run/search-api/search.sock`.
+Bootstrap sets the socket directory to mode `0700` and owner `65534:65534`.
+Search listens only on this socket, and Core mounts the volume read-only.
+For a custom deployment, set `SEARCH_URL` to an HTTPS origin for a remote
+service. Core accepts plain HTTP only on loopback and ignores proxy
+settings and redirects.
+
+**For a fresh workspace**, choose **Поиск по форме** in [guided setup](#guided-setup)
+to install Search and the `cad-fingerprint` worker. For the API alone,
+create `deploy/standalone/.env` with the first line below. Add the second
+line to include STEP and STP geometry.
+
+```dotenv
+COMPOSE_FILE=compose.yaml:search.yaml
+COMPOSE_PROFILES=cad-fingerprint
+```
+
+**For an existing installation**, use a maintenance window. Wait for active
+work to finish and keep all current settings. Append `:search.yaml` to
+`COMPOSE_FILE` or add the first line above if it is missing. For geometry,
+append `cad-fingerprint` to the comma-separated `COMPOSE_PROFILES` list.
+The `cad` profile is independent. Installing a worker alone through
+worker management leaves the Search service disabled.
+
+The workspace needs the [pinned local UI](#build-the-operator-ui-locally).
+For example, a workspace with local accounts and geometry can use
+`COMPOSE_FILE=compose.yaml:ui-source.yaml:accounts.yaml:search.yaml`
+and `COMPOSE_PROFILES=ui,cad-fingerprint`. Keep its operator settings.
+From the checkout root, apply the configuration and check health.
+
+```sh
+(unset COMPOSE_FILE COMPOSE_PROFILES && ./octoconv install --timeout 600)
+./octoconv status
+```
+
+Check that both Search services report healthy. The Search health probe
+checks its database. If enabled, `cad-fingerprint` gets its own certificate
+and [approved manifest](../../cmd/standalone/manifests/manifest-cad-fingerprint.json).
+Verify its ready session with
+`docker compose exec -T core octoconv worker status cad-fingerprint` from
+`deploy/standalone`. Normal worker quotas and admission checks apply.
+
+Open a file's search action in the library. Core hashes each file for
+byte copies, including renamed uploads. Only the CAD worker needs STEP
+bytes for geometry. Search receives IDs, versions, digests and numeric
+measurements. The size mode considers absolute scale. The shape mode
+ignores uniform scaling. Scores rank candidates and cannot establish
+part equivalence. See [the API](../../docs/API.md#library-search).
+
+Indexing runs in the background. Uploads and downloads keep working during
+an outage. After recovery Core retries pending work. A writer can rebuild
+the current client's index in the workspace or with
+`POST /v1/library/search/reindex`. This also retries failed geometry.
+Backups omit Search storage and credentials. After recovery, enable the
+overlay again to rebuild the index from the restored library. The installer
+requires both `search-pgdata` and `search-db-secret` to exist or both to be
+absent. If only one remains, restore its matching volume before restarting
+or use a fresh pair of Search volumes to rebuild the index.
+
+To roll back, let outstanding jobs finish, then run `docker compose down`
+from `deploy/standalone` with the original settings. Keep all volumes.
+Remove `search.yaml` from `COMPOSE_FILE` and `cad-fingerprint` from
+`COMPOSE_PROFILES` before rerunning the installer. For byte copies alone,
+keep the overlay and remove only the worker.
+
+For a disposable API check, run `bash scripts/standalone-search-smoke.sh`
+from the checkout root with Bash, Python 3, OpenSSL and Docker Compose.
+It builds the pinned workers, generates STEP solids, checks visibility and
+ranking, rebuilds the index and restarts Search. It uses its own project,
+loopback ports and volumes, with automatic cleanup.
+
 ## Optional Sentry diagnostics
 
 The built-in notification center works without Sentry. To opt in, append
@@ -578,6 +659,7 @@ worker is always included. The optional profiles use these capabilities.
 | `tectonic-render` | LaTeX preview, including supporting files |
 | `document` | LibreOffice conversions between Office and OpenDocument formats and PDF export |
 | `caddraw-diff` | [Compare two PDF sheets or DXF drawings](../../docs/API.md#compare-drawings) |
+| `cad-fingerprint` | [Compare STEP and STP geometry in library search](#library-search) |
 | `cad-drawing` | [Generate dimensioned PDF or SVG sheets from STEP, IGES or STL](../../docs/API.md#create-a-drawing-sheet) |
 | `cad-repair` | [Repair STL meshes and report remaining defects](../../docs/API.md#repair-an-stl-mesh) |
 | `cad-diff` | [Compare two STEP revisions and inspect changed volumes](../../docs/API.md#compare-step-revisions) |

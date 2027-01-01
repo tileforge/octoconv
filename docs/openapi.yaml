@@ -3498,6 +3498,84 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
 
+  /v1/library/{file_id}/similar:
+    get:
+      summary: Find visible byte copies or similar STEP files in this client library
+      description: Byte copies rank first. Shape ignores scale. Size also compares physical scale. Results may be partial during indexing.
+      parameters:
+        - {name: file_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - name: mode
+          in: query
+          schema: {type: string, enum: [duplicates, size, shape], default: duplicates}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 20, default: 10}
+      responses:
+        "200":
+          description: Current visible files only, excluding the selected file from matches.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, indexed, total, matches]
+                properties:
+                  status: {type: string, enum: [ready, indexing, unavailable]}
+                  indexed: {type: integer, minimum: 0, description: Visible files ready for this mode including the selected file if ready.}
+                  total: {type: integer, minimum: 0, description: Visible files in scope for this mode.}
+                  matches:
+                    type: array
+                    maxItems: 20
+                    items:
+                      type: object
+                      required: [file, match, score]
+                      properties:
+                        file: {$ref: "#/components/schemas/LibraryEntry"}
+                        match: {type: string, enum: [duplicate, similar]}
+                        score: {type: number, minimum: 0, maximum: 1, description: Ranking heuristic. Only duplicate denotes a digest match.}
+                        scale: {type: number, exclusiveMinimum: 0, description: Cube root of candidate volume divided by source volume. Similar matches only.}
+                        holes_delta: {type: integer, description: Candidate hole count minus source count. Similar matches only.}
+        "400":
+          description: Invalid mode or limit.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Search disabled, changing catalog or temporarily unavailable service.
+  /v1/library/search/reindex:
+    post:
+      summary: Clear this client's derived index and schedule a rebuild
+      description: Requires write access. Send an empty body. Source files stay in the library.
+      responses:
+        "202":
+          description: Asynchronous indexing requested.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {type: string, enum: [indexing]}
+        "400":
+          description: Unexpected request body.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "431":
+          $ref: "#/components/responses/RequestHeaderFieldsTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: Search disabled, changing catalog or temporarily unavailable service.
   /v1/library/{file_id}/content:
     get:
       summary: Download an opaque attachment from the client library
@@ -4521,6 +4599,9 @@ paths:
               schema: {type: string, enum: [v1]}
             X-Octoconv-Preview-Settings:
               description: Operator access to library preview settings and cache controls.
+              schema: {type: string, enum: [v1]}
+            X-Octoconv-Library-Search:
+              description: Optional, asynchronous client library search. Geometry requires the CAD fingerprint role.
               schema: {type: string, enum: [v1]}
             X-Octoconv-Library-Previews:
               description: Support for dynamic library previews. Check gallery.enabled in capabilities and confirm a render pair to PNG in formats, then check accept_jobs and ready status for that pair in /v1/capabilities.
