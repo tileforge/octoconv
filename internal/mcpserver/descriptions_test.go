@@ -21,7 +21,7 @@ const mcpDescMigrations = "../db/migrations"
 
 var (
 	mcpDescWord     = regexp.MustCompile(`[a-z][a-z0-9_]*`)
-	mcpDescRoleList = regexp.MustCompile(`CHECK \(role IN \(([^)]*)\)\)`)
+	mcpDescRoleList = regexp.MustCompile(`(?i)\b(?:ALTER|CREATE)\s+TABLE\s+job_outputs\b[^;]*?\bCHECK\s*\(\s*role\s+IN\s*\(([^)]*)\)\s*\)`)
 	mcpDescQuoted   = regexp.MustCompile(`'([a-z_]+)'`)
 )
 
@@ -87,14 +87,11 @@ func mcpDescReservedRoles(t *testing.T) map[string]bool {
 	if len(legal) == 0 {
 		t.Fatal("no migration declares the job_outputs role CHECK: the scan read nothing")
 	}
-	for _, r := range []string{jobs.OutputRolePrimary, jobs.OutputRoleReport, jobs.OutputRoleMeasurements} {
+	for _, r := range []string{jobs.OutputRolePrimary, jobs.OutputRoleReport, jobs.OutputRoleMeasurements, jobs.OutputRolePreview, jobs.OutputRoleThumbnail} {
 		if !legal[r] {
 			t.Fatalf("the role CHECK does not allow %q", r)
 		}
 		delete(legal, r)
-	}
-	if len(legal) == 0 {
-		t.Fatal("the role CHECK reserves no role beyond the produced ones: the scan read nothing")
 	}
 	return legal
 }
@@ -190,18 +187,16 @@ func TestMCPDescriptionsMatchTheRegistry(t *testing.T) {
 
 	role := mcpDescTag(t, JobOutput{}, "Role")
 	roleWords := mcpDescWords(role)
-	for _, r := range []string{jobs.OutputRolePrimary, jobs.OutputRoleReport, jobs.OutputRoleMeasurements} {
+	for _, r := range []string{jobs.OutputRolePrimary, jobs.OutputRoleReport, jobs.OutputRoleMeasurements, jobs.OutputRolePreview, jobs.OutputRoleThumbnail} {
 		if !roleWords[r] {
 			t.Errorf("the role field description does not name role %q", r)
 		}
 	}
-	for _, r := range mcpDescSorted(mcpDescReservedRoles(t)) {
-		if !roleWords[r] {
-			t.Errorf("the role field description does not say that role %q is reserved and never produced", r)
-		}
+	if unknown := mcpDescReservedRoles(t); len(unknown) > 0 {
+		t.Errorf("undocumented output roles: %v", unknown)
 	}
-	if !strings.Contains(role, "reserved") || !strings.Contains(role, "never produced") {
-		t.Error(`the role field description does not say the reserved roles are "reserved" and "never produced"`)
+	if strings.Contains(role, "never produced") {
+		t.Error("preview roles are available to conversion clients")
 	}
 
 	for _, mode := range []ResultMode{ResultLocal, ResultRemote} {
@@ -235,6 +230,22 @@ func TestMCPDescriptionsMatchTheRegistry(t *testing.T) {
 		quoted, _ := json.Marshal(role)
 		if !strings.Contains(status, string(quoted)) {
 			t.Errorf("mode %q: the published get_job_status schema does not carry the role description", mode)
+		}
+	}
+}
+
+func TestOptimizeMediaDescription(t *testing.T) {
+	t.Parallel()
+	operation := mcpDescTag(t, ConvertFileInput{}, "Operation")
+	options := mcpDescTag(t, ConvertFileInput{}, "Opts")
+	for _, term := range []string{"optimize", "MP4", "MOV", "MKV", "WebM", "MP3", "M4A", "OGG"} {
+		if !strings.Contains(operation, term) {
+			t.Errorf("operation description lacks %s", term)
+		}
+	}
+	for _, term := range []string{"lossless", "lossy", "level", "light", "balanced", "strong"} {
+		if !strings.Contains(options, term) {
+			t.Errorf("options description lacks %s", term)
 		}
 	}
 }

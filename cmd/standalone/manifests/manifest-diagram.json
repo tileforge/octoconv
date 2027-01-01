@@ -1,0 +1,74 @@
+{
+  "capabilities": [
+    {
+      "id": "octoconv.diagram.document",
+      "version": 1,
+      "legacy": {
+        "engine": "document",
+        "operation": "diagram"
+      },
+      "client_operation": "diagram",
+      "inputs": [
+        {
+          "role": "source",
+          "min": 1,
+          "max": 1
+        }
+      ],
+      "outputs": [
+        {
+          "role": "primary",
+          "min": 1,
+          "max": 1
+        }
+      ],
+      "parameter_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "background": {
+            "type": "string",
+            "enum": [
+              "white",
+              "transparent"
+            ]
+          },
+          "scale": {
+            "type": "integer",
+            "enum": [
+              1,
+              2,
+              3
+            ]
+          }
+        }
+      },
+      "formats": [
+        {
+          "from": "mmd",
+          "to": "svg"
+        },
+        {
+          "from": "mmd",
+          "to": "png"
+        },
+        {
+          "from": "puml",
+          "to": "svg"
+        },
+        {
+          "from": "puml",
+          "to": "png"
+        },
+        {
+          "from": "dot",
+          "to": "svg"
+        },
+        {
+          "from": "dot",
+          "to": "png"
+        }
+      ]
+    }
+  ]
+}

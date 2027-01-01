@@ -348,6 +348,9 @@ func TestDefaultRegistersOnlyAllowlistedCADPairs(t *testing.T) {
 	}
 	allowed := map[string]bool{
 		OperationConvert + " step>stl": true,
+		OperationConvert + " step>glb": true,
+		OperationConvert + " iges>glb": true,
+		OperationConvert + " stl>glb":  true,
 		OperationConvert + " iges>stl": true,
 		OperationConvert + " dxf>svg":  true,
 		OperationConvert + " dxf>pdf":  true,
@@ -372,7 +375,7 @@ func TestDefaultRegistersOnlyAllowlistedCADPairs(t *testing.T) {
 			}
 			key := op + " " + p.From + ">" + p.To
 			if class != EngineCAD || !allowed[key] {
-				t.Errorf("%s registers CAD pair %s -> %s under operation %q class %q, want only (convert, step, stl), (convert, iges, stl), (convert, dxf, svg), (convert, dxf, pdf), (convert, dwg, svg), (convert, dwg, pdf), (convert, dwg, png), (render, step, png), (render, iges, png), (render, stl, png), (render, dxf, png) and (render, dwg, png) under cad", where, p.From, p.To, op, class)
+				t.Errorf("%s registers CAD pair %s -> %s under operation %q class %q, want only (convert, step, stl), (convert, iges, stl), (convert, step/iges/stl, glb), (convert, dxf, svg), (convert, dxf, pdf), (convert, dwg, svg), (convert, dwg, pdf), (convert, dwg, png), (render, step, png), (render, iges, png), (render, stl, png), (render, dxf, png) and (render, dwg, png) under cad", where, p.From, p.To, op, class)
 				continue
 			}
 			found[key] = true

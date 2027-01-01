@@ -22,7 +22,7 @@ const (
 
 var (
 	cadOpenAPIToken    = regexp.MustCompile(`[a-z0-9]+->[a-z0-9]+|[a-z]+`)
-	cadOpenAPIRoleList = regexp.MustCompile(`CHECK \(role IN \(([^)]*)\)\)`)
+	cadOpenAPIRoleList = regexp.MustCompile(`(?i)\b(?:ALTER|CREATE)\s+TABLE\s+job_outputs\b[^;]*?\bCHECK\s*\(\s*role\s+IN\s*\(([^)]*)\)\s*\)`)
 	cadOpenAPIQuoted   = regexp.MustCompile(`'([a-z_]+)'`)
 	cadOpenAPIWord     = regexp.MustCompile(`[a-z][a-z0-9_]*`)
 )
@@ -190,7 +190,7 @@ func cadOpenAPIReservedRoles(t *testing.T) map[string]bool {
 	if len(legal) == 0 {
 		t.Fatal("no migration declares the job_outputs role CHECK: the scan read nothing")
 	}
-	for _, r := range []string{jobs.OutputRolePrimary, jobs.OutputRoleReport, jobs.OutputRoleMeasurements} {
+	for _, r := range []string{jobs.OutputRolePrimary, jobs.OutputRoleReport, jobs.OutputRoleMeasurements, jobs.OutputRolePreview, jobs.OutputRoleThumbnail} {
 		if !legal[r] {
 			t.Fatalf("the role CHECK does not allow %q", r)
 		}
@@ -255,6 +255,10 @@ func TestCADOpenAPIMatchesTheCode(t *testing.T) {
 			field := cadDocField(CADOpts{}, tag)
 			def := cadDocField(resolved, tag)
 			switch field.Kind() {
+			case reflect.Bool:
+				if p["type"] != "boolean" || p["default"] != strconv.FormatBool(def.Bool()) {
+					t.Errorf("CADOpts.%s must be a boolean with default %t", tag, def.Bool())
+				}
 			case reflect.String:
 				if p["type"] != "string" {
 					t.Errorf("CADOpts.%s type is %q, want string", tag, p["type"])
@@ -290,12 +294,22 @@ func TestCADOpenAPIMatchesTheCode(t *testing.T) {
 						t.Errorf("CADOpts.%s enum value %q is refused by ParseCADOpts: %v", tag, v, err)
 					}
 				}
+				if tag == "render_mode" {
+					if d, ok := p["default"]; ok {
+						t.Errorf("CADOpts.render_mode has a fixed default %q, but it depends on the surface options", d)
+					}
+					break
+				}
 				if s := def.String(); s != "" {
 					if p["default"] != s {
 						t.Errorf("CADOpts.%s default is %q, the code resolves %q", tag, p["default"], s)
 					}
 				} else if d, ok := p["default"]; ok {
 					t.Errorf("CADOpts.%s has default %q, the code resolves none", tag, d)
+				}
+			case reflect.Slice:
+				if tag != "body_surfaces" || p["type"] != "array" || p["minItems"] != "1" || p["maxItems"] != strconv.Itoa(CADMaxBodySurfaces) {
+					t.Fatalf("unexpected CAD array option %s: %v", tag, p)
 				}
 			case reflect.Pointer:
 				if field.Type().Elem().Kind() == reflect.Bool {
@@ -387,23 +401,17 @@ func TestCADOpenAPIMatchesTheCode(t *testing.T) {
 	t.Run("roles", func(t *testing.T) {
 		outputs := cadOpenAPIBlock(t, lines, "components:", "schemas:", "JobStatus:", "properties:", "outputs:")
 		desc := cadOpenAPIDescription(t, outputs, "JobStatus.outputs")
-		words := cadOpenAPISet(cadOpenAPIWord.FindAllString(desc, -1)...)
-		for _, r := range []string{jobs.OutputRolePrimary, jobs.OutputRoleReport, jobs.OutputRoleMeasurements} {
+
+		for _, r := range []string{jobs.OutputRolePrimary, jobs.OutputRoleReport, jobs.OutputRoleMeasurements, jobs.OutputRolePreview, jobs.OutputRoleThumbnail} {
 			if !strings.Contains(desc, `"`+r+`"`) {
 				t.Errorf("the outputs description does not name role %q", r)
 			}
 		}
-		reserved := cadOpenAPIReservedRoles(t)
-		if len(reserved) == 0 {
-			t.Fatal("the role CHECK reserves no role beyond the produced ones: the scan read nothing")
+		if unknown := cadOpenAPIReservedRoles(t); len(unknown) > 0 {
+			t.Errorf("undocumented output roles: %v", unknown)
 		}
-		for _, r := range cadDocSorted(reserved) {
-			if !words[r] {
-				t.Errorf("the outputs description does not say that role %q is reserved and never produced", r)
-			}
-		}
-		if !strings.Contains(desc, "reserved") || !strings.Contains(desc, "never produced") {
-			t.Error(`the outputs description does not say the reserved roles are "reserved" and "never produced"`)
+		if strings.Contains(desc, "never produced") {
+			t.Error("preview roles are available to conversion clients")
 		}
 	})
 	t.Run("stages", func(t *testing.T) {

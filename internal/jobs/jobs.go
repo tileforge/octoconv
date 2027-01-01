@@ -21,9 +21,11 @@ const (
 
 // Job is a row of the jobs table (subset used by the image slice).
 type Job struct {
+	Workflow  bool `json:"-"`
 	ID        uuid.UUID
 	ClientID  uuid.UUID
 	Operation string
+	Preview   []byte
 	Engine    string
 	// CorrelationID is the caller's own identifier, echoed back in the job
 	// status and in the webhook. Empty when the caller sent none -- this
@@ -100,6 +102,8 @@ const OutputRolePrimary = "primary"
 const OutputRoleReport = "report"
 
 const OutputRoleMeasurements = "measurements"
+const OutputRolePreview = "preview"
+const OutputRoleThumbnail = "thumbnail"
 
 // Output is a row of the job_outputs table. Role comes from job_outputs.role;
 // its default (OutputRolePrimary) is supplied by the database (0015_operation_and_output_roles.sql,

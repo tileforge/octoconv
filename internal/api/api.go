@@ -10,11 +10,15 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/tileforge/octoconv/internal/accounts"
 	"github.com/tileforge/octoconv/internal/auth"
+	"github.com/tileforge/octoconv/internal/backups"
 	"github.com/tileforge/octoconv/internal/clients"
 	"github.com/tileforge/octoconv/internal/convert"
+	"github.com/tileforge/octoconv/internal/diagnostics"
 	"github.com/tileforge/octoconv/internal/jobs"
 	"github.com/tileforge/octoconv/internal/presets"
+	"github.com/tileforge/octoconv/internal/workerinstall"
 	"github.com/tileforge/octoconv/internal/workerproto"
 	"github.com/tileforge/octoconv/internal/workflow"
 )
@@ -142,11 +146,16 @@ type HealthDeps struct {
 
 // Server holds the API dependencies and configuration.
 type Server struct {
-	repo        Repo
-	storage     Storage
-	queue       Enqueuer
-	presets     PresetRepo
-	presetAdmin PresetAdmin
+	previews        previewCache
+	automation      *automationRunner
+	accounts        *accounts.Store
+	workspaceOrigin string
+	diagnostics     *diagnostics.Reporter
+	repo            Repo
+	storage         Storage
+	queue           Enqueuer
+	presets         PresetRepo
+	presetAdmin     PresetAdmin
 	// usageRepo / limitsRepo back GET /v1/system/usage (OPSV-01/OPSV-02,
 	// Plan 04). Never nil after NewServer because they are required
 	// positional params — unlike cancelPublisher, which is a deliberately
@@ -188,7 +197,15 @@ type Server struct {
 	// /v1/system/presets subtree via requireOperator. Never nil after
 	// NewServer (an unset/empty env var yields an empty, non-nil set --
 	// fail-closed, T-26-03).
-	operators map[uuid.UUID]struct{}
+	operators     map[uuid.UUID]struct{}
+	auditLog      auditLog
+	storageAdmin  storageAdmin
+	notifications notificationAdmin
+	settings      settingsStore
+	scanner       fileScanner
+	scanPolicies  scanPolicies
+	clientAdmin   ClientAdmin
+	clientKeySalt []byte
 	// cancelPublisher is the nil-safe CancelPublisher seam (D-09/Plan 03):
 	// nil by default, set via SetCancelPublisher after construction so
 	// NewServer's signature stays stable for existing callers
@@ -199,7 +216,10 @@ type Server struct {
 	catalog CapabilityCatalog
 	// workers is nil until SetWorkerAdmin. A nil admin answers the worker
 	// routes with 500 and leaves every other route unchanged.
-	workers WorkerAdmin
+	workers          WorkerAdmin
+	backups          *backups.Manager
+	installer        *workerinstall.Manager
+	workerEnrollment workerEnrollmentAdmin
 	// workflows is nil until SetWorkflows. A nil store answers the workflow
 	// routes with 500 and leaves a create that omits the field unchanged.
 	workflows Workflows
@@ -245,6 +265,7 @@ type Server struct {
 	// resources.limits.memory), not a per-environment tuning knob. Never nil
 	// after NewServer.
 	inspectIntakeSem chan struct{}
+	syncSlots        chan struct{}
 	createIntakeSem  chan struct{}
 	intakeWindow     time.Duration
 	intakeMinRate    int64
@@ -256,7 +277,8 @@ type Server struct {
 	// caller that leaves Config.EngineTimeouts nil gets the seven-engine
 	// default map (see NewServer), never an empty map that would silently
 	// report every engine's ceiling as 0.
-	engineTimeouts map[string]time.Duration
+	engineTimeouts    map[string]time.Duration
+	imagePDFAdmission bool
 }
 
 // inspectRateLimit is the chi middleware constructor Plan 58-07's POST
@@ -277,8 +299,7 @@ func (s *Server) SetCancelPublisher(p CancelPublisher) {
 	s.cancelPublisher = p
 }
 
-// CapabilityCatalog is the approved capability lookup consulted after the
-// conversion registry has already chosen an engine.
+// CapabilityCatalog resolves active approvals, including protocol-only pairs.
 type CapabilityCatalog interface {
 	Lookup(ctx context.Context, operation, source, target string) (workerproto.Match, bool, error)
 }
@@ -290,10 +311,12 @@ func (s *Server) SetCapabilityCatalog(catalog CapabilityCatalog) {
 	s.catalog = catalog
 }
 
-// WorkerAdmin is the operator read of open sessions and the drain stamp.
+// WorkerAdmin supplies operator-only session monitoring and dispatch controls.
 type WorkerAdmin interface {
 	ListWorkers(ctx context.Context) ([]workerproto.WorkerView, error)
+	ListWorkerActivity(ctx context.Context, window string) ([]workerproto.WorkerView, error)
 	DrainWorker(ctx context.Context, workerID uuid.UUID) (workerproto.WorkerView, error)
+	SetWorkerPaused(ctx context.Context, workerID uuid.UUID, paused bool) error
 }
 
 // SetWorkerAdmin installs the catalog behind the operator worker routes.
@@ -304,6 +327,8 @@ func (s *Server) SetWorkerAdmin(admin WorkerAdmin) {
 
 // Workflows publishes a chain and admits a job onto a snapshot of it.
 type Workflows interface {
+	Catalog(ctx context.Context, budgets map[string]time.Duration, allowImagePDF bool) ([]workflow.Option, error)
+	Granted(ctx context.Context, client uuid.UUID, budgets map[string]time.Duration, allowImagePDF bool) ([]workflow.GrantedDefinition, error)
 	Publish(ctx context.Context, in workflow.PublishInput) (workflow.Definition, error)
 	List(ctx context.Context) ([]workflow.Definition, error)
 	Admit(ctx context.Context, in workflow.AdmitInput) (uuid.UUID, error)
@@ -449,6 +474,9 @@ type Config struct {
 	// zero-second ceiling (engineTimeoutSeconds' own documented behavior
 	// for a non-positive duration), it is not backfilled from the default.
 	EngineTimeouts map[string]time.Duration
+
+	// ImagePDFAdmission gates new work independently of worker pulls during rolling upgrades.
+	ImagePDFAdmission bool
 }
 
 // NewServer builds an API server. resolver authenticates every /v1 request
@@ -576,6 +604,28 @@ func (s *Server) sizeLimit(engine, format string) (limit int64, perFormat, gated
 	}
 	l, ok := s.maxEngineBytes[engine]
 	return l, false, ok
+}
+
+// OptimizeLimits returns host limits for the worker listener. The live installation
+// policy is applied separately at admission, dispatch and completion.
+func (s *Server) OptimizeLimits() map[string]int64 {
+	limits := make(map[string]int64)
+	for _, pair := range workerproto.DataPairs(workerproto.OptimizeOperation) {
+		limits[pair[0]] = s.optimizeLimit(pair[0], s.maxUploadByte)
+	}
+	return limits
+}
+
+func (s *Server) optimizeLimit(format string, uploadLimit int64) int64 {
+	limit := min(uploadLimit, workerproto.OptimizeByteLimit(format))
+	engine := workerproto.DataRoute(workerproto.OptimizeOperation, format, format)
+	if cap, ok := s.maxEngineBytes[engine]; ok {
+		limit = min(limit, cap)
+	}
+	if cap, ok := s.maxFormatBytes[engine][format]; ok {
+		limit = min(limit, cap)
+	}
+	return limit
 }
 
 func formatLimitMessage(format string, limit int64) string {
@@ -714,10 +764,12 @@ func NewServer(repo Repo, storage Storage, queue Enqueuer, presets PresetRepo, p
 		inspectMaxWorkDuration:       cfg.InspectMaxWorkDuration,
 		inspectSem:                   newInspectSemaphore(cfg.InspectMaxConcurrent),
 		inspectIntakeSem:             make(chan struct{}, inspectIntakeMaxConcurrent),
+		syncSlots:                    make(chan struct{}, 16),
 		createIntakeSem:              make(chan struct{}, createIntakeMaxConcurrent),
 		intakeWindow:                 intakeReadDeadline,
 		intakeMinRate:                intakeMinBytesPerSecond,
 		inspectRateRPM:               cfg.InspectRateLimitRPM,
 		engineTimeouts:               cfg.EngineTimeouts,
+		imagePDFAdmission:            cfg.ImagePDFAdmission,
 	}
 }

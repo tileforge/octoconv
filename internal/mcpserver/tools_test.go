@@ -469,7 +469,7 @@ func TestGetJobStatus(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/jobs/job-42", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(JobStatus{JobID: "job-42", Status: "active"})
+		_ = json.NewEncoder(w).Encode(JobStatus{JobID: "job-42", Status: "active", Operation: "render"})
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
@@ -489,7 +489,7 @@ func TestGetJobStatus(t *testing.T) {
 
 	var out JobStatus
 	decodeResult(t, res, &out)
-	if out.JobID != "job-42" || out.Status != "active" {
+	if out.JobID != "job-42" || out.Status != "active" || out.Operation != "render" {
 		t.Fatalf("out = %+v, want job-42/active", out)
 	}
 }

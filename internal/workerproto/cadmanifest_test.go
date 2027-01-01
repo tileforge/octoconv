@@ -18,6 +18,7 @@ func TestCadManifestsCoverTheCADPairs(t *testing.T) {
 	assertPairs(t, modelConvert, convert.OperationConvert, map[string]string{
 		"step\x00stl": "cad",
 		"iges\x00stl": "cad",
+		"step\x00glb": "cad", "iges\x00glb": "cad", "stl\x00glb": "cad",
 	})
 	assertPairs(t, drawConvert, convert.OperationConvert, map[string]string{
 		"dxf\x00svg": "cad",
@@ -47,8 +48,8 @@ func TestCadManifestsCoverTheCADPairs(t *testing.T) {
 			seen[key] = parsed.id
 		}
 	}
-	if len(seen) != 12 {
-		t.Fatalf("covered pairs = %d, want 12", len(seen))
+	if len(seen) != 15 {
+		t.Fatalf("covered pairs = %d, want 15", len(seen))
 	}
 }
 

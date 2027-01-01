@@ -477,3 +477,29 @@ func TestDimensionsFullSuiteReturnsErrDimensionsUnknownForFailClosedFixtures(t *
 		}
 	}
 }
+
+func TestTIFFSearchableDimensions(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		order binary.ByteOrder
+	}{{"little", binary.LittleEndian}, {"big", binary.BigEndian}} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := tiffFixture(tc.order, 1200, 1800, 4)
+			long := append(bytes.Clone(data[:8]), make([]byte, DimensionPeekBytes)...)
+			tc.order.PutUint32(long[4:], uint32(len(long)))
+			long = append(long, data[8:]...)
+			w, h, err := TIFFSearchableDimensions(bytes.NewReader(long), int64(len(long)))
+			if err != nil || w != 1200 || h != 1800 {
+				t.Fatal(w, h, err)
+			}
+			if _, _, err := TIFFSearchableDimensions(bytes.NewReader(long), int64(len(long))-8); err == nil {
+				t.Error("truncated directory accepted")
+			}
+			tc.order.PutUint32(long[4:], 0xffffffff)
+			if _, _, err := TIFFSearchableDimensions(bytes.NewReader(long), int64(len(long))); err == nil {
+				t.Error("bad offset accepted")
+			}
+		})
+	}
+}

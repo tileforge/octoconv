@@ -28,7 +28,7 @@ These eight choices are closed. Later text adds normative rules and MUST NOT cha
 
 **Decision 6.** A result is an artifact object. Dedup is SHA-256 of the exact raw body. Worker percent stops at 99. Rejected: RFC 8785 canonical JSON.
 
-**Decision 7.** The image Go worker migration target is `cmd/worker` (libvips), capability `octoconv.convert.image`. The Python operation is `octoconv.convert.imagepdf`. The repository `tileforge/octoconv-worker-imagepdf` does not exist and is not created here. Rejected as the first migrated class: document, HTML, Pandoc, CAD, Tectonic, probe, audio, video, OCR, and webhook delivery.
+**Decision 7.** The Go image worker serves `octoconv.convert.image` using libvips. The Python [ImagePDF worker](https://github.com/tileforge/octoconv-worker-imagepdf) serves `octoconv.convert.imagepdf`. Each uses its own approval and session.
 
 **Decision 8.** Each job has one immutable dispatch owner, `legacy` or `protocol`, chosen once at admission. One owner per job. `parent_id` is not `step_id`. Rejected: two owners for one job, and using `parent_id` as the step identifier.
 
@@ -76,9 +76,41 @@ Attempt-scoped calls also send header `Octoconv-Attempt`. The assignment object 
 
 hrefs exist only on the assignment. Renew does not mint or extend them. A new link requires a new assignment message. This profile has no route, request body, response body, or schema branch that mints or extends an `href`.
 
+The optional [Standalone remote overlay](../deploy/standalone/REMOTE.md)
+also enables `POST /standalone/v1/certificates/renew` on the worker mTLS
+listener. This is a credential operation outside session and attempt calls.
+It accepts only a verified remote client certificate within 30 days of expiry,
+a fresh P-256 CSR and proof by the current key. Core rechecks authorization
+and revocation on each request. It records one replacement per serial before
+returning it. A retry with the same public key returns the same certificate.
+The first successful HELLO with the replacement retires the predecessor.
+Explicit withdrawal covers the entire replica and leaves sibling replicas
+of the same worker ID active. Existing Worker Protocol v2 clients require
+no changes.
+
 Identity revoke denylists the certificate serial and closes every session for that identity. The next call returns `session_closed`. Rotation is an overlapping new certificate, then denylist the old serial. Session tokens are not rotated in place. A restarted process creates a new session and does not release old leases or bypass owner limits. Session close is durable. Dedup rows MAY be deleted after close, and a request after close is still `session_closed`.
 
 Credentials are not forwarded to another origin. `direct` file requests carry no `Authorization` and no attempt token. `gateway` uses the attempt token only against the gateway origin named in the assignment. Workers do not follow redirects, because a caller-supplied `Authorization` is not reliably stripped. Any 3xx is a worker-local outcome named `origin_rejected`; the body is not sent to the new URI. `origin_rejected` is not a core error-table row.
+
+### Optional resource heartbeat
+
+A v2 heartbeat may supply `extensions.resources`. For example,
+
+```json
+{"protocol_version":2,"extensions":{"resources":{"version":"git-abc123","uptime_seconds":90,"cpu_percent":135.5,"memory_bytes":67108864}}}
+```
+
+The fields are optional. Older servers ignore the extension. Core validates
+and displays these observations only for operators. They do not affect
+leases, slot limits or scheduling. Invalid samples are discarded without
+rejecting the heartbeat. A bare heartbeat clears the last sample.
+
+`version` is a build identifier of 1–64 ASCII letters, digits or `._+-`,
+starting with an alphanumeric character. Uptime is process age in seconds,
+independent of session renewal. CPU is percentage per logical processor
+over the sampling interval. Memory is the current cgroup v2 usage in bytes.
+Only enable `OCTOCONV_WORKER_METRICS=1` in a dedicated container with a
+private cgroup namespace. The marker `OCTOCONV_WORKER_VERSION` is optional.
 
 ### HELLO
 
@@ -113,6 +145,7 @@ Every method uses a JSON body, including success. There is no `204`. An empty pu
 | `POST /worker/v1/sessions/{id}/heartbeat` | Report process liveness. The success body carries `control`. |
 | `POST /worker/v1/sessions/{id}/pull` | Ask for at most one assignment. The worker mints `pull_request_id`. |
 | `POST /worker/v1/attempts/{id}/lease` | Renew the attempt lease. |
+| `POST /worker/v1/attempts/{id}/preview` | Publish an optional technical draft for an opted-in 3D CAD render. |
 | `POST /worker/v1/attempts/{id}/progress` | Report worker percent, an integer 0–99, or unknown. |
 | `POST /worker/v1/attempts/{id}/fail` | Report an engine failure. The core decides retry. |
 | `POST /worker/v1/attempts/{id}/complete` | Report success and list the artifacts that were written. |
@@ -146,7 +179,7 @@ Protocol errors are a third vocabulary. The body is `code`, `message`, and `retr
 
 Stable engine-failure strings travel inside `fail`. The core maps them onto the existing client allow-list. The migrated image class stays `engine_error`. Those strings are not protocol codes.
 
-Worker percent is an integer from 0 through 99, or JSON null when progress is unknown. A worker MUST NOT send 100. The value 100 is `invalid_progress`. The core sets client-visible progress to 100 only when the job becomes `done`. Unknown progress stays null.
+Worker percent is an integer from 0 through 99, or JSON null when progress is unknown. A worker MUST NOT send 100. The value 100 is `invalid_progress`. For percentage-based jobs, the core sets client-visible progress to 100 only when the job becomes `done`. CAD workers send `percent: null` and the stage name, index and count. CAD jobs retain the last stage and a null percentage on completion.
 
 ## Assignment
 
@@ -175,6 +208,15 @@ The published assignment is [worker-protocol/examples/positive/pull-assignment.j
 
 The tracer fixture lists one artifact: role `primary`, ordinal `0`, format `png`, `byte_size` `1234`, `content_type` `image/png`, and a `sha256` of 64 `b` characters, plus `protocol_version` `2`. That body is [worker-protocol/examples/positive/complete.json](worker-protocol/examples/positive/complete.json).
 
+For `octoconv.render.cad` version 2 or 3 with a declared `measurements` output, the assignment also includes
+a PUT link for ordinal `1`. Completion can include one `measurements` artifact at that ordinal, with
+format `json`, content type `application/json` and a maximum size of 4 MiB. Its
+[measurements document](MEASUREMENTS.md) must match the input format. Object keys must be unique
+and match the exact case of the schema, including nested fields. Only the top-level `volume` and
+`area` fields accept `null`. The core checks the copied document
+and the output link recorded for this attempt before publishing the pair. Later manifest changes apply
+to new assignments. A PNG alone remains a valid completion.
+
 The same completion body retries a lost response. A different raw body for the same attempt is `complete_conflict` and changes no state. Accepting that completion is an exactly-once core effect. It is not exactly-once computation.
 
 ## Manifest
@@ -199,7 +241,7 @@ The first capability is `octoconv.convert.image`, version `1`. `legacy` is opera
 
 The second capability is `octoconv.convert.imagepdf`, version `1`. The client operation is `convert`. It has no `legacy` object, one pair `png` to `pdf`, one `source`, one `primary`, and `parameter_schema` `{}`. The fixture is [worker-protocol/examples/positive/manifest-imagepdf.json](worker-protocol/examples/positive/manifest-imagepdf.json).
 
-Cad publishes four capabilities. A manifest holds one capability, and each operation and format pair has one approved owner. `octoconv.convert.cad`, version `1`, has legacy operation `convert` and engine `cad`. Its pairs are step to stl and iges to stl. `octoconv.render.cad`, version `1`, has legacy operation `render` and engine `cad`. Its pairs are step to png, iges to png, and stl to png. That render capability declares output role `measurements` with min 0 and max 1. `octoconv.convert.caddraw`, version `1`, has legacy operation `convert` and engine `cad`. Its pairs are dxf to svg, dxf to pdf, dwg to svg, dwg to pdf, and dwg to png. `octoconv.render.caddraw`, version `1`, has legacy operation `render` and engine `cad`. Its pairs are dxf to png and dwg to png, and it declares the same optional `measurements` output. All four use `parameter_schema` `{}`. The fixtures are [worker-protocol/examples/positive/manifest-cad-convert.json](worker-protocol/examples/positive/manifest-cad-convert.json), [worker-protocol/examples/positive/manifest-cad-render.json](worker-protocol/examples/positive/manifest-cad-render.json), [worker-protocol/examples/positive/manifest-caddraw-convert.json](worker-protocol/examples/positive/manifest-caddraw-convert.json), and [worker-protocol/examples/positive/manifest-caddraw-render.json](worker-protocol/examples/positive/manifest-caddraw-render.json).
+Cad publishes four capabilities. A manifest holds one capability, and each operation and format pair has one approved owner. `octoconv.convert.cad`, version `1`, has legacy operation `convert` and engine `cad`. Its pairs are step to stl and iges to stl. `octoconv.render.cad`, version `3`, has legacy operation `render` and engine `cad`. Its pairs are step to png, iges to png, and stl to png. That render capability declares output role `measurements` with min 0 and max 1. `octoconv.convert.caddraw`, version `1`, has legacy operation `convert` and engine `cad`. Its pairs are dxf to svg, dxf to pdf, dwg to svg, dwg to pdf, and dwg to png. `octoconv.render.caddraw`, version `1`, has legacy operation `render` and engine `cad`. Its pairs are dxf to png and dwg to png, and it declares the same optional `measurements` output. The 3D render schema accepts optional `render_mode`, `material`, `color`, `finish`, `body_surfaces`, `view`, `size`, `quality`, `background`, `assume_unit`, and `dimensions`. The API checks format-specific applicability as described in [CAD.md](CAD.md). The other three capabilities use `parameter_schema` `{}`. The fixtures are [worker-protocol/examples/positive/manifest-cad-convert.json](worker-protocol/examples/positive/manifest-cad-convert.json), [worker-protocol/examples/positive/manifest-cad-render.json](worker-protocol/examples/positive/manifest-cad-render.json), [worker-protocol/examples/positive/manifest-caddraw-convert.json](worker-protocol/examples/positive/manifest-caddraw-convert.json), and [worker-protocol/examples/positive/manifest-caddraw-render.json](worker-protocol/examples/positive/manifest-caddraw-render.json).
 
 `octoconv.convert.document`, version `1`, has legacy operation `convert` and engine `document`. Its twelve pairs are the LibreOffice pairs, in that order: docx, odt, xlsx, ods, pptx, and odp to pdf, then docx to odt, odt to docx, xlsx to ods, ods to xlsx, pptx to odp, and odp to pptx. It has one `source`, one `primary`, and `parameter_schema` `{}`. The fixture is [worker-protocol/examples/positive/manifest-document-convert.json](worker-protocol/examples/positive/manifest-document-convert.json). Approving this manifest moves a new document job with no options and no progress webhook to the external worker when its attempt budget is at most `file_link_max_ttl`. A document job with options, a progress webhook, a longer budget, or no approved manifest is refused with 422 before upload. A stranded asynq document row is failed. The external worker is the only executor.
 
@@ -213,11 +255,69 @@ Cad publishes four capabilities. A manifest holds one capability, and each opera
 
 `octoconv.convert.pandoc`, version `1`, has legacy operation `convert` and engine `pandoc`. Its thirty-two pairs are the `pandocPairTable` pairs, in the order written in that table: md to html, docx, epub, rst, org, and latex; rst to html, docx, epub, and md; org to html, docx, epub, and md; latex to html, docx, epub, and md; html to md, docx, epub, rst, and latex; docx to md, html, rst, org, latex, and epub; epub to md, html, and docx. It has one `source`, one `primary`, and a `parameter_schema` that closes `standalone`, `toc`, `number_sections`, `section_divs`, and `wrap` (`auto`, `none`, `preserve`). The fixture is [worker-protocol/examples/positive/manifest-pandoc-convert.json](worker-protocol/examples/positive/manifest-pandoc-convert.json). Approving this manifest moves a new pandoc job, including standalone, toc, number_sections, section_divs, wrap, and `progress_webhook`, to the external worker when its attempt budget is at most `file_link_max_ttl`. Normalized options travel on the assignment as `parameters`. A longer budget, or a job with no approved manifest, is refused with 422 before upload. An option key outside that schema is rejected before upload. The in-repo pandoc process, the pandoc queue, and reconciler re-enqueue are gone. A stranded pandoc row stays queued. That queue was not observed empty, and this change does not fail those rows. This change does not approve the manifest.
 
-Approving the matching convert manifest moves a new cad convert job that has no options and no progress webhook to the external worker when its attempt budget is at most `file_link_max_ttl`. A cad render, a cad job that sets options, a cad job whose engine timeout is longer than that cap, a cad job that opts into progress webhooks, or a cad job with no approved manifest still goes to asynq. Protocol progress copies a CAD stage onto the job when `stage`, `stage_index`, and `stage_count` are present, the stage word is one of the public CAD stages, and the index is greater than the stored index. The assignment `limits.max_output_bytes` for that convert job is the output ceiling of the target: SVG allows `CADMaxDXFSVGBytes`, STL allows `CADMaxSTLBytes`, and PDF stays at 100 MiB. Image assignments stay at 100 MiB. An av assignment for mp4, webm, mp3, wav, m4a, jpg, png, or webp advertises 2 GiB, the class input ceiling. Completion accepts a primary artifact only up to the ceiling advertised for that job.
+A CAD job requires an approved capability for its operation and formats and an attempt budget within `file_link_max_ttl`. The API refuses a cad job that opts into progress webhooks before storing its upload. The API pins the job to the approved capability ID and version. For a 3D render, version 2 or 3 carries the requested options in assignment `parameters`. Omitted and empty `opts` both omit `parameters`. The API forwards only the options supplied. The worker honors an explicit `render_mode`. If omitted, it selects `realistic` when `material`, `color`, `finish` or `body_surfaces` is present and `technical` otherwise, before applying surface defaults. Version 1 model renders, CAD converts, and drawing jobs accept empty options only.
+
+#### Switching the CAD model render version
+
+Automatic views, embedded STEP colors and per-solid overrides require model render
+capability version 3. Worker Protocol stays at 2.
+Install the core migration and updated API before approving a v3 manifest. Use the exact
+manifest file supported by the worker. During rollout, the progressive build also recognizes
+the exact preceding v3 manifest. On HELLO it sends the matched digest as `extensions.cad_render_manifest_sha256`. For v3 the core requires it
+to match the approved file and the configured manifest digest. This checks build compatibility.
+
+When the approved digest changes, existing CAD render sessions drain at the next pull.
+Active attempts can still complete. A queued job stays pinned to its capability version.
+Core applies [operator queue controls](API.md#operator-queue) when selecting
+an eligible assignment. Higher priority sorts first, with FIFO and the job
+UUID breaking ties. A paused job is skipped until resumed or expired.
+Worker messages and client job statuses are unchanged.
+The scheduler also checks stored parameters against the approved schema before claiming
+a model render. Incompatible jobs wait without starting another attempt. Restore a compatible
+image and manifest before their deadlines. The same procedure applies to changes of the
+parameter schema within one capability version.
+
+Use this sequence for both rollout and rollback. A job keeps the capability version selected during
+admission. An upload can still be in progress when the queue looks empty.
+
+1. Save the worker ID, approved manifest and each affected active preset before enabling new options.
+   Run `manage-presets show --name NAME` for system scope and include `--client-id ID` for client
+   overrides. Record the scope, name, operation, target, options and description. Client presets take
+   precedence over system presets. Inventory workflows and callers pinned to the outgoing version.
+2. Pause new jobs and repeats at every API ingress, including workflow submissions that can reach
+   this renderer. Freeze changes to the affected presets and workflows. Keep the worker listener
+   available. Wait for in-flight admissions on every replica to finish, including uploads and job inserts.
+3. Keep the outgoing workers pulling until all jobs pinned to that version have finished. Include
+   delayed retries and unfinished workflows with a pending step pinned to that version. Then drain
+   and stop the outgoing sessions. Keep admission paused throughout the change.
+4. On rollback, restore compatible presets before downgrading the API. Use the version-aware API
+   in the original scope. For client presets, authenticate as the owning client and write to
+   `/v1/preset-settings`. For system presets, use operator credentials and `/v1/system/presets`.
+   Restore the saved fields explicitly, including `"operation":"render"`, `"target_format":"png"`
+   and `"options":{}` for a v1 model render.
+   - If the preset is inactive, POST the saved definition including its name to the collection.
+   - If it is active, even under another operation, PUT the definition to `/{name}` under the
+     collection with the current active `expected_version`. On conflict, recheck the active version.
+   - Check the resulting operation and scope. Retire incompatible names without a compatible definition
+     and check whether a system preset would become visible.
+5. Reapprove the replacement manifest **under the outgoing worker ID**. Approval replaces that
+   identity's format claims. Start the matching worker and verify its session and version.
+6. On both rollout and rollback, check `GET /v1/system/workflows` for affected definitions. Workflows
+   accept exactly one input and one output, so the standard CAD manifest with a second measurements
+   port is ineligible. For a compatible single-output deployment, publish a new version through
+   `POST /v1/system/workflows` with the replacement capability version and the intended client grants.
+   Switch each caller to the new `name@version`. If the replacement cannot serve an existing workflow,
+   migrate its callers to a compatible path or restore the outgoing deployment before reopening traffic.
+7. Verify direct requests, affected preset names and the migrated workflow references with the
+   corresponding client credentials through a controlled admission path. Reopen traffic only after
+   these jobs finish successfully. If an old job surfaces, restore its matching manifest and worker
+   before its deadline.
+
+Protocol progress copies a CAD stage onto the job when `stage`, `stage_index`, and `stage_count` are present, the stage word is one of the public CAD stages, and the index is greater than the stored index. The assignment `limits.max_output_bytes` for that convert job is the output ceiling of the target: SVG allows `CADMaxDXFSVGBytes`, STL allows `CADMaxSTLBytes`, and PDF stays at 100 MiB. Image assignments stay at 100 MiB. An av assignment for mp4, webm, mp3, wav, m4a, jpg, png, or webp advertises 2 GiB, the class input ceiling. Completion accepts a primary artifact only up to the ceiling advertised for that job.
 
 Wire output roles that later engines may use are `primary`, `report`, `preview`, `thumbnail`, and `measurements`. The image and imagepdf manifests declare only `primary`. Input role `source` is a protocol field. The current `job_inputs` table has no role column. This phase does not add one.
 
-A new capability must not add a compile-time engine case or a per-worker reconciler case. `jobs.engine` cannot store a new capability id until a later phase. Phase 83, not this phase, widens that check once with the single placeholder `external`. `external` is not a queue name. Routing, quotas, usage, list filters, and KEDA do not read `external`; they use `capability_id`. For a legacy-mapped image job the accounting key stays `image`. For `octoconv.convert.imagepdf` the accounting key is the capability id. Do not collapse those onto one sentinel. This phase adds no SQL migration.
+Routing uses the approved capability ID and version. ImagePDF keeps its native manifest with no legacy mapping. Core records PNG to PDF as `jobs.engine=image` for client quotas, usage, timeouts and list filters. The libvips autoscaler excludes ImagePDF. The reconciler uses the same protocol ownership rules as other conversions.
 
 The schema branch is the closed `manifest` definition. `capabilities` is a required array of one closed capability: `id`, `version`, optional `legacy`, `client_operation`, `inputs`, `outputs`, `parameter_schema`, and `formats`. `parameter_schema` is a JSON object with `additionalProperties` true because it is an embedded JSON Schema, not a second protocol extension point. Protocol fields beside it remain closed. Each formats item is a closed object with `from` and `to` strings.
 
@@ -264,7 +364,7 @@ The published inequality is `lease_expires_at` less than or equal to `attempt_de
 | Image `attempt_budget` | `ENGINE_TIMEOUT`, default 120s | Not a new number. Policy. |
 | Image attempts | 1 initial plus 4 extra, 5 total, from `IMAGE_MAX_RETRY=4` | Policy. |
 | Image backoff | Full jitter in the closed range from 0 to the minimum of 15s and 2s times 2 to the power n, where n is the number of failures already recorded | The `octoconv.convert.image` manifest carries that policy for protocol-owned image jobs. The core classifies retryable versus terminal. |
-| imagepdf `attempt_budget` | Unset in v1 | Phase 86 measures 30 runs of `internal/e2e/testdata/sample.png` on the reference host. Budget is the ceiling of p99 times 2, floor 10s, never above the job deadline. Release of that capability waits on the measurement. |
+| ImagePDF `attempt_budget` | Image class timeout, default 120s | Capped by the job deadline. The worker benchmark reports its own measurements. |
 | `unavailable_wait` | 15 minutes, operator-set | Not the legacy reconciler staleness threshold. Protocol jobs leave the backlog when the job deadline passes. Phase 86 proves a deadline expiry removes the job from the backlog series. |
 | Job deadline, one step | `created_at` plus `unavailable_wait` plus `attempt_budget` times `max_attempts_total` | Do not treat the existing `jobs.expires_at` column as this deadline. |
 | Control message | 256 KiB (262144 bytes), else `message_too_large` | File bytes never count. Phase 86 checks the committed fixtures fit, expecting well under 64 KiB. |
@@ -286,7 +386,7 @@ Client statuses stay `awaiting_upload`, `queued`, `active`, `done`, `failed`, an
 | Terminal failure | `failed` | last percent frozen, not forced to 100 |
 | Cancel | `canceled` | not redefined by this protocol |
 
-Unknown stays null, never zero. `octoconv.convert.imagepdf` v1 reports null. A chain must not invent a percent from the step index. That policy is Phase 87.
+Unknown progress stays null. ImagePDF reports 0 before conversion and 99 before upload. Core marks a completed job as 100. A chain must not invent a percent from the step index.
 
 Today's image class can finish `done` with a null percent. After migration, a protocol image job shows 100 only when status becomes `done`, never while `active`.
 
@@ -327,6 +427,11 @@ Workers dial out. The core never opens a connection to the worker. Wakeup means 
 
 `POST /worker/v1/attempts/{id}/fail` uses `failRequest`. It requires `engine_code` and `message`. `engine_code` is an engine-failure string. It is not a protocol error code. `fail` is an engine failure and the core decides retry.
 
+With [worker diagnostics](API.md#worker-diagnostics) enabled on Core, a
+committed failure can produce a sanitized Sentry event. The existing
+`engine_code`, `message`, response and retry semantics are unchanged.
+Workers do not need a DSN or direct access to the reporting system.
+
 ### Stopped and cancel
 
 `POST /worker/v1/attempts/{id}/stopped` uses `stoppedRequest`. `reason` is `cancel`, `terminate`, or `lease_lost`. `stopped` means the worker obeyed cancel, terminate, or lost the lease, and it is not an engine failure. The core MUST NOT burn the attempt budget for `stopped`.
@@ -363,6 +468,46 @@ Finite file access is the File access section. Every issued link stays inside th
 
 Draining and wakeup are dial-out behaviors. `control.drain` stops new pulls, lets in-flight work finish, and ends with session delete. `control.terminate` stops local work by `stopped`, not by `fail`. Wakeup means infrastructure scales a worker and that worker dials out. The core never opens a connection to the worker. Three missed heartbeats show the instance offline for display only and leave the session and the lease running. A missed heartbeat does not remove a capability from the catalog.
 
+## Prometheus metrics
+
+Core reports terminal transitions after the database commit. A failed
+transaction, replayed completion, transient failure, or intermediate workflow
+step emits no outcome. If an operator retries a failed job manually, its next
+committed terminal transition counts as a new outcome.
+
+| Series | Meaning |
+|---|---|
+| `octoconv_job_outcomes_total{engine,status}` | Committed done, failed and canceled transitions by the job's engine |
+| `octoconv_job_duration_seconds{engine,status}` | Histogram from the first recorded start to the terminal transition, including subsequent waits between attempts or workflow steps |
+| `octoconv_client_job_outcomes_total{client_id,engine,status}` | Outcomes with a client, using the existing bounded client label allocator |
+| `octoconv_queue_depth{queue,state}` | Pending, active and deferred retry counts by engine, including zeroes for idle engines |
+
+Protocol duration uses PostgreSQL time. Jobs that never started contribute
+zero. The histogram retains the original buckets and adds finite bounds
+through two hours. Use `histogram_quantile` after all replicas have the
+new buckets and the query window has elapsed.
+The counters and histogram are local to the Core process handling a
+transition and reset on restart. Aggregate rates across replicas. For durable
+accounting use the transactional daily usage records. The benchmark's
+Prometheus configuration excludes per-client labels.
+
+Each Core queries the same protocol queues, so use `max` across replicas
+for depth. A scrape excludes expired work and paused queued jobs. Pending
+jobs are eligible by time, retries have a future `not_before`, and active
+jobs are already assigned. ImagePDF has a separate `imagepdf` queue.
+The webhook queue still comes from Asynq. If a queue has both sources,
+the gauge adds the two counts. A source that fails during a scrape is
+omitted. A remaining source can therefore show a partial count. On
+Standalone, all conversion queues currently use only Worker Protocol v2.
+A missing series indicates unavailable data, while an idle queue reports zero.
+
+```promql
+sum by (engine, status) (rate(octoconv_job_outcomes_total[5m]))
+max by (queue, state) (octoconv_queue_depth{queue!="webhook"})
+```
+
+[Standalone k6 tests](STANDALONE-K6.md) provide a disposable local dashboard.
+
 ## Migration
 
 The in-repo image command is retired. The repository is `tileforge/octoconv-worker-image`. The capability is `octoconv.convert.image` version `1`.
@@ -371,7 +516,7 @@ The in-repo tectonic command is retired. The repository is `tileforge/octoconv-w
 
 The in-repo probe command is retired. The repository is `tileforge/octoconv-worker-probe`. The capability is `octoconv.sanitize.probe` version `1`. A claim presigns one source and two outputs: primary ordinal 0 and report ordinal 1 format json. This change does not approve the manifest.
 
-The Python operation is `octoconv.convert.imagepdf` version `1`, one PNG in and one single-page PDF out (assumption A6). No such repository exists. The proposed name, to be confirmed before Phase 85, is `tileforge/octoconv-worker-imagepdf` (assumption A2). This phase does not create the repository and does not pin Pillow, img2pdf, or any other library. The capability id does not depend on the repo name.
+The Python worker accepts only `octoconv.convert.imagepdf` version 1 with one PNG source and one primary PDF output. The API advertises this pair in both image format lists and PNG inspection results when approval is active, [admission is enabled](OPERATIONS.md#imagepdf-rollout) and the image budget fits the signed file lifetime. Without approval, the request returns HTTP 422 before upload. A repeat or a new workflow admission rechecks availability.
 
 The Phase 88 chain that does not need an archiver, a CAD feature, or a DAG is JPEG to PNG on the Go capability, then PNG to PDF on the Python capability. The Go input is `internal/convert/testdata/sanitize/exif_gps.jpg`. The Python single-step input is `internal/e2e/testdata/sample.png`. `png` to `png` is not a pair, so the chain cannot start from `sample.png`. The core binary stays unchanged when the new capability is attached: a catalog row, operator approval, and a separate deployment.
 
@@ -448,3 +593,30 @@ This phase adds no migration SQL, no worker process, no Python tree, and no chan
 | [negative/pull-unknown-field.json](worker-protocol/examples/negative/pull-unknown-field.json) | A pull request plus top-level `priority` `1` |
 
 The negative file is invalid. The core MUST answer HTTP 400 with `code` `unknown_field`. The same `priority` key inside `extensions` is ignored, not rejected. There is no sibling expected-response file.
+
+
+### Optional conversion previews
+
+On opted-in conversions only, `assignment.extensions.preview` carries
+`enabled`, `sizes` (ascending), `format`, optional `animated` and `links`.
+The HTTPS PUT links are scoped to this attempt. Upload each still to the
+link with the corresponding zero-based index. When requested, the last link
+is for the additional animated WebP. File requests carry no worker tokens.
+
+The original `outputs` and `artifacts` arrays are unchanged. Report successful
+uploads in `complete.extensions.previews` as a list of objects with `ordinal`
+(link index plus one), `sha256` and `byte_size`. Core validates each optional
+file against the stored request, digest and 8 MiB limit before publishing
+it alongside the primary output. Static files use PNG or lossless WebP.
+Motion files use 2–12 lossless WebP frames of 320 × 320 pixels at 167 ms
+per frame. Missing or invalid variants are omitted.
+
+The [shared worker module](../workerpreview) implements this extension.
+A worker without support may ignore the whole plan. The conversion remains
+a single job. CAD progressive drafts use their own endpoint and lifetime.
+
+### Optional CAD preview upload
+
+An authenticated v3 model worker may POST one `previewRequest` to `/worker/v1/attempts/{id}/preview` after entering render on a job with `progressive: true`. It supplies `protocol_version: 2` and a base64 `png` field. The decoded PNG is square, 256–512 pixels on each side and at most 180 KiB. The ordinary JSON request limit, session authentication and attempt token apply. The server chooses the key and expiration. Success returns the ordinary control response. This message does not count as progress or a completion artifact.
+
+An unavailable draft must not prevent a final draw. A lost lease or closed session still stops the worker. A current draft can be advertised on the authorized job event stream until the attempt ends or the draft expires. The temporary object expires after 60 seconds. Cleanup rotates failed deletions behind other expired drafts and keeps the reservation until the attempt ends. Deploy the new core before approving the new v3 manifest and worker. Omitted or disabled progressive mode never requires this endpoint.

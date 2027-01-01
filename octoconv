@@ -1,0 +1,383 @@
+#!/usr/bin/env python3
+"""Install or update a local OctoConv Standalone deployment."""
+
+import argparse
+import fcntl
+import json
+import os
+import re
+import runpy
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ORIGIN = "https://github.com/tileforge/octoconv.git"
+UI_ORIGIN = "https://github.com/tileforge/octoconv-ui.git"
+UI_COMPOSE = "compose.yaml:ui-source.yaml"
+ROOT = Path(__file__).resolve().parent
+DEPLOY = ROOT / "deploy/standalone"
+# Sockets are process-local. FreshClam rebuilds its signature cache.
+REGENERATED = {"issuer-socket", "renewal-socket", "antivirus-socket", "antivirus-db"}
+PERSISTENT = ("pgdata", "objects", "authority", "db-secret", "object-secret", "api-secret",
+              "tls-core", "tls-storage", "tls-archive")
+
+
+class InstallError(Exception):
+    pass
+
+
+def output(*args, cwd=ROOT):
+    return subprocess.check_output(args, cwd=cwd, text=True).strip()
+
+
+def compose(*args):
+    subprocess.run(["docker", "compose", *args], cwd=DEPLOY, check=True)
+
+
+def read_compose(*args):
+    return output("docker", "compose", *args, cwd=DEPLOY)
+
+
+def prefer_ui_source(args, state_path):
+    """Only change the default for a fresh, installer-managed UI."""
+    if args.command != "install" or state_path.exists() or (DEPLOY / ".env").exists():
+        return False
+    profiles = args.profiles if args.profiles is not None else os.environ.get("COMPOSE_PROFILES", "")
+    overrides = ("COMPOSE_FILE", "COMPOSE_ENV_FILES", "OCTOCONV_UI_IMAGE", "COMPOSE_PATH_SEPARATOR")
+    if "ui" not in profiles.split(",") or any(os.environ.get(key) for key in overrides):
+        return False
+    # Direct Compose users may have durable resources without an installer
+    # state file or .env. Check before persisting a new source preference.
+    model = json.loads(read_compose("config", "--format", "json"))
+    return check_project(model, updating=False, fresh_only=True) is not None
+
+
+def settings(profiles, *, ui_source=False):
+    """Let Compose parse its own .env and file overlays. Never source the file."""
+    allowed = set(read_compose("config", "--profiles").splitlines()) | {"archive"}
+    env = DEPLOY / ".env"
+    if ui_source and "COMPOSE_PROFILES" in os.environ:
+        inherited = os.environ["COMPOSE_PROFILES"]
+        if "ui" not in inherited.split(","):
+            # Compose gives shell settings precedence over the new .env.
+            os.environ["COMPOSE_PROFILES"] = "ui," + inherited if inherited else "ui"
+    if ui_source and not env.exists():
+        if os.environ.get("COMPOSE_PATH_SEPARATOR", ":") != ":":
+            raise InstallError("Unset COMPOSE_PATH_SEPARATOR before a new --ui-source install.")
+        if os.environ.get("COMPOSE_FILE") or os.environ.get("OCTOCONV_UI_IMAGE"):
+            raise InstallError("Unset COMPOSE_FILE and OCTOCONV_UI_IMAGE before a new --ui-source install.")
+        if profiles is None:
+            profiles = os.environ.get("COMPOSE_PROFILES") or "ui"
+    if ui_source and profiles is not None and "ui" not in profiles.split(","):
+        profiles = "ui," + profiles
+    requested = []
+    if profiles is not None:
+        requested = profiles.split(",")
+        if not requested or any(p not in allowed for p in requested):
+            raise InstallError("Choose comma-separated profiles from " + ", ".join(sorted(allowed)))
+        if "COMPOSE_PROFILES" in os.environ and os.environ["COMPOSE_PROFILES"] != profiles:
+            raise InstallError("Unset COMPOSE_PROFILES before using --profiles.")
+        if not env.exists():
+            with open(env, "x", opener=lambda path, flags: os.open(path, flags, 0o600)) as file:
+                file.write(f"COMPOSE_PROFILES={profiles}\n")
+                if ui_source:
+                    file.write(f"COMPOSE_FILE={UI_COMPOSE}\n")
+    model = json.loads(read_compose("config", "--format", "json"))
+    services = model["services"]
+    if not {"bootstrap", "configure", "core", "archive", "storage", "postgres", "renew"} <= services.keys():
+        raise InstallError("Expected the Standalone Compose project. Check COMPOSE_FILE.")
+    enabled = services["core"]["environment"]["WORKER_PROFILES"]
+    names = {p.strip() for p in enabled.split(",") if p.strip()}
+    if not names <= allowed:
+        raise InstallError("Unknown profiles in COMPOSE_PROFILES: " + ", ".join(sorted(names - allowed)))
+    if profiles is not None and names != set(requested):
+        raise InstallError("Existing profiles differ. Edit deploy/standalone/.env explicitly.")
+    if ui_source and not source_revision(services):
+        raise InstallError("Enable the ui profile and add ui-source.yaml to COMPOSE_FILE in "
+                           "deploy/standalone/.env. Existing settings were preserved.")
+    return model
+
+
+def source_revision(services):
+    ui = services.get("ui", {})
+    labels = ui.get("labels") or {}
+    if labels.get("io.octoconv.ui-source") != "true":
+        return None
+    if labels.get("io.octoconv.ui-image-override"):
+        raise InstallError("Remove OCTOCONV_UI_IMAGE before using the UI source overlay.")
+    match = re.fullmatch(r"localhost/octoconv-ui:git-([0-9a-f]{40})", ui.get("image", ""))
+    if not match or ui.get("build") or ui.get("pull_policy") != "never":
+        raise InstallError("Invalid UI source overlay. Check the pinned image and pull policy.")
+    return match.group(1)
+
+
+def local_ui_matches(record):
+    """Only reuse the image ID recorded after a successful local deployment."""
+    try:
+        actual = output("docker", "image", "inspect", "--format", "{{.Id}}", record["image"])
+    except subprocess.CalledProcessError:
+        return False
+    return bool(actual) and actual == record.get("id")
+
+
+def ui_pair(services):
+    """An older source overlay can still be used with its original labels."""
+    labels = services["ui"].get("labels") or {}
+    version = labels.get("io.octoconv.ui-version")
+    core = labels.get("io.octoconv.tested-core")
+    if version is None and core is None:
+        return None
+    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", version or "") or not re.fullmatch(r"[0-9a-f]{40}", core or ""):
+        raise InstallError("Incomplete UI version or tested Core revision in ui-source.yaml.")
+    return {"version": version, "core": core}
+
+
+def check_ui_pair(pair, package, lock, tested):
+    if not all(isinstance(doc, dict) for doc in (package, lock, tested)):
+        raise InstallError("Expected UI package, lock and Core fixture metadata.")
+    version = pair["version"][1:]
+    if (package.get("version") != version or lock.get("version") != version
+            or lock.get("packages", {}).get("", {}).get("version") != version
+            or tested.get("revision") != pair["core"]):
+        raise InstallError("The UI version or tested Core revision does not match the pinned source.")
+
+
+def build_ui(services, previous=None):
+    revision = source_revision(services)
+    if not revision:
+        return
+    image = services["ui"]["image"]
+    pair = ui_pair(services)
+    if previous and previous.get("pair") == pair and previous.get("image") == image and local_ui_matches(previous):
+        print(f"Reusing local OctoConv UI from {revision}", flush=True)
+        return previous
+    return compile_ui(image, revision, pair)
+
+
+def compile_ui(image, revision, pair=None):
+    print(f"Building OctoConv UI from {revision}", flush=True)
+    env = os.environ.copy()
+    # Do not let a Git hook's repository selection override -C or init.
+    # Preserve the host's credential helper, askpass and SSH configuration.
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+                 "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
+                 "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE", "GIT_PREFIX", "GIT_QUARANTINE_PATH",
+                 "GIT_IMPLICIT_WORK_TREE", "GIT_REPLACE_REF_BASE"):
+        env.pop(name, None)
+    with tempfile.TemporaryDirectory(prefix="octoconv-ui-") as temp:
+        repo = Path(temp) / "repo"
+        local = os.environ.get("OCTOCONV_UI_REPO")
+        if local:
+            repo = Path(local).expanduser().resolve(strict=True)
+        else:
+            subprocess.run(["git", "init", "--quiet", "--bare", repo], check=True, env=env)
+            subprocess.run(["git", "-C", repo, "fetch", "--no-tags", "--depth=1", UI_ORIGIN, revision],
+                           check=True, env=env)
+        # Keep Git credentials, the checkout's .env and untracked files out
+        # of Docker. Never fall back to HEAD when the pin is missing.
+        git = ["git", "--no-replace-objects", "-C", repo]
+        pin = subprocess.run([*git, "rev-parse", "--verify", "--quiet", revision + "^{commit}"],
+                             env=env, text=True, stdout=subprocess.PIPE)
+        if pin.returncode or pin.stdout.strip() != revision:
+            raise InstallError(f"Missing UI revision {revision}. Fetch it in OCTOCONV_UI_REPO or unset the variable.")
+        labels = ["--label", f"org.opencontainers.image.revision={revision}"]
+        if pair:
+            def read_json(path):
+                raw = subprocess.check_output([*git, "show", revision + ":" + path], env=env)
+                return json.loads(raw)
+            check_ui_pair(pair, read_json("package.json"), read_json("package-lock.json"),
+                          read_json("e2e/standalone.lock.json"))
+            labels += ["--label", f"org.opencontainers.image.version={pair['version']}",
+                       "--label", f"io.octoconv.core.revision={pair['core']}",
+                       "--label", "org.opencontainers.image.source=https://github.com/tileforge/octoconv-ui"]
+        iid = Path(temp) / "image-id"
+        with tempfile.TemporaryFile(dir=temp) as archive:
+            subprocess.run([*git, "archive", "--format=tar", revision], stdout=archive, check=True, env=env)
+            archive.seek(0)
+            subprocess.run(["docker", "build", *labels,
+                            "--tag", image, "--iidfile", iid, "-"], stdin=archive, check=True)
+        return {"image": image, "id": iid.read_text().strip(), "pair": pair}
+
+
+def check_project(model, *, updating, previous=None, fresh_only=False):
+    """Avoid adopting a different checkout or silently bootstrapping empty volumes."""
+    project = model["name"]
+    owners = output("docker", "ps", "-a", "--filter", f"label=com.docker.compose.project={project}",
+                    "--format", '{{.Label "com.docker.compose.project.working_dir"}}')
+    if any(Path(directory).resolve() != DEPLOY for directory in owners.splitlines()):
+        raise InstallError(f"Compose project {project} belongs to another installation.")
+    # Include optional identities and remote enrollment grants.
+    names = {key: value["name"] for key, value in model["volumes"].items()
+             if key not in REGENERATED}
+    known = previous["volumes"] if previous is not None else {}
+    if previous is not None and previous["project"] != project:
+        raise InstallError("Compose project name changed. Restore the original installation settings.")
+    for key in names.keys() & known.keys():
+        if names[key] != known[key]:
+            raise InstallError(f"Volume name changed for {key}. Restore the original mapping.")
+    required = {names[key] for key in PERSISTENT}
+    if previous is None:
+        # A first update of an existing remote installation has no saved state.
+        required.update(names[key] for key in ("invitations", "tls-enroll") if key in names)
+    else:
+        required.update(names[key] for key in names.keys() & known.keys())
+    existing = set(output("docker", "volume", "ls", "--format", "{{.Name}}").splitlines())
+    if fresh_only and (owners or set(names.values()) & existing):
+        return None
+    if updating or previous is not None or set(names.values()) & existing:
+        missing = required - existing
+        if missing:
+            raise InstallError("Missing Standalone volumes: " + ", ".join(sorted(missing)) +
+                               ". Check the Docker context or restore the complete backup.")
+    return {"project": project, "volumes": {**known, **names}}
+
+
+def save_target(path, target):
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(target, sort_keys=True) + "\n")
+    temporary.replace(path)
+
+
+def workers():
+    return json.loads(read_compose("exec", "-T", "core", "octoconv", "worker", "list", "--json"))
+
+
+def check_idle():
+    if read_compose("ps", "--status", "running", "-q", "core"):
+        if any(row["active_attempts"] > 0 for row in workers()):
+            raise InstallError("Workers still have active attempts. Wait for them to finish and retry.")
+
+
+def update_checkout():
+    if output("git", "branch", "--show-current") != "main":
+        raise InstallError("Update requires a dedicated main checkout.")
+    if output("git", "status", "--porcelain", "--untracked-files=no"):
+        raise InstallError("Tracked files have local changes. Update stopped.")
+    subprocess.run(["git", "fetch", "--no-tags", "origin", "refs/heads/main"], cwd=ROOT, check=True)
+    target = output("git", "rev-parse", "--verify", "FETCH_HEAD^{commit}")
+    if output("git", "ls-tree", target, "--", "deploy/standalone/.env"):
+        raise InstallError("The incoming revision tracks the local settings file.")
+    if subprocess.run(["git", "merge-base", "--is-ancestor", "HEAD", target], cwd=ROOT).returncode:
+        raise InstallError("Local main cannot fast-forward to origin/main. No changes applied.")
+    subprocess.run(["git", "merge", "--ff-only", "--no-overwrite-ignore", target], cwd=ROOT, check=True)
+
+
+def wait_workers(services, timeout):
+    # Compose v2 can emit an explicit null for an inherited entrypoint.
+    required = {name for name, service in services.items()
+                if (service.get("entrypoint") or [])[:3] == ["/bin/sh", "/launcher", "worker"]}
+    if "archive" not in required:
+        raise InstallError("Cannot identify the Standalone Archive worker in the Compose model.")
+    deadline = time.monotonic() + timeout
+    # A predecessor may stay listed as ready for 30 seconds after exit.
+    initial = {s["session_id"]: s["last_heartbeat_at"] for row in workers() for s in row["sessions"]}
+    while True:
+        ready = {row["role"] for row in workers()
+                 if row["dispatch"] in ("enabled", "disabled")
+                 and any(s["state"] == "ready" and s["last_heartbeat_at"]
+                         and s["last_heartbeat_at"] != initial.get(s["session_id"])
+                         for s in row["sessions"])}
+        pending = required - ready
+        if not pending:
+            return
+        if time.monotonic() >= deadline:
+            raise InstallError("No ready session for " + ", ".join(sorted(pending)) +
+                               ". Check the worker logs in deploy/standalone.")
+        time.sleep(2)
+
+
+def deploy(args, state_path, report=lambda phase: None):
+    if state_path.with_suffix(".restore").exists():
+        raise InstallError("Incomplete restore. Inspect the recovery checkout before starting Standalone.")
+    compose("version")
+    model = settings(args.profiles, ui_source=args.ui_source or prefer_ui_source(args, state_path))
+    updating = args.command == "update"
+    previous = json.loads(state_path.read_text()) if state_path.exists() else None
+    target = check_project(model, updating=updating, previous=previous)
+    if updating:
+        check_idle()
+        # Persist the original binding before Git can advance. A retry must
+        # not silently accept the new checkout's project or volume names.
+        if previous is None:
+            save_target(state_path, target)
+            previous = target
+        update_checkout()
+        model = settings(None)
+        target = check_project(model, updating=True, previous=previous)
+
+    # Finish downloads and compilation before Compose can replace a running service.
+    report("ui")
+    ui = build_ui(model["services"], (previous or {}).get("ui_image"))
+    report("images")
+    compose("pull", "--policy", "missing", "--ignore-buildable")
+    compose("build")
+    check_idle()
+    if ui:
+        if not local_ui_matches(ui):
+            raise InstallError("Local UI image changed during deployment. Retry the install.")
+        target["ui_image"] = ui
+    report("services")
+    compose("up", "-d", "--wait", "--wait-timeout", str(args.timeout), "--no-build", "--pull", "never")
+    save_target(state_path, target)
+    report("workers")
+    wait_workers(model["services"], args.timeout)
+    if args.command == "setup":
+        return read_compose("port", "ui", "8080")
+    print("API  http://" + read_compose("port", "core", "8090"))
+    if "ui" in model["services"]:
+        print("UI   http://" + read_compose("port", "ui", "8080"))
+    print("Create a client from deploy/standalone with")
+    print("  docker compose exec -T core /bin/sh /launcher clients create demo")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=["install", "update", "status", "setup", "manage-workers"])
+    parser.add_argument("--no-browser", action="store_true", help="print the local setup link without opening it")
+    parser.add_argument("--profiles", help="initial comma-separated selection, e.g. ui,image,cad")
+    parser.add_argument("--ui-source", action="store_true", help="install with a locally built, pinned UI")
+    parser.add_argument("--timeout", type=int, default=240, help="seconds per readiness check")
+    args = parser.parse_args()
+    if args.no_browser and args.command != "setup":
+        parser.error("--no-browser requires setup.")
+    if args.ui_source and args.command != "install":
+        parser.error("--ui-source is only valid on install. Update uses the existing configuration.")
+    if args.timeout <= 0 or (args.profiles is not None and args.command != "install"):
+        parser.error("Use a positive timeout and specify --profiles only on install.")
+    if __file__ == "<stdin>":
+        if args.command not in ("install", "setup"):
+            parser.error("Run update and status from the installed checkout.")
+        subprocess.run(["git", "clone", "--branch", "main", "--depth=1", ORIGIN, "octoconv"], check=True)
+        os.execv(sys.executable, [sys.executable, "-I", "octoconv/octoconv", *sys.argv[1:]])
+    if not (DEPLOY / "compose.yaml").is_file():
+        raise InstallError("Run this command from the OctoConv checkout.")
+    if args.command == "status":
+        compose("ps", "-a")
+        compose("exec", "-T", "core", "octoconv", "worker", "list")
+        return
+
+    lock_path = ROOT / output("git", "rev-parse", "--git-path", "octoconv-deploy.lock")
+    if args.command == "manage-workers":
+        manager = runpy.run_path(str(ROOT / "scripts" / "standalone_workers.py"))
+        manager["run"](sys.modules[__name__], lock_path, args.timeout)
+        return
+    with lock_path.open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise InstallError("Another install or update is already running.") from exc
+        state = lock_path.with_suffix(".json")
+        if args.command == "setup":
+            wizard = runpy.run_path(str(ROOT / "scripts" / "standalone_setup.py"))
+            wizard["run"](sys.modules[__name__], state, args)
+        else:
+            deploy(args, state)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (InstallError, OSError, subprocess.CalledProcessError, ValueError, KeyError) as error:
+        sys.exit(f"OctoConv: {error}")

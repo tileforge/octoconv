@@ -1029,16 +1029,40 @@ func archiveMultipart(
 	return &buf, writer.FormDataContentType()
 }
 
-func archiveMatch() workerproto.Match {
+func archiveMatch(t *testing.T) workerproto.Match {
+	t.Helper()
+	return manifestMatch(t, "../../docs/worker-protocol/examples/positive/manifest-archive-zip.json")
+}
+
+func manifestMatch(t *testing.T, path string) workerproto.Match {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Capabilities []struct {
+			ID              string          `json:"id"`
+			Version         int             `json:"version"`
+			ClientOperation string          `json:"client_operation"`
+			ParameterSchema json.RawMessage `json:"parameter_schema"`
+			Legacy          struct {
+				Operation string `json:"operation"`
+				Engine    string `json:"engine"`
+			} `json:"legacy"`
+		} `json:"capabilities"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Capabilities) != 1 {
+		t.Fatalf("%s: expected one capability", path)
+	}
+	c := doc.Capabilities[0]
 	return workerproto.Match{
-		CapabilityID:      "octoconv.archive.zip",
-		CapabilityVersion: 1,
-		ClientOperation:   convert.OperationArchive,
-		LegacyOperation:   convert.OperationArchive,
-		LegacyEngine:      convert.EngineArchive,
-		ParameterSchema: []byte(`{"type":"object","required":["paths"],` +
-			`"properties":{"paths":{"type":"array","items":{"type":"string"}}},` +
-			`"additionalProperties":false}`),
+		CapabilityID: c.ID, CapabilityVersion: c.Version,
+		ClientOperation: c.ClientOperation, ParameterSchema: c.ParameterSchema,
+		LegacyOperation: c.Legacy.Operation, LegacyEngine: c.Legacy.Engine,
 	}
 }
 
@@ -1079,6 +1103,9 @@ func assertArchiveRefused(
 
 func storedPaths(t *testing.T, opts map[string]any) []string {
 	t.Helper()
+	if err := workerproto.ValidateParameters(archiveMatch(t).ParameterSchema, opts); err != nil {
+		t.Fatalf("archive paths: %v", err)
+	}
 	raw, ok := opts["paths"].([]string)
 	if !ok {
 		t.Fatalf("paths = %#v", opts["paths"])
@@ -1104,7 +1131,7 @@ func TestCreateJob_ArchivePacksRelativePaths(t *testing.T) {
 	store := &fakeStorage{}
 	q := &fakeQueue{}
 	srv, _ := newTestServer(repo, store, q)
-	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch()})
+	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch(t)})
 	rec := postArchive(t, srv, "zip", "", "", paths, true, files)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("status = %d, want 202; body=%s", rec.Code, rec.Body.String())
@@ -1149,7 +1176,7 @@ func TestCreateJob_ArchivePacksRelativePaths(t *testing.T) {
 		store := &fakeStorage{}
 		q := &fakeQueue{}
 		srv, _ := newTestServer(repo, store, q)
-		srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch()})
+		srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch(t)})
 		rec := postArchive(
 			t,
 			srv,
@@ -1184,7 +1211,7 @@ func TestCreateJob_ArchiveZipDoesNotEnterExtraction(t *testing.T) {
 	store := &fakeStorage{}
 	q := &fakeQueue{}
 	srv, _ := newTestServer(repo, store, q)
-	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch()})
+	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch(t)})
 	rec := postArchive(t, srv, "zip", "", "", []string{"docs/bundle.zip"}, true, []archiveUpload{
 		{name: "bundle.zip", body: zipBody},
 	})
@@ -1234,7 +1261,7 @@ func TestCreateJob_ArchiveZeroPathsStoresRootNames(t *testing.T) {
 	store := &fakeStorage{}
 	q := &fakeQueue{}
 	srv, _ := newTestServer(repo, store, q)
-	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch()})
+	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch(t)})
 	rec := postArchive(t, srv, "zip", "", "", nil, false, []archiveUpload{
 		{name: "nested/a.txt", body: []byte("alpha")},
 		{name: "b.txt", body: []byte("beta")},
@@ -1258,7 +1285,7 @@ func TestCreateJob_ArchiveZeroPathsStoresRootNames(t *testing.T) {
 		store := &fakeStorage{}
 		q := &fakeQueue{}
 		srv, _ := newTestServer(repo, store, q)
-		srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch()})
+		srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch(t)})
 		rec := postArchive(t, srv, "zip", "", "", nil, false, []archiveUpload{{name: "notes.txt", body: []byte("n")}})
 		if rec.Code != http.StatusAccepted {
 			t.Fatalf("status = %d, want 202; body=%s", rec.Code, rec.Body.String())
@@ -1275,7 +1302,7 @@ func TestCreateJob_ArchiveTooManyFilesRefusesBeforeUpload(t *testing.T) {
 	store := &fakeStorage{}
 	q := &fakeQueue{}
 	srv, _ := newTestServer(repo, store, q)
-	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch()})
+	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch(t)})
 	rec := postArchive(t, srv, "zip", "", "", nil, false, archiveNamedUploads(jobs.MaxInputParts+1))
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("status = %d, want 422; body=%s", rec.Code, rec.Body.String())
@@ -1289,7 +1316,7 @@ func TestCreateJob_ArchiveTooManyFilesRefusesBeforeUpload(t *testing.T) {
 	store = &fakeStorage{}
 	q = &fakeQueue{}
 	srv, _ = newTestServer(repo, store, q)
-	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch()})
+	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch(t)})
 	rec = postArchive(t, srv, "zip", "", "", nil, false, archiveNamedUploads(jobs.MaxInputParts))
 	if rec.Code != http.StatusAccepted || store.uploadCalls != jobs.MaxInputParts || repo.created == nil {
 		t.Fatalf("status=%d uploads=%d created=%v body=%s", rec.Code, store.uploadCalls, repo.created != nil, rec.Body.String())
@@ -1310,7 +1337,7 @@ func TestCreateJob_ArchiveByteCeilingRefusesBeforeUpload(t *testing.T) {
 			store := &fakeStorage{}
 			q := &fakeQueue{}
 			srv, _ := newTestServer(repo, store, q)
-			srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch()})
+			srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch(t)})
 			headers := make([]*multipart.FileHeader, len(tc.sizes))
 			for i, size := range tc.sizes {
 				headers[i] = &multipart.FileHeader{
@@ -1349,7 +1376,7 @@ func callArchiveCreate(t *testing.T, srv *Server, headers []*multipart.FileHeade
 		File:  map[string][]*multipart.FileHeader{formFieldFile: headers},
 	}
 	rec := httptest.NewRecorder()
-	srv.createArchiveJob(rec, req, "corr-archive-ceiling")
+	srv.createArchiveJob(rec, req, &admittedJob{}, "corr-archive-ceiling")
 	return rec
 }
 
@@ -1439,7 +1466,7 @@ func TestCreateJob_ArchiveRefusesPathRulesBeforeUpload(t *testing.T) {
 			q := &fakeQueue{}
 			srv, _ := newTestServer(repo, store, q)
 			if tc.catalog {
-				srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch()})
+				srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch(t)})
 			}
 			rec := postArchive(t, srv, tc.target, tc.opts, tc.preset, tc.paths, tc.sendPaths, tc.files)
 			assertArchiveRefused(t, rec, repo, store, q, tc.code)
@@ -5784,7 +5811,7 @@ func TestCreateJob_ExtractionStoresPairUnderArchiveCapability(t *testing.T) {
 	srv.SetCapabilityCatalog(&fakeCatalog{
 		allow: func(operation, source, target string) (workerproto.Match, bool) {
 			if operation == convert.OperationArchive && source == "files" && target == "zip" {
-				return archiveMatch(), true
+				return archiveMatch(t), true
 			}
 			if operation == convert.OperationConvert && source == "png" && target == "webp" {
 				return workerproto.Match{
@@ -5799,7 +5826,13 @@ func TestCreateJob_ExtractionStoresPairUnderArchiveCapability(t *testing.T) {
 			return workerproto.Match{}, false
 		},
 	})
-	body, ct := multipartExtraction(t, "docs/photo.zip", "png", "webp", bareZipFixture(t))
+	var members bytes.Buffer
+	zw := zip.NewWriter(&members)
+	mustWriteZipEntry(t, zw, "docs/photo.png", string(pngBytesFixture()))
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	body, ct := multipartExtraction(t, "docs/photo.zip", "png", "webp", members.Bytes())
 	req := authed(httptest.NewRequest(http.MethodPost, "/v1/jobs", body))
 	req.Header.Set("Content-Type", ct)
 	rec := httptest.NewRecorder()
@@ -5819,7 +5852,7 @@ func TestCreateJob_ExtractionStoresPairUnderArchiveCapability(t *testing.T) {
 	if repo.created.SourceFormat != "png" || repo.created.TargetFormat != "webp" {
 		t.Fatalf("formats = %s -> %s", repo.created.SourceFormat, repo.created.TargetFormat)
 	}
-	if repo.created.CapabilityID != "octoconv.archive.zip" || repo.created.DispatchOwner != "protocol" {
+	if repo.created.CapabilityID != "octoconv.archive.zip" || repo.created.CapabilityVersion != 1 || repo.created.DispatchOwner != "protocol" {
 		t.Fatalf("capability %q dispatch %q", repo.created.CapabilityID, repo.created.DispatchOwner)
 	}
 	if repo.created.ProtocolAttemptBudget != 240*time.Second {
@@ -5831,6 +5864,11 @@ func TestCreateJob_ExtractionStoresPairUnderArchiveCapability(t *testing.T) {
 	ex, ok := repo.created.Opts["archive_extraction"].(map[string]any)
 	if !ok {
 		t.Fatalf("options %#v", repo.created.Opts)
+	}
+	// The scheduler fills member names at claim time, after reading the ZIP.
+	entries, ok := ex["entries"].([]any)
+	if !ok || len(entries) != 0 || ex["next"] != 0 || len(repo.created.Inputs) != 1 || repo.created.Inputs[0].Format != "zip" {
+		t.Fatalf("queued extraction %#v, inputs %#v", ex, repo.created.Inputs)
 	}
 	if ex["phase"] != "unpack" || ex["source"] != "png" || ex["target"] != "webp" || ex["operation"] != convert.OperationConvert {
 		t.Fatalf("extraction %#v", ex)
@@ -5850,7 +5888,7 @@ func TestCreateJob_ExtractionRejectsArchiveEngineCeiling(t *testing.T) {
 	srv.SetCapabilityCatalog(&fakeCatalog{
 		allow: func(operation, source, target string) (workerproto.Match, bool) {
 			if operation == convert.OperationArchive && source == "files" && target == "zip" {
-				return archiveMatch(), true
+				return archiveMatch(t), true
 			}
 			if operation == convert.OperationConvert && source == "png" && target == "webp" {
 				return workerproto.Match{
@@ -5904,12 +5942,12 @@ func multipartExtraction(t *testing.T, filename, source, target string, data []b
 	return &b, w.FormDataContentType()
 }
 
-func extractionPairCatalog() *fakeCatalog {
+func extractionPairCatalog(t *testing.T) *fakeCatalog {
 	return &fakeCatalog{
 		allow: func(operation, source, target string) (workerproto.Match, bool) {
 			switch {
 			case operation == convert.OperationArchive && source == "files" && target == "zip":
-				return archiveMatch(), true
+				return archiveMatch(t), true
 			case operation == convert.OperationConvert && source == "png" && target == "webp":
 				return workerproto.Match{
 					CapabilityID:      "octoconv.convert.image",
@@ -6003,7 +6041,7 @@ func TestCreateJob_ExtractionRefusesPresetOptsExtraFileAndNonZip(t *testing.T) {
 		repo := &fakeRepo{}
 		store := &fakeStorage{}
 		srv, _ := newTestServer(repo, store, &fakeQueue{})
-		srv.SetCapabilityCatalog(extractionPairCatalog())
+		srv.SetCapabilityCatalog(extractionPairCatalog(t))
 		rec := postExtraction(t, srv, "in.zip", "png", "webp", zipBody, map[string]string{"preset": "web"}, 1)
 		assertNoExtractionUpload(t, rec, repo, store, errcode.InvalidRequest)
 	})
@@ -6012,7 +6050,7 @@ func TestCreateJob_ExtractionRefusesPresetOptsExtraFileAndNonZip(t *testing.T) {
 		repo := &fakeRepo{}
 		store := &fakeStorage{}
 		srv, _ := newTestServer(repo, store, &fakeQueue{})
-		srv.SetCapabilityCatalog(extractionPairCatalog())
+		srv.SetCapabilityCatalog(extractionPairCatalog(t))
 		rec := postExtraction(t, srv, "in.zip", "png", "webp", zipBody, map[string]string{"opts": `{"pdf_profile":"pdf/a-2b"}`}, 1)
 		assertNoExtractionUpload(t, rec, repo, store, errcode.OptsNotApplicable)
 		if !bytes.Contains(rec.Body.Bytes(), []byte("opts not applicable to this conversion")) {
@@ -6027,7 +6065,7 @@ func TestCreateJob_ExtractionRefusesPresetOptsExtraFileAndNonZip(t *testing.T) {
 		repo := &fakeRepo{}
 		store := &fakeStorage{}
 		srv, _ := newTestServer(repo, store, &fakeQueue{})
-		srv.SetCapabilityCatalog(extractionPairCatalog())
+		srv.SetCapabilityCatalog(extractionPairCatalog(t))
 		rec := postExtraction(t, srv, "in.zip", "docx", "pdf", zipBody, map[string]string{"opts": `{"pdf_profile":"pdf/a-2b"}`}, 1)
 		assertNoExtractionUpload(t, rec, repo, store, errcode.InvalidOptions)
 		if !bytes.Contains(rec.Body.Bytes(), []byte("invalid opts")) {
@@ -6040,7 +6078,7 @@ func TestCreateJob_ExtractionRefusesPresetOptsExtraFileAndNonZip(t *testing.T) {
 			repo := &fakeRepo{}
 			store := &fakeStorage{}
 			srv, _ := newTestServer(repo, store, &fakeQueue{})
-			srv.SetCapabilityCatalog(extractionPairCatalog())
+			srv.SetCapabilityCatalog(extractionPairCatalog(t))
 			fields := map[string]string{}
 			if opts != "" {
 				fields["opts"] = opts
@@ -6067,7 +6105,7 @@ func TestCreateJob_ExtractionRefusesPresetOptsExtraFileAndNonZip(t *testing.T) {
 		repo := &fakeRepo{}
 		store := &fakeStorage{}
 		srv, _ := newTestServer(repo, store, &fakeQueue{})
-		srv.SetCapabilityCatalog(extractionPairCatalog())
+		srv.SetCapabilityCatalog(extractionPairCatalog(t))
 		rec := postExtraction(t, srv, "in.zip", "png", "webp", zipBody, nil, 2)
 		assertNoExtractionUpload(t, rec, repo, store, errcode.InvalidRequest)
 	})
@@ -6076,7 +6114,7 @@ func TestCreateJob_ExtractionRefusesPresetOptsExtraFileAndNonZip(t *testing.T) {
 		repo := &fakeRepo{}
 		store := &fakeStorage{}
 		srv, _ := newTestServer(repo, store, &fakeQueue{})
-		srv.SetCapabilityCatalog(extractionPairCatalog())
+		srv.SetCapabilityCatalog(extractionPairCatalog(t))
 		rec := postExtraction(t, srv, "in.png", "png", "webp", pngBytesFixture(), nil, 1)
 		assertNoExtractionUpload(t, rec, repo, store, errcode.InvalidRequest)
 	})
@@ -6086,7 +6124,7 @@ func TestCreateJob_ArchiveRefusesSource(t *testing.T) {
 	repo := &fakeRepo{}
 	store := &fakeStorage{}
 	srv, _ := newTestServer(repo, store, &fakeQueue{})
-	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch()})
+	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch(t)})
 	var b bytes.Buffer
 	w := multipart.NewWriter(&b)
 	if err := w.WriteField("operation", "archive"); err != nil {
@@ -6140,7 +6178,7 @@ func TestCreateJob_ExtractionDeadlineSumRefusesOverLinkCap(t *testing.T) {
 		repo := &fakeRepo{}
 		store := &fakeStorage{}
 		srv, _ := newTestServer(repo, store, &fakeQueue{})
-		srv.SetCapabilityCatalog(extractionPairCatalog())
+		srv.SetCapabilityCatalog(extractionPairCatalog(t))
 		rec := postExtraction(t, srv, "in.zip", "png", "webp", buf.Bytes(), nil, 1)
 		if rec.Code != http.StatusAccepted {
 			t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
@@ -6154,7 +6192,7 @@ func TestCreateJob_ExtractionDeadlineSumRefusesOverLinkCap(t *testing.T) {
 		repo := &fakeRepo{}
 		store := &fakeStorage{}
 		srv, _ := newTestServer(repo, store, &fakeQueue{})
-		srv.SetCapabilityCatalog(extractionPairCatalog())
+		srv.SetCapabilityCatalog(extractionPairCatalog(t))
 		srv.engineTimeouts[convert.EngineImage] = time.Duration(workerproto.FileLinkMaxTTLSeconds)*time.Second - 119*time.Second
 		rec := postExtraction(t, srv, "in.zip", "png", "webp", bareZipFixture(t), nil, 1)
 		assertNoExtractionUpload(t, rec, repo, store, errcode.UnsupportedConversion)
@@ -6164,7 +6202,7 @@ func TestCreateJob_ExtractionDeadlineSumRefusesOverLinkCap(t *testing.T) {
 		repo := &fakeRepo{}
 		store := &fakeStorage{}
 		srv, _ := newTestServer(repo, store, &fakeQueue{})
-		srv.SetCapabilityCatalog(extractionPairCatalog())
+		srv.SetCapabilityCatalog(extractionPairCatalog(t))
 		srv.engineTimeouts[convert.EngineImage] = time.Duration(workerproto.FileLinkMaxTTLSeconds)*time.Second - 120*time.Second
 		rec := postExtraction(t, srv, "in.zip", "png", "webp", bareZipFixture(t), nil, 1)
 		if rec.Code != http.StatusAccepted || repo.created == nil {
@@ -6180,7 +6218,7 @@ func TestCreateJob_ExtractionDeadlineSumRefusesOverLinkCap(t *testing.T) {
 		repo := &fakeRepo{}
 		store := &fakeStorage{}
 		srv, _ := newTestServer(repo, store, &fakeQueue{})
-		srv.SetCapabilityCatalog(extractionPairCatalog())
+		srv.SetCapabilityCatalog(extractionPairCatalog(t))
 		rec := postExtraction(t, srv, "in.zip", "step", "stl", bareZipFixture(t), nil, 1)
 		assertNoExtractionUpload(t, rec, repo, store, errcode.UnsupportedConversion)
 	})
@@ -6189,7 +6227,7 @@ func TestCreateJob_ExtractionDeadlineSumRefusesOverLinkCap(t *testing.T) {
 		repo := &fakeRepo{}
 		store := &fakeStorage{}
 		srv, _ := newTestServer(repo, store, &fakeQueue{})
-		srv.SetCapabilityCatalog(extractionPairCatalog())
+		srv.SetCapabilityCatalog(extractionPairCatalog(t))
 		srv.engineTimeouts[convert.EngineCAD] = 100 * time.Second
 		rec := postExtraction(t, srv, "in.zip", "step", "stl", bareZipFixture(t), nil, 1)
 		if rec.Code != http.StatusAccepted || repo.created == nil {

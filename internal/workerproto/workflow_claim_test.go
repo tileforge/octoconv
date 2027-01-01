@@ -39,6 +39,11 @@ type chainEnv struct {
 
 func newChain(t *testing.T, size int64) chainEnv {
 	t.Helper()
+	return observedChain(t, size, nil)
+}
+
+func observedChain(t *testing.T, size int64, observe func(*uuid.UUID, string, string, time.Duration)) chainEnv {
+	t.Helper()
 	if os.Getenv("DATABASE_URL") == "" {
 		t.Fatal("DATABASE_URL must be set")
 	}
@@ -94,9 +99,12 @@ func newChain(t *testing.T, size int64) chainEnv {
 		t.Fatalf("insert input: %v", err)
 	}
 	ca, caKey := mintTestCA(t)
-	env.repo = NewRepo(pool)
 	env.jobs = jobs.NewRepo(pool)
-	env.addr = listenWorker(t, env.repo, ca, caKey)
+	env.jobs.SetProtocolObserver(observe)
+	env.repo = NewRepoWithJobs(pool, env.jobs)
+	env.addr = listenConfiguredWorker(t, env.repo, ca, caKey, func(h *Handler) {
+		h.jobsRepo = env.jobs
+	})
 	env.store = listenerStore(env.addr)
 	env.sessions[0], env.certs[0] = helloCapability(t, pool, env.addr, ca, caKey, workerA)
 	env.sessions[1], env.certs[1] = helloCapability(t, pool, env.addr, ca, caKey, workerB)

@@ -28,6 +28,7 @@ import (
 	"github.com/tileforge/octoconv/internal/jobs"
 	"github.com/tileforge/octoconv/internal/metrics"
 	"github.com/tileforge/octoconv/internal/presets"
+	"github.com/tileforge/octoconv/internal/workerproto"
 )
 
 // TestQuotaAdmission is the ROADMAP SC2 cross-entry-point admission proof
@@ -94,9 +95,19 @@ func TestQuotaAdmission(t *testing.T) {
 		if uploadsAfter-uploadsBefore != 1 {
 			t.Fatalf("upload count across both requests = %d, want exactly 1 (the second must be rejected before S3)", uploadsAfter-uploadsBefore)
 		}
-		enqueuesAfter := h.queue.count()
-		if enqueuesAfter-enqueuesBefore != 1 {
-			t.Fatalf("enqueue count across both requests = %d, want exactly 1", enqueuesAfter-enqueuesBefore)
+		if count := h.queue.count() - enqueuesBefore; count != 0 {
+			t.Fatalf("unexpected legacy enqueues for protocol work: %d", count)
+		}
+		var total, pinned int
+		if err := h.pool.QueryRow(t.Context(), `
+			SELECT count(*), count(*) FILTER (
+				WHERE status = 'queued' AND dispatch_owner = 'protocol'
+				  AND capability_id = 'octoconv.convert.image' AND capability_version = 1
+			) FROM jobs WHERE client_id = $1`, clientID).Scan(&total, &pinned); err != nil {
+			t.Fatal(err)
+		}
+		if total != 1 || pinned != 1 {
+			t.Fatalf("got %d jobs, %d pinned to the protocol worker, want one of each", total, pinned)
 		}
 	})
 
@@ -338,6 +349,21 @@ type quotaAdmissionHarness struct {
 	queue      *quotaCountingEnqueuer
 }
 
+// The image worker accepts work only through the protocol catalog. Match
+// just the conversion exercised here without changing shared approvals.
+type quotaImageCatalog struct{}
+
+func (quotaImageCatalog) Lookup(_ context.Context, operation, source, target string) (workerproto.Match, bool, error) {
+	if operation != "convert" || source != "png" || target != "webp" {
+		return workerproto.Match{}, false, nil
+	}
+	return workerproto.Match{
+		CapabilityID: "octoconv.convert.image", CapabilityVersion: 1,
+		ClientOperation: operation, LegacyOperation: operation, LegacyEngine: "image",
+		ParameterSchema: []byte("{}"),
+	}, true, nil
+}
+
 // newQuotaAdmissionHarness builds the harness described in the plan: connect
 // + migrate, provision auth, build the real API server with the real jobs
 // repository plus local counting stubs for Storage/Enqueuer, and serve it
@@ -382,6 +408,7 @@ func newQuotaAdmissionHarness(t *testing.T) *quotaAdmissionHarness {
 		},
 	)
 
+	apiSrv.SetCapabilityCatalog(quotaImageCatalog{})
 	srv := httptest.NewServer(apiSrv.Routes())
 	t.Cleanup(srv.Close)
 

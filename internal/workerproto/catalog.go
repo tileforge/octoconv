@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/tileforge/octoconv/internal/convert"
+	"github.com/tileforge/octoconv/internal/jobs"
 )
 
 // ErrCapabilityConflict is returned when another worker already owns the
@@ -40,6 +41,16 @@ var outputRoles = map[string]struct{}{
 // Repo is the Postgres catalog and session store.
 type Repo struct {
 	pool *pgxpool.Pool
+	jobs *jobs.Repo
+}
+
+// ImagePDFCapability identifies the native PNG-to-PDF worker. It has no
+// legacy mapping and must not extend other format pairs.
+const ImagePDFCapability = "octoconv.convert.imagepdf"
+
+// ImagePDFPair reports the only supported source and target for this capability.
+func ImagePDFPair(op, source, target string) bool {
+	return op == convert.OperationConvert && source == "png" && target == "pdf"
 }
 
 // Match is one approved operation, source format, and target format.
@@ -60,11 +71,26 @@ type CompareResult struct {
 
 // NewRepo returns a catalog repository for the given pool.
 func NewRepo(pool *pgxpool.Pool) *Repo {
-	return &Repo{pool: pool}
+	return NewRepoWithJobs(pool, jobs.NewRepo(pool))
 }
 
-// Approve is the only catalog insert. It stores the exact manifest bytes.
+// NewRepoWithJobs shares the configured job observers with revocation.
+func NewRepoWithJobs(pool *pgxpool.Pool, jobRepo *jobs.Repo) *Repo {
+	return &Repo{pool: pool, jobs: jobRepo}
+}
+
+// Approve stores the exact manifest bytes, replacing a previous approval.
 func (r *Repo) Approve(ctx context.Context, workerID uuid.UUID, fileBytes []byte) error {
+	return r.approve(ctx, workerID, fileBytes, false)
+}
+
+// ApproveInitial provisions a new identity. A repeated bootstrap can confirm
+// an existing approval but must never replace operator decisions.
+func (r *Repo) ApproveInitial(ctx context.Context, workerID uuid.UUID, fileBytes []byte) error {
+	return r.approve(ctx, workerID, fileBytes, true)
+}
+
+func (r *Repo) approve(ctx context.Context, workerID uuid.UUID, fileBytes []byte, initial bool) error {
 	if workerID == uuid.Nil {
 		return errors.New("approve manifest: worker id is required")
 	}
@@ -75,32 +101,55 @@ func (r *Repo) Approve(ctx context.Context, workerID uuid.UUID, fileBytes []byte
 	sum := sha256.Sum256(fileBytes)
 	digest := hex.EncodeToString(sum[:])
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO worker_identities (worker_id, manifest_sha256, manifest_bytes)
+		if initial {
+			tag, err := tx.Exec(ctx, `INSERT INTO worker_identities (worker_id, manifest_sha256, manifest_bytes)
+				VALUES ($1, $2, $3) ON CONFLICT (worker_id) DO NOTHING`, workerID, digest, fileBytes)
+			if err != nil {
+				return fmt.Errorf("insert identity: %w", err)
+			}
+			if tag.RowsAffected() == 0 {
+				var matches bool
+				err = tx.QueryRow(ctx, `SELECT EXISTS(
+					SELECT FROM worker_identities i JOIN worker_capabilities c USING(worker_id)
+					WHERE i.worker_id = $1 AND i.manifest_sha256 = $2 AND i.manifest_bytes = $3
+					  AND c.id = $4 AND c.version = $5
+				)`, workerID, digest, fileBytes, parsed.id, parsed.version).Scan(&matches)
+				if err != nil {
+					return err
+				}
+				if !matches {
+					return fmt.Errorf("worker %s: existing approval differs from bundled manifest", workerID)
+				}
+				return nil
+			}
+		} else {
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO worker_identities (worker_id, manifest_sha256, manifest_bytes)
 			VALUES ($1, $2, $3)
 			ON CONFLICT (worker_id) DO UPDATE
 			SET manifest_sha256 = EXCLUDED.manifest_sha256,
 			    manifest_bytes = EXCLUDED.manifest_bytes,
 			    approved_at = now()`,
-			workerID, digest, fileBytes); err != nil {
-			return fmt.Errorf("upsert identity: %w", err)
-		}
-		if _, err := tx.Exec(ctx, `
+				workerID, digest, fileBytes); err != nil {
+				return fmt.Errorf("upsert identity: %w", err)
+			}
+			if _, err := tx.Exec(ctx, `
 			DELETE FROM worker_capability_ports
 			WHERE (capability_id, capability_version) IN (
 				SELECT id, version FROM worker_capabilities WHERE worker_id = $1
 			)`, workerID); err != nil {
-			return fmt.Errorf("delete ports: %w", err)
-		}
-		if _, err := tx.Exec(ctx, `
+				return fmt.Errorf("delete ports: %w", err)
+			}
+			if _, err := tx.Exec(ctx, `
 			DELETE FROM worker_capability_formats
 			WHERE (capability_id, capability_version) IN (
 				SELECT id, version FROM worker_capabilities WHERE worker_id = $1
 			)`, workerID); err != nil {
-			return fmt.Errorf("delete formats: %w", err)
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM worker_capabilities WHERE worker_id = $1`, workerID); err != nil {
-			return fmt.Errorf("delete capability: %w", err)
+				return fmt.Errorf("delete formats: %w", err)
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM worker_capabilities WHERE worker_id = $1`, workerID); err != nil {
+				return fmt.Errorf("delete capability: %w", err)
+			}
 		}
 		var legacyOp, legacyEngine any
 		if parsed.hasLegacy {
@@ -142,6 +191,13 @@ func (r *Repo) Approve(ctx context.Context, workerID uuid.UUID, fileBytes []byte
 	})
 }
 
+// SetDispatch changes routing without granting trust or reversing revocation.
+func (r *Repo) SetDispatch(ctx context.Context, id uuid.UUID, enabled bool) error {
+	_, err := r.pool.Exec(ctx, `UPDATE worker_identities SET dispatch_enabled=$2
+        WHERE worker_id=$1 AND dispatch_enabled IS DISTINCT FROM $2`, id, enabled)
+	return err
+}
+
 // Lookup returns the single approved match for an operation and format pair.
 func (r *Repo) Lookup(ctx context.Context, operation, source, target string) (Match, bool, error) {
 	source = convert.NormalizeFormat(source)
@@ -154,7 +210,8 @@ func (r *Repo) Lookup(ctx context.Context, operation, source, target string) (Ma
 		FROM worker_capability_formats f
 		JOIN worker_capabilities c
 		  ON c.id = f.capability_id AND c.version = f.capability_version
-		WHERE f.client_operation = $1 AND f.source_format = $2 AND f.target_format = $3`,
+		JOIN worker_identities i ON i.worker_id = c.worker_id AND i.revoked_at IS NULL AND i.dispatch_enabled AND NOT i.operator_paused AND NOT i.installer_paused
+		WHERE f.client_operation = $1 AND f.source_format = $2 AND f.target_format = $3 AND `+OptionalReadySQL,
 		operation, source, target,
 	).Scan(
 		&match.WorkerID,
@@ -353,7 +410,8 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 	if err != nil {
 		return parsedManifest{}, err
 	}
-	if _, err := resolveParameterSchema(cap.ParameterSchema); err != nil {
+	schema, err := resolveParameterSchema(cap.ParameterSchema)
+	if err != nil {
 		return parsedManifest{}, fmt.Errorf("approve parameter schema: %w", err)
 	}
 	if len(cap.Formats) == 0 {
@@ -376,6 +434,133 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 		parsed.legacyOp = cap.Legacy.Operation
 		parsed.legacyEngine = cap.Legacy.Engine
 	}
+	data := IsDataCapability(parsed.id)
+	if data || IsDataOperation(parsed.clientOperation) || IsDataOperation(parsed.legacyOp) {
+		match := Match{CapabilityID: parsed.id, CapabilityVersion: parsed.version, ClientOperation: parsed.clientOperation, LegacyOperation: parsed.legacyOp, LegacyEngine: parsed.legacyEngine}
+		if !match.MatchesData(parsed.clientOperation) || len(inputs) != 1 || inputs[0].role != "source" || inputs[0].min != 1 || inputs[0].max != 1 ||
+			len(outputs) != 1 || outputs[0].role != "primary" || outputs[0].min != 1 || outputs[0].max != 1 ||
+			len(cap.Formats) != dataFormatCount(parsed.clientOperation, parsed.legacyEngine) || schema.Validate(map[string]any{}) != nil {
+			return parsedManifest{}, errors.New("approve manifest: invalid data operation")
+		}
+		examples := []map[string]any{{"language": "rus+eng"}, {"language": "eng+rus"}, {"language": "rus"}, {"language": "eng"}}
+		if parsed.clientOperation == OptimizeOperation {
+			examples = []map[string]any{{"mode": "lossless"}, {"mode": "lossy"}}
+			if parsed.legacyEngine == convert.EngineAV {
+				for _, level := range []string{"light", "balanced", "strong"} {
+					examples = append(examples, map[string]any{"mode": "lossy", "level": level})
+				}
+			}
+			if parsed.legacyEngine == convert.EngineImage {
+				examples = append(examples, map[string]any{"mode": "lossy", "quality": 1.0}, map[string]any{"mode": "lossy", "quality": 100.0})
+			}
+		} else if parsed.clientOperation == CutoutOperation {
+			examples = []map[string]any{{"background": "transparent"}, {"background": "white"}, {"background": "#07Ab69"}}
+		} else if parsed.clientOperation == DiagramOperation {
+			examples = []map[string]any{{"background": "white"}, {"background": "transparent"}, {"scale": 1.0}, {"scale": 2.0}, {"scale": 3.0}}
+		} else if parsed.clientOperation == TabularOperation {
+			examples = []map[string]any{{"sheet": "Data", "delimiter": "comma"}, {"delimiter": "semicolon"}, {"delimiter": "tab"}}
+		}
+		for _, example := range examples {
+			if schema.Validate(example) != nil {
+				return parsedManifest{}, errors.New("approve manifest: invalid data options")
+			}
+		}
+	}
+	drawing := parsed.id == DrawingCapability
+	if drawing || parsed.clientOperation == DrawingOperation || parsed.legacyOp == DrawingOperation {
+		match := Match{CapabilityID: parsed.id, CapabilityVersion: parsed.version, ClientOperation: parsed.clientOperation, LegacyOperation: parsed.legacyOp, LegacyEngine: parsed.legacyEngine}
+		if !match.MatchesDrawing() || len(inputs) != 1 || inputs[0].role != "source" || inputs[0].min != 1 || inputs[0].max != 1 ||
+			len(outputs) != 2 || outputs[0].role != "primary" || outputs[1].role != "report" ||
+			outputs[0].min != 1 || outputs[0].max != 1 || outputs[1].min != 1 || outputs[1].max != 1 ||
+			len(cap.Formats) != 6 || schema.Validate(map[string]any{}) != nil ||
+			schema.Validate(map[string]any{"sheet": "a3", "projection": "first_angle", "hidden_lines": false}) != nil ||
+			schema.Validate(map[string]any{"sheet": "a4", "projection": "third_angle", "hidden_lines": true, "assume_unit": "inch"}) != nil {
+			return parsedManifest{}, errors.New("approve manifest: invalid CAD drawing capability")
+		}
+	}
+	repair := parsed.id == RepairCapability
+	if repair || parsed.clientOperation == RepairOperation || parsed.legacyOp == RepairOperation {
+		match := Match{CapabilityID: parsed.id, CapabilityVersion: parsed.version, ClientOperation: parsed.clientOperation, LegacyOperation: parsed.legacyOp, LegacyEngine: parsed.legacyEngine}
+		if !match.MatchesRepair() || len(inputs) != 1 || inputs[0].role != "source" || inputs[0].min != 1 || inputs[0].max != 1 ||
+			len(outputs) != 2 || outputs[0].role != "primary" || outputs[1].role != "report" ||
+			outputs[0].min != 1 || outputs[0].max != 1 || outputs[1].min != 1 || outputs[1].max != 1 ||
+			len(cap.Formats) != 1 || schema.Validate(map[string]any{}) != nil ||
+			schema.Validate(map[string]any{"fill_holes": true}) != nil || schema.Validate(map[string]any{"fill_holes": false}) != nil {
+			return parsedManifest{}, errors.New("approve manifest: invalid CAD repair capability")
+		}
+	}
+	compare := IsCompareCapability(parsed.id)
+	if compare || parsed.clientOperation == CompareOperation || parsed.legacyOp == CompareOperation {
+		match := Match{CapabilityID: parsed.id, CapabilityVersion: parsed.version, ClientOperation: parsed.clientOperation, LegacyEngine: parsed.legacyEngine, LegacyOperation: parsed.legacyOp}
+		policy, ok := match.OrderedInputs()
+		formatCount := 1
+		if parsed.id == DrawingCompareCapability {
+			formatCount = 2
+			if schema.Validate(map[string]any{"page": float64(1), "revision_page": float64(2)}) != nil {
+				return parsedManifest{}, errors.New("approve manifest: invalid drawing page options")
+			}
+		}
+		if !ok || !match.MatchesCompare() || len(inputs) != 1 || inputs[0].min != policy.Min || inputs[0].max != policy.Max || len(outputs) != 3 || len(cap.Formats) != formatCount ||
+			schema.Validate(map[string]any{}) != nil || schema.Validate(map[string]any{"align": true}) != nil || schema.Validate(map[string]any{"align": false}) != nil {
+			return parsedManifest{}, errors.New("approve manifest: invalid CAD comparison capability")
+		}
+		for i, port := range outputs {
+			if port.role != [3]string{"primary", "report", "preview"}[i] || port.min != 1 || port.max != 1 {
+				return parsedManifest{}, errors.New("approve manifest: invalid CAD comparison outputs")
+			}
+		}
+	}
+	template := parsed.id == TemplateCapability
+	if template || parsed.clientOperation == TemplateOperation || parsed.legacyOp == TemplateOperation {
+		match := Match{CapabilityID: parsed.id, CapabilityVersion: parsed.version, ClientOperation: parsed.clientOperation,
+			LegacyEngine: parsed.legacyEngine, LegacyOperation: parsed.legacyOp}
+		policy, ok := match.OrderedInputs()
+		validIn := len(inputs) == 1 && inputs[0].min == policy.Min && inputs[0].max == policy.Max
+		validOut := len(outputs) == 1 && outputs[0].role == "primary" && outputs[0].min == 1 && outputs[0].max == 1
+		if !ok || !match.MatchesTemplate() || !validIn || !validOut || len(cap.Formats) != 2 || schema.Validate(map[string]any{}) != nil {
+			return parsedManifest{}, errors.New("approve manifest: invalid template capability")
+		}
+	}
+	pdf := parsed.id == PDFCapability
+	if pdf || parsed.clientOperation == convert.OperationPDF || parsed.legacyOp == convert.OperationPDF {
+		match := Match{CapabilityID: parsed.id, CapabilityVersion: parsed.version, ClientOperation: parsed.clientOperation,
+			LegacyEngine: parsed.legacyEngine, LegacyOperation: parsed.legacyOp}
+		policy, ok := match.OrderedInputs()
+		validInput := len(inputs) == 1 && inputs[0].min == policy.Min && inputs[0].max == policy.Max
+		validOutput := len(outputs) == 1 && outputs[0].role == "primary" && outputs[0].min == 1 && outputs[0].max == 1
+		if !match.MatchesPDF() || !ok || !validInput || !validOutput || len(cap.Formats) != 2 {
+			return parsedManifest{}, errors.New("approve manifest: invalid PDF tools capability")
+		}
+		for _, params := range []map[string]any{
+			{"action": "merge"}, {"action": "extract", "pages": "1,3-4"}, {"action": "split"}, {"action": "rotate", "angle": float64(90)},
+		} {
+			if schema.Validate(params) != nil {
+				return parsedManifest{}, errors.New("approve manifest: invalid PDF tools schema")
+			}
+		}
+	}
+	storyboard := parsed.id == StoryboardCapability
+	if storyboard || parsed.clientOperation == convert.OperationStoryboard || parsed.legacyOp == convert.OperationStoryboard {
+		match := Match{CapabilityID: parsed.id, CapabilityVersion: parsed.version, ClientOperation: parsed.clientOperation, LegacyEngine: parsed.legacyEngine, LegacyOperation: parsed.legacyOp}
+		if !match.MatchesStoryboard() || len(cap.Formats) != 15 ||
+			len(inputs) != 1 || inputs[0].min != 1 || inputs[0].max != 1 ||
+			len(outputs) != 1 || outputs[0].role != "primary" || outputs[0].min != 1 || outputs[0].max != 1 ||
+			schema.Validate(map[string]any{}) != nil {
+			return parsedManifest{}, errors.New("approve manifest: invalid storyboard capability")
+		}
+	}
+	preview := previewCapability(parsed.id)
+	if preview {
+		match := Match{CapabilityID: parsed.id, CapabilityVersion: parsed.version, ClientOperation: parsed.clientOperation, LegacyEngine: parsed.legacyEngine, LegacyOperation: parsed.legacyOp}
+		maxInputs := 1
+		if parsed.legacyEngine == convert.EngineTectonic {
+			maxInputs = 32
+		}
+		if !match.MatchesPreview(parsed.legacyEngine) || len(inputs) != 1 || inputs[0].min != 1 || inputs[0].max != maxInputs ||
+			len(outputs) != 1 || outputs[0].role != "primary" || outputs[0].min != 1 || outputs[0].max != 1 || schema.Validate(map[string]any{}) != nil {
+			return parsedManifest{}, errors.New("approve manifest: invalid preview capability")
+		}
+	}
 	seen := make(map[string]struct{}, len(cap.Formats))
 	for _, format := range cap.Formats {
 		source := convert.NormalizeFormat(format.From)
@@ -388,13 +573,77 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 			return parsedManifest{}, errors.New("approve manifest: duplicate format")
 		}
 		seen[key] = struct{}{}
-		if parsed.hasLegacy {
+		if DocParsePair(parsed.clientOperation, source, target) != (parsed.id == DocParseCapability) {
+			return parsedManifest{}, errors.New("approve manifest: invalid DocParse pair")
+		}
+		if !compare && target == "glb" && (parsed.id != "octoconv.convert.cad" || parsed.version != 2 || parsed.legacyOp != convert.OperationConvert || parsed.clientOperation != convert.OperationConvert || parsed.legacyEngine != convert.EngineCAD) {
+			return parsedManifest{}, errors.New("approve manifest: invalid CAD model capability")
+		}
+		if data {
+			if DataRoute(parsed.clientOperation, source, target) != parsed.legacyEngine {
+				return parsedManifest{}, errors.New("approve manifest: invalid data operation pair")
+			}
+		} else if drawing {
+			if !DrawingPair(source, target) {
+				return parsedManifest{}, errors.New("approve manifest: invalid CAD drawing pair")
+			}
+		} else if repair {
+			if !RepairPair(source, target) {
+				return parsedManifest{}, errors.New("approve manifest: invalid CAD repair pair")
+			}
+		} else if compare {
+			if !compareRoute(parsed.id, source, target) {
+				return parsedManifest{}, errors.New("approve manifest: invalid CAD comparison pair")
+			}
+		} else if template {
+			if !TemplatePair(source, target) {
+				return parsedManifest{}, errors.New("approve manifest: invalid template pair")
+			}
+		} else if pdf {
+			if !PDFPair(source, target) {
+				return parsedManifest{}, errors.New("approve manifest: invalid PDF tools pair")
+			}
+		} else if storyboard {
+			if !StoryboardPair(source, target) {
+				return parsedManifest{}, errors.New("approve manifest: invalid storyboard pair")
+			}
+		} else if preview {
+			if PreviewEngine(parsed.clientOperation, source, target) != parsed.legacyEngine {
+				return parsedManifest{}, errors.New("approve manifest: invalid preview capability")
+			}
+		} else if parsed.hasLegacy {
 			engine, ok := convert.Default.EngineForOp(parsed.legacyOp, format.From, format.To)
 			if !ok || engine != parsed.legacyEngine {
 				return parsedManifest{}, errors.New("approve manifest: legacy pair")
 			}
 		}
 		parsed.formats = append(parsed.formats, storedFormat{source: source, target: target})
+	}
+	if parsed.id == AntivirusCapability || parsed.clientOperation == "scan" || parsed.legacyOp == "scan" {
+		if err := validateAntivirus(parsed); err != nil {
+			return parsedManifest{}, err
+		}
+		inputOK := len(inputs) == 1 && inputs[0].min == 1 && inputs[0].max == 1
+		outputOK := len(outputs) == 1 && outputs[0].role == "primary" && outputs[0].min == 1 && outputs[0].max == 1
+		if !inputOK || !outputOK {
+			return parsedManifest{}, errors.New("approve manifest: antivirus ports")
+		}
+	}
+	if parsed.id == DocParseCapability {
+		if parsed.version != 1 || parsed.hasLegacy || len(parsed.formats) != 2 ||
+			len(inputs) != 1 || inputs[0].role != "source" || inputs[0].min != 1 || inputs[0].max != 1 ||
+			len(outputs) != 1 || outputs[0].role != "primary" || outputs[0].min != 1 || outputs[0].max != 1 ||
+			schema.Validate(map[string]any{}) != nil {
+			return parsedManifest{}, errors.New("approve manifest: invalid DocParse capability")
+		}
+	}
+	if parsed.id == ImagePDFCapability {
+		if parsed.version != 1 || parsed.hasLegacy || len(parsed.formats) != 1 ||
+			!ImagePDFPair(parsed.clientOperation, parsed.formats[0].source, parsed.formats[0].target) ||
+			len(inputs) != 1 || inputs[0].min != 1 || inputs[0].max != 1 ||
+			len(outputs) != 1 || outputs[0].role != "primary" || outputs[0].min != 1 || outputs[0].max != 1 {
+			return parsedManifest{}, errors.New("approve manifest: invalid ImagePDF capability")
+		}
 	}
 	parsed.ports = append(inputs, outputs...)
 	return parsed, nil

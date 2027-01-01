@@ -1,0 +1,173 @@
+{
+  "uid": "octoconv-bench",
+  "title": "OctoConv · Standalone load",
+  "schemaVersion": 39,
+  "editable": false,
+  "refresh": "5s",
+  "time": {"from": "now-15m", "to": "now"},
+  "tags": ["octoconv", "k6"],
+  "timezone": "browser",
+  "templating": {"list": [{"name": "run", "label": "Run", "type": "query", "datasource": {"type": "prometheus", "uid": "octoconv"}, "refresh": 2, "query": "label_values(k6_oc_success_rate, run)", "multi": true, "includeAll": true, "allValue": ".*", "current": {"text": "All", "value": "$__all"}}]},
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Concurrent k6 users",
+      "datasource": {"type": "prometheus", "uid": "octoconv"},
+      "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0, "custom": {"fillOpacity": 9, "lineWidth": 2}}, "overrides": []},
+      "options": {"tooltip": {"mode": "multi"}, "legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table"}},
+      "targets": [{"refId": "A", "expr": "k6_vus{run=~\"$run\"}", "legendFormat": "{{run}}", "datasource": {"type": "prometheus", "uid": "octoconv"}}]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Verified iterations per second · 15 s window",
+      "datasource": {"type": "prometheus", "uid": "octoconv"},
+      "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+      "fieldConfig": {"defaults": {"unit": "ops", "min": 0, "custom": {"fillOpacity": 9, "lineWidth": 2}}, "overrides": []},
+      "options": {"tooltip": {"mode": "multi"}, "legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table"}},
+      "targets": [{"refId": "A", "expr": "rate(k6_oc_verified_total{run=~\"$run\"}[15s])", "legendFormat": "{{scenario}} · {{workload}} · {{run}}", "datasource": {"type": "prometheus", "uid": "octoconv"}}]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "End-to-end iteration · p95",
+      "datasource": {"type": "prometheus", "uid": "octoconv"},
+      "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
+      "fieldConfig": {"defaults": {"unit": "ms", "min": 0, "custom": {"fillOpacity": 9, "lineWidth": 2}}, "overrides": []},
+      "options": {"tooltip": {"mode": "multi"}, "legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table"}},
+      "targets": [{"refId": "A", "expr": "k6_oc_elapsed_ms_p95{run=~\"$run\"}", "legendFormat": "{{operation}} · {{run}}", "datasource": {"type": "prometheus", "uid": "octoconv"}}]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "HTTP latency by step · p95",
+      "datasource": {"type": "prometheus", "uid": "octoconv"},
+      "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0, "custom": {"fillOpacity": 9, "lineWidth": 2}}, "overrides": []},
+      "options": {"tooltip": {"mode": "multi"}, "legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table"}},
+      "targets": [{"refId": "A", "expr": "max by (run, name) (k6_http_req_duration_p95{run=~\"$run\"})", "legendFormat": "{{name}} · {{run}}", "datasource": {"type": "prometheus", "uid": "octoconv"}}]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Job errors by step",
+      "datasource": {"type": "prometheus", "uid": "octoconv"},
+      "gridPos": {"x": 0, "y": 16, "w": 12, "h": 8},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0, "custom": {"fillOpacity": 9, "lineWidth": 2}}, "overrides": []},
+      "options": {"tooltip": {"mode": "multi"}, "legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table"}},
+      "targets": [{"refId": "A", "expr": "k6_oc_errors_total{run=~\"$run\"} or on(run) (0 * k6_oc_success_rate{run=~\"$run\"})", "legendFormat": "{{run}} {{stage}}", "datasource": {"type": "prometheus", "uid": "octoconv"}}]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "HTTP 429 responses",
+      "datasource": {"type": "prometheus", "uid": "octoconv"},
+      "gridPos": {"x": 12, "y": 16, "w": 12, "h": 8},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0, "custom": {"fillOpacity": 9, "lineWidth": 2}}, "overrides": []},
+      "options": {"tooltip": {"mode": "multi"}, "legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table"}},
+      "targets": [{"refId": "A", "expr": "k6_oc_throttled_total{run=~\"$run\"} or on(run) (0 * k6_oc_success_rate{run=~\"$run\"})", "legendFormat": "{{run}} {{stage}}", "datasource": {"type": "prometheus", "uid": "octoconv"}}]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Core CPU · 15 s window",
+      "datasource": {"type": "prometheus", "uid": "octoconv"},
+      "gridPos": {"x": 0, "y": 24, "w": 12, "h": 8},
+      "fieldConfig": {"defaults": {"unit": "cores", "min": 0, "custom": {"fillOpacity": 9, "lineWidth": 2}}, "overrides": []},
+      "options": {"tooltip": {"mode": "multi"}, "legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table"}},
+      "targets": [{"refId": "A", "expr": "rate(process_cpu_seconds_total{job=\"core\"}[15s])", "legendFormat": "CPU cores", "datasource": {"type": "prometheus", "uid": "octoconv"}}]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Core resident memory",
+      "datasource": {"type": "prometheus", "uid": "octoconv"},
+      "gridPos": {"x": 12, "y": 24, "w": 12, "h": 8},
+      "fieldConfig": {"defaults": {"unit": "bytes", "min": 0, "custom": {"fillOpacity": 9, "lineWidth": 2}}, "overrides": []},
+      "options": {"tooltip": {"mode": "multi"}, "legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table"}},
+      "targets": [{"refId": "A", "expr": "process_resident_memory_bytes{job=\"core\"}", "legendFormat": "Resident memory", "datasource": {"type": "prometheus", "uid": "octoconv"}}]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Core · terminal jobs per second",
+      "datasource": {"type": "prometheus", "uid": "octoconv"},
+      "gridPos": {"x": 0, "y": 32, "w": 12, "h": 8},
+      "fieldConfig": {"defaults": {"unit": "ops", "min": 0, "custom": {"fillOpacity": 9, "lineWidth": 2}}, "overrides": []},
+      "options": {"tooltip": {"mode": "multi"}, "legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table"}},
+      "targets": [{"refId": "A", "expr": "sum by (engine, status) (rate(octoconv_job_outcomes_total{job=\"core\"}[1m])) > 0", "legendFormat": "{{engine}} · {{status}}", "datasource": {"type": "prometheus", "uid": "octoconv"}}]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Core · time from first start to finish · p95",
+      "datasource": {"type": "prometheus", "uid": "octoconv"},
+      "gridPos": {"x": 12, "y": 32, "w": 12, "h": 8},
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0, "custom": {"fillOpacity": 9, "lineWidth": 2}}, "overrides": []},
+      "options": {"tooltip": {"mode": "multi"}, "legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table"}},
+      "targets": [{"refId": "A", "expr": "histogram_quantile(0.95, sum by (le, engine) (rate(octoconv_job_duration_seconds_bucket{job=\"core\",status=\"done\"}[1m])))", "legendFormat": "{{engine}}", "datasource": {"type": "prometheus", "uid": "octoconv"}}]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Conversion queues · depth by state",
+      "datasource": {"type": "prometheus", "uid": "octoconv"},
+      "gridPos": {"x": 0, "y": 40, "w": 12, "h": 8},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0, "custom": {"fillOpacity": 9, "lineWidth": 2}}, "overrides": []},
+      "options": {"tooltip": {"mode": "multi"}, "legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table"}},
+      "targets": [{"refId": "A", "expr": "sum by (state) (octoconv_queue_depth{job=\"core\",queue!=\"webhook\",state=~\"pending|active|retry\"})", "legendFormat": "{{state}}", "datasource": {"type": "prometheus", "uid": "octoconv"}}]
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Conversion queues · peak waiting jobs · 1 min",
+      "datasource": {"type": "prometheus", "uid": "octoconv"},
+      "gridPos": {"x": 12, "y": 40, "w": 12, "h": 8},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0, "custom": {"fillOpacity": 9, "lineWidth": 2}}, "overrides": []},
+      "options": {"tooltip": {"mode": "multi"}, "legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table"}},
+      "targets": [{"refId": "A", "expr": "max_over_time(octoconv_queue_depth{job=\"core\",queue!=\"webhook\",state=\"pending\"}[1m]) > 0", "legendFormat": "{{queue}}", "datasource": {"type": "prometheus", "uid": "octoconv"}}]
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "First preview request · p95",
+      "datasource": {"type": "prometheus", "uid": "octoconv"},
+      "gridPos": {"x": 0, "y": 48, "w": 12, "h": 8},
+      "fieldConfig": {"defaults": {"unit": "ms", "min": 0, "custom": {"fillOpacity": 9, "lineWidth": 2}}, "overrides": []},
+      "options": {"tooltip": {"mode": "multi"}, "legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table"}},
+      "targets": [{"refId": "A", "expr": "k6_oc_cold_ms_p95{run=~\"$run\"}", "legendFormat": "{{operation}} · {{run}}", "datasource": {"type": "prometheus", "uid": "octoconv"}}]
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Repeat and warm previews · p95",
+      "datasource": {"type": "prometheus", "uid": "octoconv"},
+      "gridPos": {"x": 12, "y": 48, "w": 12, "h": 8},
+      "fieldConfig": {"defaults": {"unit": "ms", "min": 0, "custom": {"fillOpacity": 9, "lineWidth": 2}}, "overrides": []},
+      "options": {"tooltip": {"mode": "multi"}, "legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table"}},
+      "targets": [{"refId": "A", "expr": "k6_oc_repeat_ms_p95{run=~\"$run\"}", "legendFormat": "repeat · {{operation}} · {{run}}", "datasource": {"type": "prometheus", "uid": "octoconv"}}, {"refId": "B", "expr": "k6_oc_warm_ms_p95{run=~\"$run\"}", "legendFormat": "warm · {{operation}} · {{run}}", "datasource": {"type": "prometheus", "uid": "octoconv"}}]
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Synchronous submissions by delivery path",
+      "datasource": {"type": "prometheus", "uid": "octoconv"},
+      "gridPos": {"x": 0, "y": 56, "w": 12, "h": 8},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0, "custom": {"fillOpacity": 9, "lineWidth": 2}}, "overrides": []},
+      "options": {"tooltip": {"mode": "multi"}, "legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table"}},
+      "targets": [{"refId": "A", "expr": "sum by (run) (k6_oc_direct_total{run=~\"$run\"})", "legendFormat": "direct · {{run}}", "datasource": {"type": "prometheus", "uid": "octoconv"}}, {"refId": "B", "expr": "sum by (run) (k6_oc_deferred_total{run=~\"$run\"})", "legendFormat": "deferred · {{run}}", "datasource": {"type": "prometheus", "uid": "octoconv"}}]
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "HTTP 429 responses by step and reason",
+      "datasource": {"type": "prometheus", "uid": "octoconv"},
+      "gridPos": {"x": 12, "y": 56, "w": 12, "h": 8},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0, "custom": {"fillOpacity": 9, "lineWidth": 2}}, "overrides": []},
+      "options": {"tooltip": {"mode": "multi"}, "legend": {"calcs": ["lastNotNull", "max"], "displayMode": "table"}},
+      "targets": [{"refId": "A", "expr": "sum by (run, stage, reason) (k6_oc_throttled_total{run=~\"$run\"})", "legendFormat": "{{stage}} · {{reason}} · {{run}}", "datasource": {"type": "prometheus", "uid": "octoconv"}}]
+    }
+  ]
+}

@@ -355,7 +355,7 @@ func repeatArchive(t *testing.T, inputs []jobs.Input, opts map[string]any, data 
 func postRepeat(t *testing.T, repo *repeatRepoFake, store *repeatStoreFake, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	srv, resolver := newTestServer(repo, store, &fakeQueue{})
-	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch()})
+	srv.SetCapabilityCatalog(&fakeCatalog{found: true, match: archiveMatch(t)})
 	repo.getJob.ClientID = resolver.client.ID
 	rec := httptest.NewRecorder()
 	req := authed(httptest.NewRequest(http.MethodPost, "/v1/jobs/"+repo.getJob.ID.String()+"/repeat", strings.NewReader(body)))

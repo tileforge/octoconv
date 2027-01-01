@@ -26,6 +26,7 @@ type AdmitFile struct {
 // AdmitInput is one client request to run a published chain.
 // A nil File leaves jobs.step_id null. A File requires JobID and stores that upload.
 type AdmitInput struct {
+	AllowImagePDF   bool
 	ClientID        uuid.UUID
 	Name            string
 	Version         int
@@ -52,6 +53,9 @@ type StatusStep struct {
 // JobWorkflow is the chain status for one job.
 // CurrentStep is set while the job is queued or active.
 type JobWorkflow struct {
+	Name        string
+	Version     int
+	StoppedStep uuid.UUID
 	Status      string
 	CurrentStep uuid.UUID
 	Steps       []StatusStep
@@ -84,7 +88,7 @@ func (s *Store) Admit(ctx context.Context, in AdmitInput) (uuid.UUID, error) {
 		}
 		var sum time.Duration
 		for _, step := range resolved {
-			budget, ok := in.Budgets[step.LegacyEngine]
+			budget, ok := stepBudget(step.CapabilityID, step.LegacyEngine, in.Budgets)
 			if !ok {
 				return ErrRejected
 			}
@@ -223,7 +227,7 @@ func readResolvedChain(ctx context.Context, tx pgx.Tx, in AdmitInput) ([]storedS
 			Parameters:        step.Parameters,
 		})
 	}
-	resolved, err := resolveChain(ctx, tx, steps, in.Budgets)
+	resolved, err := resolveChain(ctx, tx, steps, in.Budgets, in.AllowImagePDF)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -238,12 +242,13 @@ func (s *Store) Status(ctx context.Context, clientID, jobID uuid.UUID) (JobWorkf
 	var status string
 	var stepID *uuid.UUID
 	var raw []byte
+	var view JobWorkflow
 	err := s.pool.QueryRow(ctx, `
-		SELECT j.status, j.step_id, s.document
+		SELECT j.status, j.step_id, s.document,s.definition_name,s.definition_version
 		FROM jobs j
 		JOIN workflow_snapshots s ON s.job_id = j.id
 		WHERE j.id = $1 AND j.client_id = $2 AND j.workflow_snapshot_id = j.id`,
-		jobID, clientID).Scan(&status, &stepID, &raw)
+		jobID, clientID).Scan(&status, &stepID, &raw, &view.Name, &view.Version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return JobWorkflow{}, ErrNotFound
 	}
@@ -254,11 +259,15 @@ func (s *Store) Status(ctx context.Context, clientID, jobID uuid.UUID) (JobWorkf
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return JobWorkflow{}, fmt.Errorf("decode snapshot: %w", err)
 	}
-	view := JobWorkflow{Status: status, Steps: make([]StatusStep, 0, len(doc.Steps))}
+	view.Status = status
+	view.Steps = make([]StatusStep, 0, len(doc.Steps))
 	if (status == jobs.StatusQueued || status == jobs.StatusActive) && stepID != nil {
 		view.CurrentStep = *stepID
 	}
 	for _, step := range doc.Steps {
+		if (status == jobs.StatusFailed || status == jobs.StatusCanceled) && stepID != nil && step.StepID == *stepID {
+			view.StoppedStep = step.StepID
+		}
 		view.Steps = append(view.Steps, StatusStep{
 			StepID:            step.StepID,
 			CapabilityID:      step.CapabilityID,

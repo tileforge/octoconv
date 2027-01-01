@@ -15,6 +15,8 @@ import (
 	"github.com/tileforge/octoconv/internal/convert"
 	"github.com/tileforge/octoconv/internal/errcode"
 	"github.com/tileforge/octoconv/internal/jobs"
+	"github.com/tileforge/octoconv/internal/settings"
+	"github.com/tileforge/octoconv/internal/workerproto"
 )
 
 // fakeEngineQuotaRepo embeds fakeRepo (handlers_test.go) and overrides
@@ -757,5 +759,141 @@ func TestPartialEngineTimeoutsAreFilledIn(t *testing.T) {
 		if srv.engineTimeouts[engine] == 0 {
 			t.Errorf("engine %q was omitted by the caller and left at zero", engine)
 		}
+	}
+}
+
+func TestAvailableOperationsImagePDF(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		approved, admit bool
+		size            int64
+		want, available bool
+	}{
+		{"active", true, true, 100, true, true},
+		{"oversize", true, true, 101, true, false},
+		{"unapproved", false, true, 100, false, false},
+		{"paused", true, false, 100, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := newFakeEngineQuotaRepo()
+			repo.verdicts[convert.EngineImage] = jobs.ErrConcurrencyLimit
+			srv, _ := newTestServer(repo, &fakeStorage{}, &fakeQueue{})
+			srv.maxEngineBytes = map[string]int64{convert.EngineImage: 100}
+			srv.imagePDFAdmission = tc.admit
+			cat := &fakeCatalog{found: tc.approved, match: workerproto.Match{CapabilityID: workerproto.ImagePDFCapability, CapabilityVersion: 1, ClientOperation: convert.OperationConvert}}
+			srv.SetCapabilityCatalog(cat)
+			found := false
+			for _, o := range srv.availableOperations(t.Context(), uuid.New(), "png", tc.size) {
+				if o.Operation != "convert" || o.Target != "pdf" {
+					continue
+				}
+				if found || o.Engine != "image" || o.Available != tc.available || o.MaxBytes != 100 || o.Quota.Allowed == nil || *o.Quota.Allowed || o.Quota.Reason != jobs.QuotaReasonConcurrency {
+					t.Fatalf("unexpected offer %+v", o)
+				}
+				found = true
+			}
+			if found != tc.want || repo.calls[convert.EngineImage] != 1 {
+				t.Fatalf("offered %v, quota calls %v", found, repo.calls)
+			}
+			// JPEG supports cutouts and searchable PDFs. ImagePDF stays PNG-only.
+			cat.allow = func(op, from, to string) (workerproto.Match, bool) {
+				if op == workerproto.CutoutOperation && from == "jpg" && (to == "png" || to == "webp") {
+					return workerproto.Match{CapabilityID: workerproto.CutoutCapability, CapabilityVersion: 1, LegacyEngine: convert.EngineImage, ClientOperation: op, LegacyOperation: op}, true
+				}
+				if op == workerproto.OptimizeOperation && from == "jpg" && to == "jpg" {
+					return workerproto.Match{CapabilityID: workerproto.OptimizeImageCapability, CapabilityVersion: 1, LegacyEngine: convert.EngineImage, ClientOperation: op, LegacyOperation: op}, true
+				}
+				if op == workerproto.SearchableOperation && from == "jpg" && to == "pdf" {
+					return workerproto.Match{CapabilityID: workerproto.SearchableCapability, CapabilityVersion: 1, LegacyEngine: convert.EngineOCR, ClientOperation: op, LegacyOperation: op}, true
+				}
+				t.Errorf("unexpected catalog lookup %s %s -> %s", op, from, to)
+				return workerproto.Match{}, false
+			}
+			sawSearchable, sawOptimize := false, false
+			cutouts := map[string]bool{}
+			for _, offer := range srv.availableOperations(t.Context(), uuid.New(), "jpg", tc.size) {
+				if offer.Operation == workerproto.OptimizeOperation {
+					if offer.Target != "jpg" || offer.Engine != convert.EngineImage || offer.MaxBytes != 100 || offer.Available != (tc.size <= 100) || sawOptimize {
+						t.Fatalf("wrong optimization: %+v", offer)
+					}
+					sawOptimize = true
+				}
+				if offer.Operation == workerproto.CutoutOperation {
+					if offer.Engine != convert.EngineImage || offer.MaxBytes != 100 || offer.Available != (tc.size <= 100) || cutouts[offer.Target] {
+						t.Fatalf("wrong cutout offer: %+v", offer)
+					}
+					cutouts[offer.Target] = true
+				}
+				if offer.Target == "pdf" {
+					if offer.Operation != workerproto.SearchableOperation || offer.Engine != convert.EngineOCR {
+						t.Fatalf("wrong PDF owner: %+v", offer)
+					}
+					sawSearchable = true
+				}
+			}
+			if !sawOptimize {
+				t.Error("missing JPEG optimization")
+			}
+			if !cutouts["png"] || !cutouts["webp"] {
+				t.Errorf("missing cutout pairs: %v", cutouts)
+			}
+			if !sawSearchable {
+				t.Error("missing searchable PDF offer")
+			}
+		})
+	}
+}
+
+type optimizeSettings struct {
+	settingsStore
+	uploadMiB int
+}
+
+func (s optimizeSettings) Read(context.Context) (settings.Policy, error) {
+	return settings.Policy{AcceptJobs: true, UploadMiB: &s.uploadMiB}, nil
+}
+
+func TestOptimizeEstimates(t *testing.T) {
+	t.Parallel()
+	const gib = 1 << 30
+	for _, tc := range []struct {
+		name, format                   string
+		host, engine, formatMax, limit int64
+		uploadMiB                      int
+	}{
+		{"media cap", "mp4", 3 * gib, 3 * gib, 3 * gib, 2 * gib, 0},
+		{"engine cap", "mov", 2 * gib, gib, 2 * gib, gib, 0},
+		{"format cap", "webm", 2 * gib, gib, 512 << 20, 512 << 20, 0},
+		{"host cap", "m4a", 256 << 20, 2 * gib, 2 * gib, 256 << 20, 0},
+		{"live policy", "ogg", 2 * gib, 2 * gib, 2 * gib, 32 << 20, 32},
+		{"unavailable", "mkv", 2 * gib, 2 * gib, 2 * gib, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _ := newTestServer(&fakeRepo{}, &fakeStorage{}, &fakeQueue{})
+			srv.maxUploadByte = tc.host
+			srv.maxEngineBytes["av"] = tc.engine
+			srv.maxFormatBytes = map[string]map[string]int64{"av": {tc.format: tc.formatMax}}
+			if tc.uploadMiB != 0 {
+				srv.SetServerSettings(optimizeSettings{uploadMiB: tc.uploadMiB})
+			}
+			srv.SetCapabilityCatalog(&fakeCatalog{allow: func(op, from, to string) (workerproto.Match, bool) {
+				return optimizeMatch("av"), op == "optimize" && tc.limit != 0
+			}})
+			for _, size := range []int64{tc.limit, tc.limit + 1} {
+				found := false
+				for _, offer := range srv.availableOperations(t.Context(), uuid.New(), tc.format, size) {
+					if offer.Operation != "optimize" {
+						continue
+					}
+					if found || offer.Engine != "av" || offer.Target != tc.format || offer.MaxBytes != tc.limit || offer.Available != (size <= tc.limit) || offer.EstimateSource != EstimateSourceUnmeasured {
+						t.Fatalf("unexpected offer %+v", offer)
+					}
+					found = true
+				}
+				if found != (tc.limit != 0) {
+					t.Fatalf("unexpected availability: %v", found)
+				}
+			}
+		})
 	}
 }

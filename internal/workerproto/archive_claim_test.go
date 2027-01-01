@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
 	"testing"
 	"time"
 
@@ -14,9 +15,23 @@ import (
 )
 
 func TestArchiveClaimPresignsEveryStoredInput(t *testing.T) {
+	t.Run("proposed", func(t *testing.T) {
+		assertArchivePackClaim(t, archiveClaimManifest(t))
+	})
+	t.Run("standalone", func(t *testing.T) {
+		raw, err := os.ReadFile("../../cmd/standalone/manifests/manifest-archive-zip.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertArchivePackClaim(t, raw)
+	})
+}
+
+func assertArchivePackClaim(t *testing.T, manifest []byte) {
+	t.Helper()
 	ln := startWorkerListener(t)
 	clearArchiveClaimJobs(t, ln.pool)
-	live := ln.hello(t, archiveClaimManifest(t))
+	live := ln.hello(t, manifest)
 	jobID := insertArchiveClaimJob(t, ln.pool, []claimInput{
 		{ordinal: 0, filename: "a.txt", format: "txt"},
 		{ordinal: 1, filename: "b.txt", format: "txt"},
@@ -27,7 +42,7 @@ func TestArchiveClaimPresignsEveryStoredInput(t *testing.T) {
 		t.Fatalf("pull status %d", status)
 	}
 	assignment := decodeOneAssignment(t, resp)
-	assertArchiveAssignmentParameters(t, assignment)
+	assertArchiveAssignment(t, assignment, manifest)
 	if got, err := jsonUUID(assignment["job_id"]); err != nil || got != jobID {
 		t.Fatalf("assigned job %v %v", got, err)
 	}
@@ -64,22 +79,68 @@ func archiveClaimManifest(t *testing.T) []byte {
 	return readPositiveFixture(t, "manifest-archive-zip.json")
 }
 
-func assertArchiveAssignmentParameters(t *testing.T, assignment map[string]json.RawMessage) {
+func assertArchiveAssignment(t *testing.T, assignment map[string]json.RawMessage, manifest []byte, names ...string) {
 	t.Helper()
-	var manifest struct {
-		Capabilities []struct {
-			ParameterSchema json.RawMessage `json:"parameter_schema"`
-		} `json:"capabilities"`
-	}
-	if err := json.Unmarshal(archiveClaimManifest(t), &manifest); err != nil {
+	approved, err := parseManifest(manifest)
+	if err != nil {
 		t.Fatal(err)
 	}
-	var params any
+	if id, err := jsonString(assignment["capability_id"]); err != nil || id != approved.id || string(assignment["capability_version"]) != "1" {
+		t.Fatalf("archive capability %s v%s", id, assignment["capability_version"])
+	}
+	var params map[string]any
 	if err := json.Unmarshal(assignment["parameters"], &params); err != nil {
 		t.Fatal(err)
 	}
-	if err := ValidateParameters(manifest.Capabilities[0].ParameterSchema, params); err != nil {
+	if err := ValidateParameters(approved.schema, params); err != nil {
 		t.Fatalf("archive assignment parameters: %v", err)
+	}
+	var inputs, outputs []fileLink
+	if err := json.Unmarshal(assignment["inputs"], &inputs); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(assignment["outputs"], &outputs); err != nil {
+		t.Fatal(err)
+	}
+	for i, in := range inputs {
+		if in.Role != "source" || in.Ordinal != i || in.Href == "" {
+			t.Fatalf("archive input %d: %+v", i, in)
+		}
+	}
+	count, format := 1, "zip"
+	if paths, pack := params["paths"].([]any); pack {
+		if len(names) != 0 || len(inputs) != len(paths) {
+			t.Fatalf("pack paths %v, inputs %+v", paths, inputs)
+		}
+	} else {
+		if len(inputs) != 1 || inputs[0].Format != "zip" {
+			t.Fatalf("unpack inputs %+v", inputs)
+		}
+		ex, ok, err := parseExtraction(assignment["parameters"])
+		if err != nil || !ok {
+			t.Fatalf("unpack parameters %s: %v", assignment["parameters"], err)
+		}
+		count, format = len(ex.Entries), ex.Source
+		if len(names) > 0 {
+			if len(names) != count {
+				t.Fatalf("unpack entries %+v, want %v", ex.Entries, names)
+			}
+			for i, name := range names {
+				if ex.Entries[i].Name != name {
+					t.Fatalf("unpack entry %d: got %q, want %q", i, ex.Entries[i].Name, name)
+				}
+			}
+		}
+	}
+	attempt, err := jsonUUID(assignment["attempt_id"])
+	if err != nil || len(outputs) != count {
+		t.Fatalf("archive outputs %+v, want %d: %v", outputs, count, err)
+	}
+	for i, out := range outputs {
+		want := fileLinkURL("PUT", storage.AttemptOutputKey(attempt, i))
+		if out.Role != "primary" || out.Ordinal != i || out.Format != format || out.Href != want {
+			t.Fatalf("archive output %d: %+v", i, out)
+		}
 	}
 }
 

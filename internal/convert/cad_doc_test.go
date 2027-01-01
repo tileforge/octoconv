@@ -1,6 +1,7 @@
 package convert
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"reflect"
@@ -283,7 +284,15 @@ func cadDocClosed(tag string) (map[string]bool, bool) {
 		return cadBackgrounds, true
 	case "assume_unit":
 		return cadUnits, true
-	case "dimensions":
+	case "render_mode":
+		return cadRenderModes, true
+	case "material":
+		return cadMaterials, true
+	case "color":
+		return cadColors, true
+	case "finish":
+		return cadFinishes, true
+	case "dimensions", "progressive":
 		return map[string]bool{"true": true, "false": true}, true
 	}
 	return nil, false
@@ -298,6 +307,13 @@ func cadDocOnly(t *testing.T, tag string) CADOpts {
 			continue
 		}
 		switch fv := f.Field(i); fv.Kind() {
+		case reflect.Bool:
+			fv.SetBool(true)
+		case reflect.Slice:
+			if tag != "body_surfaces" {
+				t.Fatalf("unexpected array option %s", tag)
+			}
+			o.BodySurfaces = []CADBodySurface{{Body: 0, Material: "steel"}}
 		case reflect.String:
 			if tag == "layout" {
 				fv.SetString("Sheet")
@@ -389,7 +405,28 @@ var cadDocRequiredLimits = []string{
 func TestCADDocMatchesTheCode(t *testing.T) {
 	doc := cadDocRead(t, cadDocPath)
 	pairs := cadDocPairs(t)
-
+	// Protocol-only CAD operations are absent from the conversion registry.
+	type protocolManifest struct {
+		Capabilities []struct {
+			Operation string `json:"client_operation"`
+			Formats   []Pair `json:"formats"`
+			Schema    struct {
+				Properties map[string]json.RawMessage `json:"properties"`
+			} `json:"parameter_schema"`
+		}
+	}
+	var protocolManifests []protocolManifest
+	for _, role := range []string{"cad-diff", "caddraw-diff", "cad-repair", "cad-drawing"} {
+		raw, err := os.ReadFile("../../cmd/standalone/manifests/manifest-" + role + ".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var manifest protocolManifest
+		if err := json.Unmarshal(raw, &manifest); err != nil || len(manifest.Capabilities) != 1 {
+			t.Fatalf("CAD protocol manifest: %v", err)
+		}
+		protocolManifests = append(protocolManifests, manifest)
+	}
 	t.Run("formats", func(t *testing.T) {
 		wantOps := map[string]map[string]bool{}
 		for op, ps := range pairs {
@@ -398,6 +435,15 @@ func TestCADDocMatchesTheCode(t *testing.T) {
 					wantOps[p.From] = map[string]bool{}
 				}
 				wantOps[p.From][op] = true
+			}
+		}
+		for _, manifest := range protocolManifests {
+			capability := manifest.Capabilities[0]
+			for _, p := range capability.Formats {
+				if wantOps[p.From] == nil {
+					wantOps[p.From] = map[string]bool{}
+				}
+				wantOps[p.From][capability.Operation] = true
 			}
 		}
 		rows := cadDocTable(t, doc, "## Formats", "format", "aliases", "operations")
@@ -429,6 +475,12 @@ func TestCADDocMatchesTheCode(t *testing.T) {
 			}
 		}
 		got := map[string]bool{}
+		for _, manifest := range protocolManifests {
+			capability := manifest.Capabilities[0]
+			for _, p := range capability.Formats {
+				want[capability.Operation+" "+p.From+" "+p.To] = true
+			}
+		}
 		for _, r := range cadDocTable(t, doc, "## Operations and pairs", "operation", "from", "to") {
 			key := cadDocOne(t, r[0], "operation") + " " + cadDocOne(t, r[1], "from") + " " + cadDocOne(t, r[2], "to")
 			if got[key] {
@@ -498,6 +550,10 @@ func TestCADDocMatchesTheCode(t *testing.T) {
 			}
 			if closed, ok := cadDocClosed(tag); ok {
 				cadDocSameSet(t, "values of "+tag, cadDocTicks(r[1]), closed)
+			} else if tag == "body_surfaces" {
+				if want := fmt.Sprintf("`1..%d` entries", CADMaxBodySurfaces); r[1] != want {
+					t.Errorf("body_surfaces range %q, want %q", r[1], want)
+				}
 			} else if tag == "size" {
 				if want := fmt.Sprintf("`%d..%d`", CADMinRenderSize, CADMaxRenderSize); r[1] != want {
 					t.Errorf("docs/CAD.md size values %q, want %q", r[1], want)
@@ -511,6 +567,8 @@ func TestCADDocMatchesTheCode(t *testing.T) {
 			}
 			want := "none"
 			switch fv := cadDocField(resolved, tag); fv.Kind() {
+			case reflect.Bool:
+				want = strconv.FormatBool(fv.Bool())
 			case reflect.String:
 				if fv.String() != "" {
 					want = fv.String()
@@ -545,6 +603,23 @@ func TestCADDocMatchesTheCode(t *testing.T) {
 			}
 		}
 		got := map[string]bool{}
+		for _, manifest := range protocolManifests {
+			capability := manifest.Capabilities[0]
+			for _, p := range capability.Formats {
+				names := map[string]bool{}
+				for name := range capability.Schema.Properties {
+					names[name] = true
+				}
+				if capability.Operation == "drawing" && p.From != "stl" {
+					delete(names, "assume_unit")
+				}
+				if p.From != "pdf" {
+					delete(names, "page")
+					delete(names, "revision_page")
+				}
+				want[capability.Operation+" "+p.From] = names
+			}
+		}
 		for _, r := range cadDocTable(t, doc, "## Option applicability", "operation", "format", "accepted options") {
 			key := cadDocOne(t, r[0], "operation") + " " + cadDocOne(t, r[1], "format")
 			got[key] = true

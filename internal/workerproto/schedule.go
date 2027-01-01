@@ -8,6 +8,8 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -24,7 +26,9 @@ import (
 
 	"github.com/tileforge/octoconv/internal/convert"
 	"github.com/tileforge/octoconv/internal/jobs"
+	"github.com/tileforge/octoconv/internal/measurements"
 	"github.com/tileforge/octoconv/internal/storage"
+	"github.com/tileforge/octoconv/workerpreview/spec"
 )
 
 type pullRequest struct {
@@ -60,6 +64,18 @@ type assignmentWire struct {
 	Inputs            []fileLinkWire   `json:"inputs"`
 	Outputs           []fileLinkWire   `json:"outputs"`
 	Parameters        json.RawMessage  `json:"parameters,omitempty"`
+	Extensions        map[string]any   `json:"extensions,omitempty"`
+}
+
+// cadCacheExtensions partitions transient geometry by authenticated client
+// and worker session. The worker still fetches and hashes every input.
+func cadCacheExtensions(session uuid.UUID, client *uuid.UUID, capability string, version int, from, to string) map[string]any {
+	if capability != "octoconv.render.cad" || version != 3 || from != "step" || to != "png" ||
+		session == uuid.Nil || client == nil || *client == uuid.Nil {
+		return nil
+	}
+	scope := sha256.Sum256([]byte("cad-step-preview-v1/" + session.String() + "/" + client.String()))
+	return map[string]any{"cad_step_cache_scope": hex.EncodeToString(scope[:])}
 }
 
 // assignmentParameters returns stored job options, or nil when the object has no keys.
@@ -365,11 +381,7 @@ func (h *Handler) handleFail(w http.ResponseWriter, r *http.Request) {
 	if req.EngineCode == "timeout" {
 		err = h.requeueLiveAttempt(r.Context(), sess.ID, attemptID, req.Message)
 	} else {
-		code := "engine_error"
-		if _, ok := terminalEngineCodes[req.EngineCode]; ok {
-			code = req.EngineCode
-		}
-		err = h.failLiveAttempt(r.Context(), sess.ID, attemptID, code, req.Message)
+		err = h.failLiveAttempt(r.Context(), sess.ID, attemptID, req.EngineCode, req.Message)
 	}
 	if errors.Is(err, errAttemptInactive) {
 		writeCode(w, http.StatusConflict, "attempt_not_active")
@@ -476,7 +488,7 @@ func (h *Handler) handleComplete(w http.ResponseWriter, r *http.Request) {
 		writeStored(w, stored)
 		return
 	}
-	body, err := h.acceptComplete(r.Context(), sess, attemptID, bodyHash, arts)
+	body, err := h.acceptComplete(r.Context(), sess, attemptID, bodyHash, arts, req.Extensions)
 	var fail *completeFailure
 	if errors.As(err, &fail) {
 		writeCode(w, fail.status, fail.code)
@@ -581,10 +593,10 @@ func readStoredComplete(ctx context.Context, q queryRower, sessionID uuid.UUID, 
 	return storedHash, response, true, nil
 }
 
-func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemptID uuid.UUID, bodyHash string, arts []completeArtifact) ([]byte, error) {
+func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemptID uuid.UUID, bodyHash string, arts []completeArtifact, extensions json.RawMessage) ([]byte, error) {
 	var body []byte
 	var dropExtra int
-	err := pgx.BeginTxFunc(ctx, h.repo.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	err := h.jobsRepo.WithProtocolTx(ctx, func(tx *jobs.ProtocolTx) error {
 		if err := lockAttemptIO(ctx, tx, attemptID); err != nil {
 			return err
 		}
@@ -592,11 +604,13 @@ func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemp
 		if err != nil {
 			return err
 		}
-		var status, target, engine string
+		var status, source, target, engine string
 		var snapshotID *uuid.UUID
+		var operation string
+		var previewRaw []byte
 		if err := tx.QueryRow(ctx, `
-			SELECT status, target_format, engine, workflow_snapshot_id
-			FROM jobs WHERE id = $1`, jobID).Scan(&status, &target, &engine, &snapshotID); err != nil {
+			SELECT status, COALESCE(source_format, ''), target_format, engine, workflow_snapshot_id, preview, operation
+			FROM jobs WHERE id = $1`, jobID).Scan(&status, &source, &target, &engine, &snapshotID, &previewRaw, &operation); err != nil {
 			return fmt.Errorf("read job: %w", err)
 		}
 		var stepID uuid.UUID
@@ -655,6 +669,7 @@ func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemp
 			if stepIndex < 0 {
 				return &completeFailure{status: http.StatusConflict, code: "artifact_rejected"}
 			}
+			source = snap.Steps[stepIndex].SourceFormat
 			wantFormat = snap.Steps[stepIndex].TargetFormat
 			if snap.Steps[stepIndex].LegacyEngine != "" {
 				limitEngine = snap.Steps[stepIndex].LegacyEngine
@@ -663,16 +678,53 @@ func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemp
 		if packOutputsAreZip(engine, snapshotID, optsRaw) {
 			wantFormat = "zip"
 		}
-		maxOut := protocolOutputLimit(limitEngine, wantFormat)
-		primary, report, matched := matchCompleteArtifacts(limitEngine, arts, wantFormat, maxOut)
-		if !matched {
+		role := ""
+		if operation == CompareOperation && (snapshotID != nil || extracting || limitEngine != convert.EngineCAD || !ComparePair(source, target)) {
 			return &completeFailure{status: http.StatusConflict, code: "artifact_rejected"}
 		}
-		pieces := []completeArtifact{primary}
-		ordinals := []int{0}
-		if report != nil {
-			pieces = append(pieces, *report)
-			ordinals = append(ordinals, 1)
+		if IsDataOperation(operation) && (snapshotID != nil || extracting || DataRoute(operation, source, target) != limitEngine) {
+			return &completeFailure{status: http.StatusConflict, code: "artifact_rejected"}
+		}
+		if operation == DrawingOperation {
+			if snapshotID != nil || extracting || limitEngine != convert.EngineCAD || !DrawingPair(source, target) {
+				return &completeFailure{status: http.StatusConflict, code: "artifact_rejected"}
+			}
+			role = jobs.OutputRoleReport
+		} else if operation == RepairOperation {
+			if snapshotID != nil || extracting || limitEngine != convert.EngineCAD || !RepairPair(source, target) {
+				return &completeFailure{status: http.StatusConflict, code: "artifact_rejected"}
+			}
+			role = jobs.OutputRoleReport
+		} else if limitEngine == convert.EngineProbe {
+			role = jobs.OutputRoleReport
+		} else if limitEngine == convert.EngineCAD && len(arts) == 2 {
+			role, err = assignedCADSecondaryRole(ctx, tx, sess.ID, attemptID)
+			if err != nil {
+				return err
+			}
+		}
+		maxOut := jobOutputLimit(operation, limitEngine, wantFormat)
+		if operation == OptimizeOperation {
+			sourceBytes, _, err := h.optimizeBounds(ctx, tx, jobID, sess.ID, source)
+			if err != nil {
+				return err
+			}
+			if sourceBytes == 0 {
+				return &completeFailure{status: http.StatusConflict, code: "artifact_rejected"}
+			}
+			maxOut = min(maxOut, sourceBytes)
+		}
+		pieces, matched := matchCompleteArtifacts(role, arts, wantFormat, maxOut)
+		if (operation == DrawingOperation || operation == RepairOperation) && matched {
+			size, _ := integerToken(pieces[1].ByteSize)
+			matched = size <= 1<<20
+		}
+		if operation == CompareOperation {
+			pieces, matched = matchComparison(arts, maxOut, target)
+			dropExtra = 3
+		}
+		if !matched {
+			return &completeFailure{status: http.StatusConflict, code: "artifact_rejected"}
 		}
 		dsts := make([]string, 0, len(pieces))
 		gotSizes := make([]int64, 0, len(pieces))
@@ -681,9 +733,9 @@ func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemp
 			if kind != numOK {
 				return &completeFailure{status: http.StatusConflict, code: "artifact_rejected"}
 			}
-			src := storage.AttemptOutputKey(attemptID, ordinals[i])
-			dst := storage.AcceptedOutputKey(jobID, attemptID, ordinals[i], piece.SHA256)
-			gotSize, err := h.copyMatched(ctx, tx, src, dst, piece.SHA256, size, maxOut)
+			src := storage.AttemptOutputKey(attemptID, i)
+			dst := storage.AcceptedOutputKey(jobID, attemptID, i, piece.SHA256)
+			gotSize, err := h.copyMatched(ctx, tx, src, dst, operation, source, piece, size, maxOut)
 			if err != nil {
 				if rmErr := h.removeUnnamedCopies(ctx, tx, dsts...); rmErr != nil {
 					return rmErr
@@ -692,6 +744,22 @@ func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemp
 			}
 			dsts = append(dsts, dst)
 			gotSizes = append(gotSizes, gotSize)
+		}
+		var optional []jobs.Output
+		var plan spec.Options
+		if len(previewRaw) > 0 && snapshotID == nil && !extracting && len(pieces) == 1 && json.Unmarshal(previewRaw, &plan) == nil && plan.Enabled && plan.Valid() {
+			dropExtra = len(plan.Variants()) + 1
+			// Don't spend the last seconds of a lease on optional outputs.
+			var enoughTime bool
+			if err := tx.QueryRow(ctx, `SELECT LEAST(lease_expires_at,attempt_deadline)>clock_timestamp()+interval '6 seconds' FROM worker_slot_holds WHERE id=$1`, attemptID).Scan(&enoughTime); err != nil {
+				return err
+			}
+			if enoughTime {
+				optional = h.previewCopies(ctx, jobID, attemptID, plan, extensions)
+				for _, out := range optional {
+					dsts = append(dsts, out.ObjectKey)
+				}
+			}
 		}
 		if _, err := lockReportingJob(ctx, tx, attemptID, sess.ID); err != nil {
 			if rmErr := h.removeUnnamedCopies(ctx, tx, dsts...); rmErr != nil {
@@ -754,7 +822,7 @@ func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemp
 			if err := h.acceptConvertEntry(ctx, tx, jobID, attemptID, ex, dsts, gotSizes, clientID, engine, admitted); err != nil {
 				return err
 			}
-		} else if err := h.acceptCopied(ctx, tx, jobID, attemptID, pieces, dsts, gotSizes); err != nil {
+		} else if err := h.acceptCopied(ctx, tx, jobID, attemptID, pieces, dsts, gotSizes, optional); err != nil {
 			return err
 		}
 		return storeControlResponse(ctx, tx, sess, key, bodyHash, &body)
@@ -833,7 +901,7 @@ func takeStoredComplete(ctx context.Context, tx pgx.Tx, sessionID uuid.UUID, key
 	return true, nil
 }
 
-func (h *Handler) copyMatched(ctx context.Context, tx pgx.Tx, src, dst, sha string, size, maxOut int64) (int64, error) {
+func (h *Handler) copyMatched(ctx context.Context, tx pgx.Tx, src, dst, operation, sourceFormat string, art completeArtifact, size, maxOut int64) (int64, error) {
 	err := h.store.Copy(ctx, src, dst)
 	if errors.Is(err, storage.ErrNotFound) {
 		return 0, &completeFailure{status: http.StatusConflict, code: "artifact_rejected"}
@@ -841,12 +909,18 @@ func (h *Handler) copyMatched(ctx context.Context, tx pgx.Tx, src, dst, sha stri
 	if err != nil {
 		return 0, &completeFailure{status: http.StatusInternalServerError, code: "invalid_message"}
 	}
+	// On transient read failures the caller only knows about earlier copies.
+	// Discard this uncommitted object too, keeping the original retry response.
+	verificationFailure := func() (int64, error) {
+		_ = h.removeUnnamedCopy(ctx, tx, dst)
+		return 0, &completeFailure{status: http.StatusInternalServerError, code: "invalid_message"}
+	}
 	gotSize, err := h.store.ObjectSize(ctx, dst)
 	if errors.Is(err, storage.ErrNotFound) {
 		return 0, h.rejectCopied(ctx, tx, dst)
 	}
 	if err != nil {
-		return 0, &completeFailure{status: http.StatusInternalServerError, code: "invalid_message"}
+		return verificationFailure()
 	}
 	if gotSize > maxOut || gotSize != size {
 		return 0, h.rejectCopied(ctx, tx, dst)
@@ -856,13 +930,13 @@ func (h *Handler) copyMatched(ctx context.Context, tx pgx.Tx, src, dst, sha stri
 		return 0, h.rejectCopied(ctx, tx, dst)
 	}
 	if err != nil {
-		return 0, &completeFailure{status: http.StatusInternalServerError, code: "invalid_message"}
+		return verificationFailure()
 	}
-	sum, err := hashReader(rc)
+	valid, err := verifyArtifact(rc, art, operation, sourceFormat, size)
 	if err != nil {
-		return 0, &completeFailure{status: http.StatusInternalServerError, code: "invalid_message"}
+		return verificationFailure()
 	}
-	if sum != sha {
+	if !valid {
 		return 0, h.rejectCopied(ctx, tx, dst)
 	}
 	return gotSize, nil
@@ -898,7 +972,7 @@ func (h *Handler) removeUnnamedCopies(ctx context.Context, tx pgx.Tx, dsts ...st
 	return nil
 }
 
-func (h *Handler) acceptCopied(ctx context.Context, tx pgx.Tx, jobID, attemptID uuid.UUID, pieces []completeArtifact, dsts []string, gotSizes []int64) error {
+func (h *Handler) acceptCopied(ctx context.Context, tx *jobs.ProtocolTx, jobID, attemptID uuid.UUID, pieces []completeArtifact, dsts []string, gotSizes []int64, optional []jobs.Output) error {
 	out := jobs.Output{
 		Ordinal:     0,
 		ObjectKey:   dsts[0],
@@ -906,56 +980,59 @@ func (h *Handler) acceptCopied(ctx context.Context, tx pgx.Tx, jobID, attemptID 
 		SizeBytes:   gotSizes[0],
 		ContentType: pieces[0].ContentType,
 	}
-	if len(pieces) == 1 {
-		return h.jobsRepo.AcceptProtocol(ctx, tx, jobID, attemptID, out)
+	for i := 1; i < len(pieces); i++ {
+		piece := pieces[i]
+		optional = append(optional, jobs.Output{Ordinal: i, ObjectKey: dsts[i], Filename: piece.Role + "." + piece.Format, Format: piece.Format, SizeBytes: gotSizes[i], ContentType: piece.ContentType, Role: piece.Role})
 	}
-	report := jobs.Output{
-		Ordinal:     1,
-		ObjectKey:   dsts[1],
-		Filename:    "report.json",
-		Format:      pieces[1].Format,
-		SizeBytes:   gotSizes[1],
-		ContentType: pieces[1].ContentType,
-		Role:        jobs.OutputRoleReport,
-	}
-	return h.jobsRepo.AcceptProtocol(ctx, tx, jobID, attemptID, out, report)
+	return h.jobsRepo.AcceptProtocol(ctx, tx, jobID, attemptID, out, optional...)
 }
 
-func matchCompleteArtifacts(engine string, arts []completeArtifact, wantFormat string, maxOut int64) (completeArtifact, *completeArtifact, bool) {
-	if engine != convert.EngineProbe {
-		if len(arts) != 1 || !primaryArtifactMatches(arts[0], wantFormat, maxOut) {
-			return completeArtifact{}, nil, false
+// The approved manifest can change while a render is running. Honor only
+// the link issued in the pull response stored with this attempt.
+func assignedCADSecondaryRole(ctx context.Context, tx pgx.Tx, sessionID, attemptID uuid.UUID) (string, error) {
+	var raw []byte
+	err := tx.QueryRow(ctx, `
+		SELECT response_body FROM worker_request_dedup
+		WHERE session_id = $1 AND attempt_id = $2`, sessionID, attemptID).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read CAD assignment: %w", err)
+	}
+	var pull pullWire
+	if err := json.Unmarshal(raw, &pull); err != nil {
+		return "", fmt.Errorf("decode CAD assignment: %w", err)
+	}
+	for _, a := range pull.Assignments {
+		if a.AttemptID != attemptID.String() || a.CapabilityID != "octoconv.render.cad" || (a.CapabilityVersion != 2 && a.CapabilityVersion != 3) {
+			continue
 		}
-		return arts[0], nil, true
-	}
-	if len(arts) != 2 {
-		return completeArtifact{}, nil, false
-	}
-	var primary completeArtifact
-	var report completeArtifact
-	var havePrimary, haveReport bool
-	for _, art := range arts {
-		switch art.Role {
-		case "primary":
-			if havePrimary || !primaryArtifactMatches(art, wantFormat, maxOut) {
-				return completeArtifact{}, nil, false
+		for _, link := range a.Outputs {
+			if link.Role == jobs.OutputRoleMeasurements && link.Ordinal == 1 && link.Format == "json" && link.Href != "" {
+				return jobs.OutputRoleMeasurements, nil
 			}
-			primary = art
-			havePrimary = true
-		case "report":
-			if haveReport || !reportArtifactListed(art, maxOut) {
-				return completeArtifact{}, nil, false
-			}
-			report = art
-			haveReport = true
-		default:
-			return completeArtifact{}, nil, false
 		}
 	}
-	if !havePrimary || !haveReport {
-		return completeArtifact{}, nil, false
+	return "", nil
+}
+
+// Return the artifacts in ordinal order. Reports are required, measurements optional.
+func matchCompleteArtifacts(role string, arts []completeArtifact, wantFormat string, maxOut int64) ([]completeArtifact, bool) {
+	if len(arts) == 1 {
+		return arts, role != jobs.OutputRoleReport && primaryArtifactMatches(arts[0], wantFormat, maxOut)
 	}
-	return primary, &report, true
+	if len(arts) != 2 || role == "" {
+		return nil, false
+	}
+	primary, extra := arts[0], arts[1]
+	if extra.Role == jobs.OutputRolePrimary {
+		primary, extra = extra, primary
+	}
+	if !primaryArtifactMatches(primary, wantFormat, maxOut) || extra.Role != role || !jsonArtifactListed(extra, maxOut) {
+		return nil, false
+	}
+	return []completeArtifact{primary, extra}, true
 }
 
 func primaryArtifactMatches(art completeArtifact, wantFormat string, maxOut int64) bool {
@@ -966,7 +1043,10 @@ func primaryArtifactMatches(art completeArtifact, wantFormat string, maxOut int6
 	return kind == numOK && size <= maxOut
 }
 
-func reportArtifactListed(art completeArtifact, maxOut int64) bool {
+// Allow room for the model worker's 1 MiB draft to expand during unit conversion.
+const maxMeasurementsBytes = 4 << 20
+
+func jsonArtifactListed(art completeArtifact, maxOut int64) bool {
 	if art.Format != "json" || art.ContentType != convert.MIMEType("json") {
 		return false
 	}
@@ -975,6 +1055,9 @@ func reportArtifactListed(art completeArtifact, maxOut int64) bool {
 		return false
 	}
 	size, kind := integerToken(art.ByteSize)
+	if art.Role == jobs.OutputRoleMeasurements {
+		maxOut = min(maxOut, maxMeasurementsBytes)
+	}
 	return kind == numOK && size >= 0 && size <= maxOut
 }
 
@@ -1001,12 +1084,40 @@ func (h *Handler) removeUnnamedCopy(ctx context.Context, tx pgx.Tx, dst string) 
 
 const protocolDefaultOutputBytes int64 = 100 << 20
 
+// Use the same per-operation ceiling for the worker assignment and completion.
+func jobOutputLimit(operation, engine, target string) int64 {
+	limit := protocolOutputLimit(engine, target)
+	if operation == OptimizeOperation {
+		return min(limit, OptimizeByteLimit(target))
+	}
+	if operation == CutoutOperation {
+		return min(limit, MaxCutoutOutput)
+	}
+	if operation == DiagramOperation {
+		if target == "svg" {
+			return min(limit, 8<<20)
+		}
+		return min(limit, 16<<20)
+	}
+	if operation == TabularOperation {
+		return min(limit, MaxTableOutput)
+	}
+	if operation == DrawingOperation {
+		return min(limit, 16<<20)
+	}
+	return limit
+}
+
 func protocolOutputLimit(engine, target string) int64 {
 	switch engine {
+	case "antivirus":
+		return 4096
 	case convert.EngineCAD:
 		switch convert.NormalizeFormat(target) {
 		case "svg":
 			return convert.CADMaxDXFSVGBytes
+		case "glb":
+			return 64 << 20
 		case "stl":
 			return convert.CADMaxSTLBytes
 		default:
@@ -1014,7 +1125,7 @@ func protocolOutputLimit(engine, target string) int64 {
 		}
 	case convert.EngineAV:
 		switch convert.NormalizeFormat(target) {
-		case "mp4", "webm", "mp3", "wav", "m4a", "jpg", "png", "webp":
+		case "mp4", "mov", "mkv", "webm", "mp3", "wav", "m4a", "ogg", "jpg", "png", "webp":
 			return 2 << 30
 		default:
 			return protocolDefaultOutputBytes
@@ -1067,13 +1178,59 @@ func parseArtifacts(raw json.RawMessage) ([]completeArtifact, error) {
 	return arts, nil
 }
 
-func hashReader(rc io.ReadCloser) (string, error) {
+// Typed decoding silently turns null coordinates and reason strings into
+// zero values. Only the two top-level quantities may be explicitly null.
+func validMeasurementNulls(raw []byte) bool {
+	if !bytes.Contains(raw, []byte("null")) {
+		return true
+	}
+	dec := jsontext.NewDecoder(bytes.NewReader(raw))
+	for {
+		token, err := dec.ReadToken()
+		if err != nil {
+			return err == io.EOF
+		}
+		if token.Kind() == jsontext.KindNull {
+			if path := dec.StackPointer(); path != "/volume" && path != "/area" {
+				return false
+			}
+		}
+	}
+}
+
+func verifyArtifact(rc io.ReadCloser, art completeArtifact, operation, sourceFormat string, size int64) (bool, error) {
 	defer rc.Close()
 	sum := sha256.New()
-	if _, err := io.Copy(sum, rc); err != nil {
-		return "", err
+	if art.Role == jobs.OutputRoleMeasurements {
+		raw, err := io.ReadAll(io.LimitReader(rc, size+1))
+		if err != nil {
+			return false, err
+		}
+		if int64(len(raw)) != size || !validMeasurementNulls(raw) {
+			return false, nil
+		}
+		// Publish the original bytes only if every key, including nested keys,
+		// has a unique, case-sensitive match in the measurements schema.
+		if err := jsonv2.Unmarshal(raw, &measurements.Document{}, jsonv2.RejectUnknownMembers(true)); err != nil {
+			return false, nil
+		}
+		doc, err := measurements.Validate(raw)
+		if err != nil || doc.Format != sourceFormat || doc.Format == measurements.FormatDXF {
+			return false, nil
+		}
+		sum.Write(raw)
+	} else if operation == OptimizeOperation && DataRoute(operation, sourceFormat, art.Format) == convert.EngineAV {
+		detected, stream, err := sniffOptimizedMedia(art.Format, io.LimitReader(rc, size+1))
+		if err != nil || detected != art.Format {
+			return false, err
+		}
+		if n, err := io.Copy(sum, stream); err != nil || n != size {
+			return false, err
+		}
+	} else if _, err := io.Copy(sum, rc); err != nil {
+		return false, err
 	}
-	return hex.EncodeToString(sum.Sum(nil)), nil
+	return hex.EncodeToString(sum.Sum(nil)) == art.SHA256, nil
 }
 
 func (h *Handler) writeControl(w http.ResponseWriter, r *http.Request, sessionID uuid.UUID) {
@@ -1333,7 +1490,12 @@ func (h *Handler) storeProgress(ctx context.Context, sessionID, attemptID uuid.U
 }
 
 func (h *Handler) failLiveAttempt(ctx context.Context, sessionID, attemptID uuid.UUID, code, message string) error {
-	return pgx.BeginTxFunc(ctx, h.repo.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	clientCode := code
+	if _, ok := terminalEngineCodes[code]; !ok {
+		clientCode = "engine_error"
+	}
+	var engine, capability string
+	err := h.jobsRepo.WithProtocolTx(ctx, func(tx *jobs.ProtocolTx) error {
 		jobID, err := lockReportingJob(ctx, tx, attemptID, sessionID)
 		if err != nil {
 			return err
@@ -1342,18 +1504,26 @@ func (h *Handler) failLiveAttempt(ctx context.Context, sessionID, attemptID uuid
 			return err
 		}
 		var status string
-		if err := tx.QueryRow(ctx, `SELECT status FROM jobs WHERE id = $1`, jobID).Scan(&status); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT status, engine, coalesce(capability_id, '') FROM jobs WHERE id = $1`, jobID).Scan(&status, &engine, &capability); err != nil {
 			return err
 		}
 		if status != jobs.StatusQueued && status != jobs.StatusActive {
 			return errAttemptInactive
 		}
-		return h.jobsRepo.FailProtocolIn(ctx, tx, jobID, code, message)
+		return h.jobsRepo.FailProtocolIn(ctx, tx, jobID, clientCode, message)
 	})
+	if err == nil && h.observe != nil {
+		if reason := failureReason(capability, code, message); reason != "" {
+			h.observe(engine, capability, reason)
+		}
+	}
+	return err
 }
 
 func (h *Handler) requeueLiveAttempt(ctx context.Context, sessionID, attemptID uuid.UUID, message string) error {
-	return pgx.BeginTxFunc(ctx, h.repo.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	exhausted := false
+	var engine, capability string
+	err := h.jobsRepo.WithProtocolTx(ctx, func(tx *jobs.ProtocolTx) error {
 		jobID, err := lockReportingJob(ctx, tx, attemptID, sessionID)
 		if err != nil {
 			return err
@@ -1362,7 +1532,7 @@ func (h *Handler) requeueLiveAttempt(ctx context.Context, sessionID, attemptID u
 			return err
 		}
 		var status string
-		if err := tx.QueryRow(ctx, `SELECT status FROM jobs WHERE id = $1`, jobID).Scan(&status); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT status, engine, coalesce(capability_id, '') FROM jobs WHERE id = $1`, jobID).Scan(&status, &engine, &capability); err != nil {
 			return err
 		}
 		if status != jobs.StatusActive {
@@ -1379,10 +1549,15 @@ func (h *Handler) requeueLiveAttempt(ctx context.Context, sessionID, attemptID u
 			return time.Now().Add(time.Duration(delay) * time.Second), nil
 		})
 		if errors.Is(err, jobs.ErrProtocolBudget) {
+			exhausted = true
 			return h.jobsRepo.FailProtocolIn(ctx, tx, jobID, "reconciler_exhausted", message)
 		}
 		return err
 	})
+	if err == nil && exhausted && h.observe != nil {
+		h.observe(engine, capability, "timeout_exhausted")
+	}
+	return err
 }
 
 func lockReportingJob(ctx context.Context, tx pgx.Tx, attemptID, sessionID uuid.UUID) (uuid.UUID, error) {
@@ -1666,7 +1841,7 @@ func (h *Handler) consumePullRate(ctx context.Context, sessionID uuid.UUID) (boo
 
 func (h *Handler) pullCandidate(ctx context.Context, sess storedSession, pullID uuid.UUID, bodyHash string, freeSlots int64, skipped []uuid.UUID, reserved, storeEmpty bool) (pullStep, error) {
 	var step pullStep
-	err := pgx.BeginTxFunc(ctx, h.repo.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+	err := h.jobsRepo.WithProtocolTx(ctx, func(tx *jobs.ProtocolTx) error {
 		if err := lockOpenSession(ctx, tx, sess.ID); err != nil {
 			return err
 		}
@@ -1800,7 +1975,7 @@ type claimDecision struct {
 	emptyNow  bool
 }
 
-func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, freeSlots int64, skipped []uuid.UUID) (claimDecision, error) {
+func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess storedSession, freeSlots int64, skipped []uuid.UUID) (claimDecision, error) {
 	cancelIDs, err := canceledAttempts(ctx, tx, sess.ID)
 	if err != nil {
 		return claimDecision{}, err
@@ -1817,22 +1992,45 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 	if freeSlots == 0 {
 		return claimDecision{wire: emptyPull(cancelIDs), emptyNow: true}, nil
 	}
+	// Approval locks the identity before replacing capability rows. Take
+	// that lock first so digest, version and schema refer to one approval.
+	var maxSlots int
+	var digest string
+	var enabled, paused bool
+	if err := tx.QueryRow(ctx, `
+		SELECT max_slots, manifest_sha256, dispatch_enabled AND revoked_at IS NULL, operator_paused OR installer_paused
+		FROM worker_identities WHERE worker_id = $1 FOR UPDATE`, sess.WorkerID).Scan(&maxSlots, &digest, &enabled, &paused); err != nil {
+		return claimDecision{}, fmt.Errorf("lock identity: %w", err)
+	}
+	if !enabled {
+		wire := emptyPull(cancelIDs)
+		wire.Control.Drain = true
+		return claimDecision{wire: wire, emptyNow: true}, nil
+	}
+	if paused {
+		// Keep the normal long poll. A drain would restart supervised workers
+		// repeatedly, and enabling the role should work on the same connection.
+		return claimDecision{wire: emptyPull(cancelIDs)}, nil
+	}
 	var capabilityID string
 	var capabilityVersion int
 	var legacyEngine *string
+	var parameterSchema []byte
 	err = tx.QueryRow(ctx, `
-		SELECT id, version, legacy_engine FROM worker_capabilities WHERE worker_id = $1`, sess.WorkerID).
-		Scan(&capabilityID, &capabilityVersion, &legacyEngine)
+		SELECT id, version, legacy_engine, parameter_schema FROM worker_capabilities WHERE worker_id = $1`, sess.WorkerID).
+		Scan(&capabilityID, &capabilityVersion, &legacyEngine, &parameterSchema)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return claimDecision{wire: emptyPull(cancelIDs), emptyNow: true}, nil
 	}
 	if err != nil {
 		return claimDecision{}, fmt.Errorf("read capability: %w", err)
 	}
-	var maxSlots int
-	if err := tx.QueryRow(ctx, `
-		SELECT max_slots FROM worker_identities WHERE worker_id = $1 FOR UPDATE`, sess.WorkerID).Scan(&maxSlots); err != nil {
-		return claimDecision{}, fmt.Errorf("lock identity: %w", err)
+	preview := previewCapability(capabilityID)
+	cadDigest := capabilityID == "octoconv.render.cad" && (sess.ManifestSHA != "" || capabilityVersion >= 3)
+	if (preview || cadDigest || IsDataCapability(capabilityID) || capabilityID == DrawingCapability || capabilityID == RepairCapability || IsCompareCapability(capabilityID) || capabilityID == TemplateCapability || capabilityID == PDFCapability || capabilityID == StoryboardCapability) && sess.ManifestSHA != digest {
+		wire := emptyPull(cancelIDs)
+		wire.Control.Drain = true
+		return claimDecision{wire: wire, emptyNow: true}, nil
 	}
 	var held int
 	if err := tx.QueryRow(ctx, `
@@ -1840,18 +2038,28 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 		WHERE owner_key = $1 AND released_at IS NULL`, sess.WorkerID.String()).Scan(&held); err != nil {
 		return claimDecision{}, fmt.Errorf("count slots: %w", err)
 	}
-	if held >= maxSlots || capabilityID == "octoconv.convert.imagepdf" {
+	if held >= maxSlots {
 		return claimDecision{wire: emptyPull(cancelIDs), emptyNow: true}, nil
 	}
 	if skipped == nil {
 		skipped = []uuid.UUID{}
 	}
 	engine := ""
-	filterCap := false
-	if legacyEngine != nil && *legacyEngine != "" {
+	if capabilityID == ImagePDFCapability || capabilityID == DocParseCapability || capabilityID == AntivirusCapability {
+		if capabilityVersion != 1 || legacyEngine != nil || sess.ManifestSHA != digest {
+			return claimDecision{wire: emptyPull(cancelIDs), emptyNow: true}, nil
+		}
+		engine = convert.EngineImage
+		if capabilityID == DocParseCapability {
+			engine = convert.EngineDocument
+		} else if capabilityID == AntivirusCapability {
+			engine = "antivirus"
+		}
+	} else if legacyEngine != nil {
 		engine = *legacyEngine
-		filterCap = true
 	}
+	// Observe mode and the global override must let admitted work run.
+	filterCap := engine != "" && (h.jobsRepo == nil || !h.jobsRepo.QuotaEnforcementDisabled())
 	budgets, fallbackSeconds := h.attemptBudgetArgs()
 	var jobID uuid.UUID
 	var storedStep *uuid.UUID
@@ -1879,12 +2087,28 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 		FROM jobs
 		WHERE dispatch_owner = 'protocol'
 		  AND status = 'queued'
+		  AND NOT queue_paused
 		  AND (workflow_snapshot_id IS NULL OR step_id IS NOT NULL)
 		  AND capability_id = $1
 		  AND capability_version = $2
 		  AND (not_before IS NULL OR not_before <= now())
-		  AND protocol_deadline > now()
-		  AND NOT (id = ANY($5))
+		  -- A job too close to expiry cannot receive a valid lease. Do
+          -- not let it block lower priority work until the next sweep.
+          AND protocol_deadline > now() + interval '5 seconds'
+          AND NOT (id = ANY($5))
+          -- Filter before LIMIT. A reduced cap can leave more than one
+          -- pull's skip budget of oversized jobs ahead of eligible work.
+          -- Recheck under the job lock in optimizeBounds.
+          AND (jobs.operation IS DISTINCT FROM 'optimize' OR (
+              SELECT count(*) = 1 AND bool_and(
+                  i.ordinal = 0 AND i.format = jobs.source_format AND i.object_key <> ''
+                  AND i.size_bytes BETWEEN 1 AND LEAST(
+                      COALESCE(($8::jsonb ->> jobs.source_format)::bigint, 0),
+                      (SELECT upload_mib::bigint * 1048576 FROM server_settings WHERE singleton)
+                  )
+              )
+              FROM job_inputs i WHERE i.job_id = jobs.id
+          ))
 		  AND (
 		      step_id IS NULL OR (
 		          SELECT count(*) FROM worker_slot_holds h
@@ -1896,7 +2120,9 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 		  AND (
 		      NOT $6 OR NOT EXISTS (
 		          SELECT 1 FROM client_limits cl
+		          JOIN clients c ON c.id = cl.client_id
 		          WHERE cl.client_id = jobs.client_id
+		            AND c.enforcement_mode = 'enforce'
 		            AND cl.engine = $7
 		            AND cl.max_concurrent IS NOT NULL
 		            AND (
@@ -1907,9 +2133,9 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 		            ) >= cl.max_concurrent
 		      )
 		  )
-		ORDER BY created_at, id
+		ORDER BY priority DESC, created_at, id
 		FOR UPDATE SKIP LOCKED
-		LIMIT 1`, capabilityID, capabilityVersion, budgets, fallbackSeconds, skipped, filterCap, engine).Scan(
+		LIMIT 1`, capabilityID, capabilityVersion, budgets, fallbackSeconds, skipped, filterCap, engine, h.optimizeLimits).Scan(
 		&jobID, &storedStep, &clientID, &targetFormat, &snapshotID, &attemptDeadline, &leaseExpires, &leaseOK, &linkExpires, &linkOK)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (!leaseOK || !linkOK)) {
 		return claimDecision{wire: emptyPull(cancelIDs)}, nil
@@ -1917,8 +2143,8 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 	if err != nil {
 		return claimDecision{}, fmt.Errorf("claim job: %w", err)
 	}
-	if clientID != nil && legacyEngine != nil && *legacyEngine != "" {
-		skip, err := h.clientAtCap(ctx, tx, *clientID, *legacyEngine, jobID)
+	if clientID != nil && filterCap {
+		skip, err := h.clientAtCap(ctx, tx, *clientID, engine, jobID)
 		if err != nil {
 			return claimDecision{}, err
 		}
@@ -1933,6 +2159,13 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 	var inputKey, inputFormat string
 	var inputOK bool
 	var sources []storedJobInput
+	ordered, usesOrdered := orderedPort(capabilityID, capabilityVersion, engine)
+	if capabilityID == AntivirusCapability && (snapshotID != nil || clientID != nil || outputFormat != "json") {
+		return claimDecision{skipID: jobID}, nil
+	}
+	if (capabilityID == PDFCapability || capabilityID == TemplateCapability || IsCompareCapability(capabilityID)) && (!usesOrdered || snapshotID != nil) {
+		return deferOrderedClaim(ctx, tx, jobID, capabilityID)
+	}
 	archiveInputs := engine == convert.EngineArchive
 	tectonicInputs := engine == convert.EngineTectonic
 	if snapshotID != nil {
@@ -1984,6 +2217,11 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 		}
 		var err error
 		switch {
+		case usesOrdered:
+			sources, inputOK, err = ordered.load(ctx, tx, jobID)
+			if inputOK {
+				inputKey, inputFormat = sources[0].Key, sources[0].Format
+			}
 		case archiveInputs:
 			sources, inputOK, err = loadArchiveSources(ctx, tx, jobID)
 			if inputOK {
@@ -2001,20 +2239,142 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 			return claimDecision{}, err
 		}
 		if !inputOK {
+			if usesOrdered {
+				return deferOrderedClaim(ctx, tx, jobID, capabilityID)
+			}
+			return claimDecision{skipID: jobID}, nil
+		}
+	}
+	// The identity lock also protects the current format grants. Recheck
+	// the actual input, including a workflow result or extracted member,
+	// before reserving a slot or issuing any signed file links.
+	if preview {
+		var granted bool
+		err = tx.QueryRow(ctx, `SELECT EXISTS(
+			SELECT 1 FROM worker_capability_formats
+			WHERE capability_id=$1 AND capability_version=$2
+			  AND client_operation='render' AND source_format=$3 AND target_format=$4
+		)`, capabilityID, capabilityVersion, inputFormat, outputFormat).Scan(&granted)
+		if err != nil {
+			return claimDecision{}, fmt.Errorf("read preview format grant: %w", err)
+		}
+		if !granted || engine == "" || PreviewEngine(convert.OperationRender, inputFormat, outputFormat) != engine {
 			return claimDecision{skipID: jobID}, nil
 		}
 	}
 	if _, ok := linkSignTTL(linkExpires); !ok {
 		return claimDecision{wire: emptyPull(cancelIDs)}, nil
 	}
-	var earlyOpts []byte
-	var earlyEngine string
-	if err := tx.QueryRow(ctx, `SELECT options, engine FROM jobs WHERE id = $1`, jobID).Scan(&earlyOpts, &earlyEngine); err != nil {
+	var earlyOpts, previewRaw []byte
+	var earlyEngine, jobOperation string
+	if err := tx.QueryRow(ctx, `SELECT options, engine, preview, operation FROM jobs WHERE id = $1`, jobID).Scan(&earlyOpts, &earlyEngine, &previewRaw, &jobOperation); err != nil {
 		return claimDecision{}, fmt.Errorf("read job options: %w", err)
+	}
+	// The catalog may have been narrowed since admission, including on a
+	// retry. Leave incompatible jobs queued without consuming an attempt.
+	if capabilityID == "octoconv.render.cad" && capabilityVersion >= 2 {
+		var opts map[string]any
+		if err := json.Unmarshal(earlyOpts, &opts); err != nil {
+			return claimDecision{}, fmt.Errorf("read CAD parameters: %w", err)
+		}
+		if len(opts) > 0 && ValidateParameters(parameterSchema, opts) != nil {
+			return claimDecision{skipID: jobID}, nil
+		}
 	}
 	earlyEx, earlyExtracting, err := parseExtraction(earlyOpts)
 	if err != nil {
 		return claimDecision{}, err
+	}
+	if capabilityID == AntivirusCapability {
+		isolated := earlyEngine == "antivirus" && inputFormat == "file" && inputKey == "scan-staging/"+jobID.String()
+		if !isolated || earlyExtracting || !validScanOptions(parameterSchema, earlyOpts) {
+			return claimDecision{skipID: jobID}, nil
+		}
+	}
+	if IsDataCapability(capabilityID) || IsDataOperation(jobOperation) {
+		match := Match{CapabilityID: capabilityID, CapabilityVersion: capabilityVersion, ClientOperation: jobOperation, LegacyOperation: jobOperation, LegacyEngine: engine}
+		params, err := assignmentParameters(earlyOpts)
+		if err != nil || snapshotID != nil || earlyExtracting || earlyEngine != engine || !match.MatchesDataPair(jobOperation, inputFormat, outputFormat) || !dataAssignmentOK(jobOperation, inputFormat, outputFormat, params, parameterSchema) {
+			return claimDecision{skipID: jobID}, nil
+		}
+	}
+	var optimizeLimit int64
+	if jobOperation == OptimizeOperation {
+		sourceBytes, limit, err := h.optimizeBounds(ctx, tx, jobID, sess.ID, inputFormat)
+		if err != nil {
+			return claimDecision{}, err
+		}
+		if sourceBytes == 0 {
+			return claimDecision{skipID: jobID}, nil
+		}
+		optimizeLimit = limit
+	}
+	if (capabilityID == DrawingCapability) != (jobOperation == DrawingOperation) {
+		return claimDecision{skipID: jobID}, nil
+	}
+	if capabilityID == DrawingCapability {
+		params, err := assignmentParameters(earlyOpts)
+		if err != nil || snapshotID != nil || earlyExtracting || earlyEngine != convert.EngineCAD || engine != earlyEngine || capabilityVersion != 1 ||
+			!DrawingPair(inputFormat, outputFormat) || len(params) > 0 && !ValidDrawingOptions(inputFormat, params) {
+			return claimDecision{skipID: jobID}, nil
+		}
+	}
+	if capabilityID == RepairCapability {
+		params, err := assignmentParameters(earlyOpts)
+		if err != nil || snapshotID != nil || earlyExtracting || earlyEngine != convert.EngineCAD || engine != earlyEngine || capabilityVersion != 1 ||
+			!RepairPair(inputFormat, outputFormat) || len(params) > 0 && !ValidRepairOptions(params) {
+			return claimDecision{skipID: jobID}, nil
+		}
+	}
+	if IsCompareCapability(capabilityID) {
+		params, err := assignmentParameters(earlyOpts)
+		if err != nil || earlyExtracting || earlyEngine != engine || !compareRoute(capabilityID, inputFormat, outputFormat) || len(params) > 0 && !ValidCompareOptionsFor(inputFormat, params) {
+			return deferOrderedClaim(ctx, tx, jobID, capabilityID)
+		}
+	}
+	if capabilityID == TemplateCapability {
+		params, err := assignmentParameters(earlyOpts)
+		if err != nil || earlyExtracting || earlyEngine != engine || !TemplatePair(inputFormat, outputFormat) || len(params) > 0 {
+			return deferOrderedClaim(ctx, tx, jobID, capabilityID)
+		}
+	}
+	if capabilityID == PDFCapability {
+		invalid := earlyExtracting || earlyEngine != engine || !PDFPair(inputFormat, outputFormat)
+		if invalid || !pdfAssignmentOK(earlyOpts, parameterSchema, outputFormat, len(sources)) {
+			return deferOrderedClaim(ctx, tx, jobID, capabilityID)
+		}
+	}
+	if capabilityID == StoryboardCapability {
+		raw := earlyOpts
+		if earlyExtracting && earlyEx.Phase == "convert" {
+			raw = pairParameters(earlyEx)
+		}
+		params := map[string]any{}
+		if len(raw) > 0 && string(raw) != "null" {
+			var err error
+			params, err = convert.ParseStoryboardOpts(raw)
+			if err != nil {
+				return claimDecision{skipID: jobID}, nil
+			}
+		}
+		if capabilityVersion != 1 || engine != convert.EngineAV || earlyEngine != engine ||
+			!StoryboardPair(inputFormat, outputFormat) || ValidateParameters(parameterSchema, params) != nil {
+			return claimDecision{skipID: jobID}, nil
+		}
+	}
+	if capabilityID == ImagePDFCapability || capabilityID == DocParseCapability {
+		raw := earlyOpts
+		if earlyExtracting && earlyEx.Phase == "convert" {
+			raw = pairParameters(earlyEx)
+		}
+		params, err := assignmentParameters(raw)
+		validPair := ImagePDFPair(convert.OperationConvert, inputFormat, outputFormat)
+		if capabilityID == DocParseCapability {
+			validPair = DocParsePair(convert.OperationConvert, inputFormat, outputFormat)
+		}
+		if earlyEngine != engine || !validPair || err != nil || len(params) != 0 {
+			return claimDecision{skipID: jobID}, nil
+		}
 	}
 	var unpackNames []string
 	if snapshotID == nil && earlyExtracting && earlyEx.Phase == "unpack" && earlyEngine == convert.EngineArchive {
@@ -2121,14 +2481,25 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 	outputs := []fileLinkWire{{
 		Role: "primary", Ordinal: 0, Format: outputFormat, Href: putURL, ExpiresAt: "",
 	}}
-	if engine == convert.EngineProbe {
-		reportURL, err := h.store.PresignPut(ctx, storage.AttemptOutputKey(attemptID, 1), putTTL)
+	role, err := claimSecondaryOutputRole(ctx, tx, engine, capabilityID, capabilityVersion)
+	if err != nil {
+		return claimDecision{}, err
+	}
+	if role != "" {
+		url, err := h.store.PresignPut(ctx, storage.AttemptOutputKey(attemptID, 1), putTTL)
 		if err != nil {
-			return claimDecision{}, fmt.Errorf("presign report: %w", err)
+			return claimDecision{}, fmt.Errorf("presign %s: %w", role, err)
 		}
 		outputs = append(outputs, fileLinkWire{
-			Role: "report", Ordinal: 1, Format: "json", Href: reportURL,
+			Role: role, Ordinal: 1, Format: "json", Href: url,
 		})
+	}
+	if IsCompareCapability(capabilityID) {
+		url, err := h.store.PresignPut(ctx, storage.AttemptOutputKey(attemptID, 2), putTTL)
+		if err != nil {
+			return claimDecision{}, fmt.Errorf("presign comparison preview: %w", err)
+		}
+		outputs = append(outputs, fileLinkWire{Role: jobs.OutputRolePreview, Ordinal: 2, Format: "png", Href: url})
 	}
 	if packOutputsAreZip(jobEngine, snapshotID, optsRaw) {
 		outputFormat = "zip"
@@ -2193,6 +2564,17 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 			Role: "source", Ordinal: src.Ordinal, Format: src.Format, Href: hrefs[i], ExpiresAt: expiresAt,
 		})
 	}
+	extensions := cadCacheExtensions(sess.ID, clientID, capabilityID, capabilityVersion, inputFormat, outputFormat)
+	if capabilityID == TemplateCapability {
+		extensions = templateExtensions(sources)
+	}
+	if len(previewRaw) > 0 && snapshotID == nil && !extracting && len(outputs) == 1 && extensions == nil {
+		extensions = h.previewLinks(ctx, attemptID, previewRaw, putTTL)
+	}
+	maxOut := jobOutputLimit(jobOperation, engine, outputFormat)
+	if jobOperation == OptimizeOperation {
+		maxOut = min(maxOut, optimizeLimit)
+	}
 	return claimDecision{
 		attemptID: attemptID,
 		wire: pullWire{
@@ -2206,14 +2588,37 @@ func (h *Handler) claimOnce(ctx context.Context, tx pgx.Tx, sess storedSession, 
 				CapabilityVersion: capabilityVersion,
 				AttemptDeadline:   attemptDeadline.UTC().Format(time.RFC3339Nano),
 				LeaseExpiresAt:    leaseExpires.UTC().Format(time.RFC3339Nano),
-				Limits:            assignmentLimits{MaxOutputBytes: int(protocolOutputLimit(engine, outputFormat))},
+				Limits:            assignmentLimits{MaxOutputBytes: int(maxOut)},
 				Parameters:        parameters,
+				Extensions:        extensions,
 				Inputs:            inputLinks,
 				Outputs:           outputs,
 			}},
 			Control: controlWire{CancelAttemptIDs: cancelIDs, Drain: false, Terminate: false},
 		},
 	}, nil
+}
+
+func claimSecondaryOutputRole(ctx context.Context, tx pgx.Tx, engine, capability string, version int) (string, error) {
+	if engine == convert.EngineProbe || (engine == convert.EngineCAD && (IsCompareCapability(capability) || capability == RepairCapability || capability == DrawingCapability) && version == 1) {
+		return jobs.OutputRoleReport, nil
+	}
+	if engine != convert.EngineCAD || capability != "octoconv.render.cad" || (version != 2 && version != 3) {
+		return "", nil
+	}
+	var enabled bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM worker_capability_ports
+			WHERE capability_id = $1 AND capability_version = $2
+			  AND direction = 'output' AND role = 'measurements' AND max_count = 1
+		)`, capability, version).Scan(&enabled); err != nil {
+		return "", fmt.Errorf("read measurements port: %w", err)
+	}
+	if enabled {
+		return jobs.OutputRoleMeasurements, nil
+	}
+	return "", nil
 }
 
 func linkSignTTL(deadline time.Time) (time.Duration, bool) {
@@ -2286,6 +2691,11 @@ const (
 	FileLinkMaxTTLSeconds = int(convert.CADDefaultEngineTimeout / time.Second)
 )
 
+// ImageBudgetFits keeps a new image attempt within its signed file links.
+func ImageBudgetFits(budget time.Duration) bool {
+	return budget > 0 && budget <= time.Duration(FileLinkMaxTTLSeconds)*time.Second
+}
+
 func fileLinkIntervalSQL() string {
 	return fmt.Sprintf("now() + make_interval(secs => %d)", FileLinkMaxTTLSeconds)
 }
@@ -2304,6 +2714,9 @@ func (h *Handler) attemptBudgetArgs() (string, int64) {
 			}
 		}
 	}
+	// The scanner has its own intake deadline and must never inherit
+	// a short image conversion timeout.
+	seconds["antivirus"] = ScanAttemptSeconds
 	raw, err := json.Marshal(seconds)
 	if err != nil {
 		return "{}", fallback
@@ -2500,6 +2913,18 @@ func oneJobInput(ctx context.Context, tx pgx.Tx, jobID uuid.UUID) (string, strin
 }
 
 func (h *Handler) clientAtCap(ctx context.Context, tx pgx.Tx, clientID uuid.UUID, engine string, jobID uuid.UUID) (bool, error) {
+	// Serialize the final decision with quota changes, including switches
+	// from observe to enforce and the first configured cap. Keep the shared
+	// lock until the assignment commits. Under READ COMMITTED a separate
+	// statement sees the cap committed by any writer we just waited for.
+	var enforce bool
+	if err := tx.QueryRow(ctx, `SELECT enforcement_mode = 'enforce' FROM clients
+		WHERE id = $1 FOR SHARE`, clientID).Scan(&enforce); err != nil {
+		return false, fmt.Errorf("lock client quota mode: %w", err)
+	}
+	if !enforce {
+		return false, nil
+	}
 	var maxConcurrent *int
 	err := tx.QueryRow(ctx, `
 		SELECT max_concurrent FROM client_limits
@@ -2638,10 +3063,10 @@ func decodeRaw(w http.ResponseWriter, raw []byte, dst any) bool {
 	return true
 }
 
-const imageBacklogSQL = `
-SELECT
+const protocolCounts = `
     count(*) FILTER (
         WHERE status = 'queued'
+          AND NOT queue_paused
           AND protocol_deadline > now()
           AND (not_before IS NULL OR not_before <= now())
     ),
@@ -2651,13 +3076,13 @@ SELECT
     ),
     count(*) FILTER (
         WHERE status = 'queued'
+          AND NOT queue_paused
           AND protocol_deadline > now()
           AND not_before > now()
     )
 FROM jobs
 WHERE dispatch_owner = 'protocol'
-  AND engine = 'image'
-  AND capability_id IS DISTINCT FROM 'octoconv.convert.imagepdf'
+  AND status IN ('queued', 'active')
   AND (
       workflow_snapshot_id IS NULL
       OR (
@@ -2671,6 +3096,11 @@ WHERE dispatch_owner = 'protocol'
           ) = 1
       )
   )
+`
+
+const imageBacklogSQL = `SELECT ` + protocolCounts + `
+  AND engine = 'image'
+  AND capability_id IS DISTINCT FROM 'octoconv.convert.imagepdf'
   AND ($1::uuid IS NULL OR id = $1)`
 
 // ImageBacklog counts protocol image jobs that are still eligible to run.

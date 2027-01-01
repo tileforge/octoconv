@@ -19,6 +19,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/tileforge/octoconv/internal/accounts"
 	"github.com/tileforge/octoconv/internal/errcode"
 	"github.com/tileforge/octoconv/internal/presets"
 )
@@ -337,6 +338,26 @@ func preBodyCases(t *testing.T) []preBodyCase {
 			continue
 		}
 		path := concreteURL(route)
+		if op == "POST /v1/auth/login" {
+			// Login runs before a client exists and has its own IP bucket.
+			// All failures must close the connection without reading a password.
+			login := func() *Server {
+				srv := refusalProbe(func(c *Config) { c.IPRateLimitRPM = 1 })
+				if err := srv.SetWorkspace(accounts.New(nil, nil), "https://workspace.example"); err != nil {
+					t.Fatal(err)
+				}
+				return srv
+			}
+			cases = append(cases,
+				preBodyCase{name: op + " disabled", method: method, path: path, status: http.StatusNotFound},
+				preBodyCase{name: op + " missing origin", method: method, path: path, server: login, status: http.StatusUnauthorized},
+				preBodyCase{name: op + " foreign origin", method: method, path: path, server: login, header: http.Header{"Origin": {"https://other.example"}, "X-Octoconv-Workspace": {"v1"}}, status: http.StatusUnauthorized},
+				preBodyCase{name: op + " missing workspace header", method: method, path: path, server: login, header: http.Header{"Origin": {"https://workspace.example"}}, status: http.StatusUnauthorized},
+				preBodyCase{name: op + " past the login IP rate", method: method, path: path, server: login, prep: spendOn(method, path, "application/json", 0, http.StatusUnauthorized), status: http.StatusTooManyRequests},
+			)
+			middleware += 5
+			continue
+		}
 		cases = append(cases,
 			preBodyCase{name: op + " without a key", method: method, path: path, status: http.StatusUnauthorized},
 			preBodyCase{name: op + " with a wrong key", method: method, path: path, header: keyHeader("wrong"), status: http.StatusUnauthorized},

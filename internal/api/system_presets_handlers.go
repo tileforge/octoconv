@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/tileforge/octoconv/internal/accounts"
 	"github.com/tileforge/octoconv/internal/auth"
 	"github.com/tileforge/octoconv/internal/errcode"
 	"github.com/tileforge/octoconv/internal/presets"
@@ -42,8 +43,21 @@ func ParseOperatorClientIDs(raw string) (map[uuid.UUID]struct{}, error) {
 	return set, nil
 }
 
-// requireOperator gates the /v1/system/presets subtree to callers whose
-// resolved client.ID is a member of s.operators (D-01/T-26-01). It runs
+func (s *Server) isOperator(r *http.Request) bool {
+	client, ok := auth.ClientFromContext(r.Context())
+	if !ok {
+		return false
+	}
+	if v, personal := sessionOf(r); personal && v.Role != accounts.Admin {
+		return false
+	}
+	_, allowed := s.operators[client.ID]
+	return allowed
+}
+
+// requireOperator gates the /v1/system subtree to callers whose
+// resolved client.ID is in s.operators and whose personal role, if any,
+// is administrator. It runs
 // AFTER auth.Middleware in the chi middleware chain (routes.go), so the
 // caller is already authenticated -- this is a second, narrower
 // authorization check inside that boundary, not a new identity source
@@ -53,16 +67,11 @@ func ParseOperatorClientIDs(raw string) (map[uuid.UUID]struct{}, error) {
 // response distinguishable from an ordinary missing-preset 404.
 func (s *Server) requireOperator(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		client, ok := auth.ClientFromContext(r.Context())
-		if !ok {
+		if !s.isOperator(r) {
 			writeError(w, http.StatusNotFound, errcode.UnknownPreset, noSuchPreset)
 			return
 		}
-		if _, isOperator := s.operators[client.ID]; !isOperator {
-			writeError(w, http.StatusNotFound, errcode.UnknownPreset, noSuchPreset)
-			return
-		}
-		next.ServeHTTP(w, r)
+		serveOperator(next, w, r)
 	})
 }
 

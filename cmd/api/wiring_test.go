@@ -96,7 +96,12 @@ func TestJobsRepoUsesMainPool(t *testing.T) {
 }
 
 func TestProtocolReconcileStartsWithTheAPI(t *testing.T) {
-	src := readMainSource(t)
+	// Helpers such as runNotifications have independent enable flags.
+	_, src, ok := strings.Cut(readMainSource(t), "func main() {")
+	if !ok {
+		t.Fatal("missing API entry point")
+	}
+	src, _, _ = strings.Cut(src, "\n}")
 	start := strings.Index(src, "workerproto.StartProtocolReconciler(")
 	enabled := strings.Index(src, "if enabled {")
 	if start < 0 || enabled < 0 || start > enabled {

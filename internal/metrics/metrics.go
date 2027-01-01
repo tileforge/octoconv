@@ -4,6 +4,7 @@ package metrics
 
 import (
 	"os"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -21,9 +22,12 @@ var (
 	}, []string{"engine", "status"})
 
 	jobDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{
-		Name:    "octoconv_job_duration_seconds",
-		Help:    "Wall-clock duration of a conversion attempt, labeled by engine and status.",
-		Buckets: prometheus.DefBuckets,
+		Name: "octoconv_job_duration_seconds",
+		Help: "Elapsed seconds for a legacy conversion attempt or a terminal protocol job, labeled by engine and status.",
+		// Retain every existing bound. Protocol workflows can take several
+		// attempts and include waits well above the default 10-second cap.
+		Buckets: append(slices.Clone(prometheus.DefBuckets),
+			15, 30, 45, 60, 90, 120, 180, 300, 600, 1200, 1800, 3600, 7200),
 	}, []string{"engine", "status"})
 
 	webhookDeliveries = promauto.NewCounterVec(prometheus.CounterOpts{
@@ -58,6 +62,15 @@ var (
 		Help: "Total number of admissions that would have been rejected by a quota, labeled by client, engine and reason (concurrency/daily_bytes/daily_jobs). client_id collapses to the literal \"overflow\" once ClientLabelCeiling distinct clients have been observed, using the same bounded allocator as octoconv_client_job_outcomes_total.",
 	}, []string{"client_id", "engine", "reason"})
 )
+
+// RecordProtocolOutcome reports one committed Worker Protocol v2 job.
+// Anonymous jobs contribute only to the aggregate series.
+func RecordProtocolOutcome(client *uuid.UUID, engine, status string, elapsed time.Duration) {
+	RecordJobOutcome(engine, status, elapsed)
+	if client != nil {
+		RecordClientJobOutcome(client.String(), engine, status)
+	}
+}
 
 // RecordJobOutcome increments the job-outcome counter and observes the
 // conversion duration for the given engine and terminal status.
