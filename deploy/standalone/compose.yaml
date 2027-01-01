@@ -632,7 +632,7 @@ services:
     build:
       context: https://github.com/tileforge/octoconv-worker-html.git#5fe48c6d97fad380e5d7b417500537b23d23897f
       dockerfile_inline: |
-        FROM golang:1.27.3-bookworm AS build
+        FROM golang:1.27.5-bookworm AS build
         WORKDIR /src
         COPY . .
         RUN CGO_ENABLED=0 go build -o /html-worker ./cmd/html-worker
@@ -718,7 +718,7 @@ services:
       # The upstream build expects a local 122 MiB TeX bundle. Fetch the
       # same pinned bytes from the public core release in this build only.
       dockerfile_inline: |
-        FROM golang:1.27.3-bookworm AS build
+        FROM golang:1.27.5-bookworm AS build
         WORKDIR /src
         COPY go.mod go.sum ./
         RUN go mod download
