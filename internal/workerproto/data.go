@@ -13,23 +13,27 @@ import (
 var cutoutBackground = regexp.MustCompile(`^(?:transparent|white|#[0-9a-fA-F]{6})$`)
 
 const (
-	CutoutOperation      = "cutout"
-	CutoutCapability     = "octoconv.cutout.image"
-	MaxCutoutBytes       = 16 << 20
-	MaxCutoutOutput      = 64 << 20
-	DiagramOperation     = "diagram"
-	DiagramCapability    = "octoconv.diagram.document"
-	MaxDiagramBytes      = 256 << 10
-	TabularOperation     = "tabular"
-	TabularCapability    = "octoconv.tabular.document"
-	SearchableOperation  = "searchable"
-	SearchableCapability = "octoconv.searchable.ocr"
-	MaxTableBytes        = 16 << 20
-	MaxTableOutput       = 32 << 20
+	FingerprintOperation  = "fingerprint"
+	FingerprintCapability = "octoconv.fingerprint.cad"
+	CutoutOperation       = "cutout"
+	CutoutCapability      = "octoconv.cutout.image"
+	MaxCutoutBytes        = 16 << 20
+	MaxCutoutOutput       = 64 << 20
+	DiagramOperation      = "diagram"
+	DiagramCapability     = "octoconv.diagram.document"
+	MaxDiagramBytes       = 256 << 10
+	TabularOperation      = "tabular"
+	TabularCapability     = "octoconv.tabular.document"
+	SearchableOperation   = "searchable"
+	SearchableCapability  = "octoconv.searchable.ocr"
+	MaxTableBytes         = 16 << 20
+	MaxTableOutput        = 32 << 20
 )
 
 func DataEngine(op string) string {
 	switch op {
+	case FingerprintOperation:
+		return convert.EngineCAD
 	case CutoutOperation:
 		return convert.EngineImage
 	case TabularOperation, DiagramOperation:
@@ -40,7 +44,7 @@ func DataEngine(op string) string {
 	return ""
 }
 func IsDataCapability(id string) bool {
-	return id == OptimizeAVCapability || id == OptimizeImageCapability || id == OptimizeDocumentCapability || id == CutoutCapability || id == DiagramCapability || id == TabularCapability || id == SearchableCapability
+	return id == FingerprintCapability || id == OptimizeAVCapability || id == OptimizeImageCapability || id == OptimizeDocumentCapability || id == CutoutCapability || id == DiagramCapability || id == TabularCapability || id == SearchableCapability
 }
 func (m Match) MatchesData(op string) bool {
 	if op == OptimizeOperation {
@@ -50,12 +54,14 @@ func (m Match) MatchesData(op string) bool {
 				(m.CapabilityID == OptimizeDocumentCapability && m.LegacyEngine == convert.EngineDocument))
 	}
 	return m.CapabilityVersion == 1 && m.ClientOperation == op && m.LegacyOperation == op && m.LegacyEngine == DataEngine(op) &&
-		((op == CutoutOperation && m.CapabilityID == CutoutCapability) || (op == DiagramOperation && m.CapabilityID == DiagramCapability) || (op == TabularOperation && m.CapabilityID == TabularCapability) || (op == SearchableOperation && m.CapabilityID == SearchableCapability))
+		((op == FingerprintOperation && m.CapabilityID == FingerprintCapability) || (op == CutoutOperation && m.CapabilityID == CutoutCapability) || (op == DiagramOperation && m.CapabilityID == DiagramCapability) || (op == TabularOperation && m.CapabilityID == TabularCapability) || (op == SearchableOperation && m.CapabilityID == SearchableCapability))
 }
 
 func DataPairs(op string) [][2]string {
 	var out [][2]string
 	switch op {
+	case FingerprintOperation:
+		return [][2]string{{"step", "json"}}
 	case OptimizeOperation:
 		for _, format := range []string{"jpg", "png", "webp", "pdf", "mp4", "mov", "mkv", "webm", "mp3", "m4a", "ogg"} {
 			out = append(out, [2]string{format, format})

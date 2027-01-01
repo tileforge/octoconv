@@ -59,6 +59,9 @@ func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, owner := range owners {
 		op, from, to := owner.ClientOperation, owner.Source, owner.Target
+		if op == workerproto.FingerprintOperation && !manage {
+			continue
+		}
 		k := key{op, from, to}
 		row, known := entries[k]
 		valid := known && owner.LegacyOperation == op && owner.LegacyEngine == row.Engine && s.previewBudgetFits(row.Engine)

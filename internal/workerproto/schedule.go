@@ -704,15 +704,17 @@ func (h *Handler) acceptComplete(ctx context.Context, sess storedSession, attemp
 			}
 		}
 		maxOut := jobOutputLimit(operation, limitEngine, wantFormat)
-		if operation == OptimizeOperation {
-			sourceBytes, _, err := h.optimizeBounds(ctx, tx, jobID, sess.ID, source)
+		if operation == OptimizeOperation || operation == FingerprintOperation {
+			sourceBytes, _, err := h.dataInputBounds(ctx, tx, jobID, sess.ID, operation, source)
 			if err != nil {
 				return err
 			}
 			if sourceBytes == 0 {
 				return &completeFailure{status: http.StatusConflict, code: "artifact_rejected"}
 			}
-			maxOut = min(maxOut, sourceBytes)
+			if operation == OptimizeOperation {
+				maxOut = min(maxOut, sourceBytes)
+			}
 		}
 		pieces, matched := matchCompleteArtifacts(role, arts, wantFormat, maxOut)
 		if (operation == DrawingOperation || operation == RepairOperation) && matched {
@@ -1087,6 +1089,9 @@ const protocolDefaultOutputBytes int64 = 100 << 20
 // Use the same per-operation ceiling for the worker assignment and completion.
 func jobOutputLimit(operation, engine, target string) int64 {
 	limit := protocolOutputLimit(engine, target)
+	if operation == FingerprintOperation {
+		return min(limit, MaxFingerprintOutput)
+	}
 	if operation == OptimizeOperation {
 		return min(limit, OptimizeByteLimit(target))
 	}
@@ -1201,7 +1206,19 @@ func validMeasurementNulls(raw []byte) bool {
 func verifyArtifact(rc io.ReadCloser, art completeArtifact, operation, sourceFormat string, size int64) (bool, error) {
 	defer rc.Close()
 	sum := sha256.New()
-	if art.Role == jobs.OutputRoleMeasurements {
+	if operation == FingerprintOperation {
+		if size < 1 || size > MaxFingerprintOutput || sourceFormat != "step" || art.Role != "primary" || art.Format != "json" {
+			return false, nil
+		}
+		raw, err := io.ReadAll(io.LimitReader(rc, size+1))
+		if err != nil {
+			return false, err
+		}
+		if _, err := ParseFingerprint(raw); err != nil || int64(len(raw)) != size {
+			return false, nil
+		}
+		sum.Write(raw)
+	} else if art.Role == jobs.OutputRoleMeasurements {
 		raw, err := io.ReadAll(io.LimitReader(rc, size+1))
 		if err != nil {
 			return false, err
@@ -2098,7 +2115,7 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
           AND NOT (id = ANY($5))
           -- Filter before LIMIT. A reduced cap can leave more than one
           -- pull's skip budget of oversized jobs ahead of eligible work.
-          -- Recheck under the job lock in optimizeBounds.
+          -- Recheck under the job lock in dataInputBounds.
           AND (jobs.operation IS DISTINCT FROM 'optimize' OR (
               SELECT count(*) = 1 AND bool_and(
                   i.ordinal = 0 AND i.format = jobs.source_format AND i.object_key <> ''
@@ -2299,8 +2316,11 @@ func (h *Handler) claimOnce(ctx context.Context, tx *jobs.ProtocolTx, sess store
 		}
 	}
 	var optimizeLimit int64
-	if jobOperation == OptimizeOperation {
-		sourceBytes, limit, err := h.optimizeBounds(ctx, tx, jobID, sess.ID, inputFormat)
+	if jobOperation == OptimizeOperation || jobOperation == FingerprintOperation {
+		if jobOperation == FingerprintOperation && len(previewRaw) > 0 {
+			return claimDecision{skipID: jobID}, nil
+		}
+		sourceBytes, limit, err := h.dataInputBounds(ctx, tx, jobID, sess.ID, jobOperation, inputFormat)
 		if err != nil {
 			return claimDecision{}, err
 		}

@@ -149,6 +149,9 @@ func cadProtocolJob(engine, operation, capabilityID string, capabilityVersion in
 	if engine != convert.EngineCAD {
 		return false
 	}
+	if operation == workerproto.FingerprintOperation {
+		return capabilityID == workerproto.FingerprintCapability && capabilityVersion == 1 && len(opts) == 0
+	}
 	if operation == workerproto.DrawingOperation {
 		return capabilityID == workerproto.DrawingCapability && capabilityVersion == 1
 	}

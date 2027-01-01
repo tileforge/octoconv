@@ -125,7 +125,12 @@ func (h *Handler) SetOptimizeLimits(limits map[string]int64) {
 
 // Recheck the single source, approval and live upload cap on the transaction
 // already holding the job or attempt. A zero size means the job is ineligible.
-func (h *Handler) optimizeBounds(ctx context.Context, tx pgx.Tx, jobID, sessionID uuid.UUID, format string) (size, limit int64, err error) {
+func (h *Handler) dataInputBounds(ctx context.Context, tx pgx.Tx, jobID, sessionID uuid.UUID, op, format string) (size, limit int64, err error) {
+	target := format
+	limit = h.optimizeLimits[format]
+	if op == FingerprintOperation {
+		target, limit = "json", convert.CADMaxSTEPBytes
+	}
 	var count int
 	var uploadMiB *int64
 	err = tx.QueryRow(ctx, `
@@ -139,14 +144,13 @@ func (h *Handler) optimizeBounds(ctx context.Context, tx pgx.Tx, jobID, sessionI
         JOIN worker_identities w ON w.worker_id=c.worker_id AND w.revoked_at IS NULL
         JOIN worker_sessions s ON s.worker_id=w.worker_id AND s.manifest_sha256=w.manifest_sha256
         JOIN server_settings p ON p.singleton
-        WHERE j.id=$1 AND j.source_format=$2 AND j.target_format=$2 AND s.id=$3 AND c.version=1
-          AND f.source_format=$2 AND f.target_format=$2 AND f.client_operation='optimize'
-          AND c.client_operation='optimize' AND c.legacy_operation='optimize' AND c.legacy_engine=j.engine`, jobID, format, sessionID).
+        WHERE j.id=$1 AND j.source_format=$2 AND j.target_format=$4 AND s.id=$3 AND c.version=1
+          AND f.source_format=$2 AND f.target_format=$4 AND f.client_operation=$5
+          AND c.client_operation=$5 AND c.legacy_operation=$5 AND c.legacy_engine=j.engine`, jobID, format, sessionID, target, op).
 		Scan(&count, &size, &uploadMiB)
 	if err != nil {
-		return 0, 0, fmt.Errorf("read optimize input limits: %w", err)
+		return 0, 0, fmt.Errorf("read %s input limits: %w", op, err)
 	}
-	limit = h.optimizeLimits[format]
 	if uploadMiB != nil {
 		limit = min(limit, *uploadMiB<<20)
 	}

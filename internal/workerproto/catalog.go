@@ -443,7 +443,12 @@ func parseManifest(fileBytes []byte) (parsedManifest, error) {
 			return parsedManifest{}, errors.New("approve manifest: invalid data operation")
 		}
 		examples := []map[string]any{{"language": "rus+eng"}, {"language": "eng+rus"}, {"language": "rus"}, {"language": "eng"}}
-		if parsed.clientOperation == OptimizeOperation {
+		if parsed.clientOperation == FingerprintOperation {
+			if !fingerprintSchema(parsed.schema) {
+				return parsedManifest{}, errors.New("approve manifest: fingerprint accepts no parameters")
+			}
+			examples = nil
+		} else if parsed.clientOperation == OptimizeOperation {
 			examples = []map[string]any{{"mode": "lossless"}, {"mode": "lossy"}}
 			if parsed.legacyEngine == convert.EngineAV {
 				for _, level := range []string{"light", "balanced", "strong"} {
